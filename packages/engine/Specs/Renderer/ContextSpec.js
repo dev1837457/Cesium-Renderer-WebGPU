@@ -134,6 +134,83 @@ describe(
       }
     });
 
+    it("isolates mutable uniforms and scissor state between draws", async function () {
+      const target = await createWebGPUContext(undefined, 3, 1);
+      const color = new Float32Array([1, 0, 0, 1]);
+      const command = target.createViewportQuadCommand(
+        `
+        @group(0) @binding(0) var<uniform> color: vec4f;
+        @fragment fn main() -> @location(0) vec4f { return color; }
+        `,
+        {
+          uniformBinding: () => color,
+          bindingKey: "scissored-uniform-draw",
+          renderState: RenderState.fromCache({
+            scissorTest: {
+              enabled: true,
+              rectangle: { x: 0, y: 0, width: 1, height: 1 },
+            },
+          }),
+        },
+      );
+      try {
+        const pixels = await readWebGPUPixels(target, () => {
+          ClearCommand.ALL.execute(target);
+          command.execute(target);
+          color.set([0, 1, 0, 1]);
+          command.renderState = RenderState.fromCache({
+            viewport: { x: 1, y: 0, width: 2, height: 1 },
+          });
+          command.execute(target);
+        });
+        expectWebGPUPixels(
+          pixels,
+          [255, 0, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255],
+        );
+      } finally {
+        command.shaderProgram.destroy();
+        target.destroyForSpecs();
+      }
+    });
+
+    it("reuses the scissored clear pipeline across frames", async function () {
+      const target = await createWebGPUContext(
+        { alphaMode: "premultiplied" },
+        2,
+        1,
+      );
+      const createPipeline = spyOn(
+        target.device,
+        "createRenderPipeline",
+      ).and.callThrough();
+      const renderState = RenderState.fromCache({
+        scissorTest: {
+          enabled: true,
+          rectangle: { x: 0, y: 0, width: 1, height: 1 },
+        },
+      });
+      const clear = new ClearCommand({ color: Color.RED, renderState });
+      const draw = () => {
+        ClearCommand.ALL.execute(target);
+        clear.execute(target);
+      };
+
+      try {
+        expectWebGPUPixels(
+          await readWebGPUPixels(target, draw),
+          [255, 0, 0, 255, 0, 0, 0, 0],
+        );
+        clear.color = Color.BLUE;
+        expectWebGPUPixels(
+          await readWebGPUPixels(target, draw),
+          [0, 0, 255, 255, 0, 0, 0, 0],
+        );
+        expect(createPipeline).toHaveBeenCalledTimes(1);
+      } finally {
+        target.destroyForSpecs();
+      }
+    });
+
     it("creates a buffer with 32-bit indices", function () {
       const buffer = Buffer.createIndexBuffer({
         context,
@@ -284,6 +361,18 @@ describe(
       const c = await createWebGPUContext(undefined, 1024, 768);
       expect(c.drawingBufferHeight).toBe(768);
       c.destroyForSpecs();
+    });
+
+    it("keeps a queued color clear when a later command clears depth", async function () {
+      const color = Color.clone(Color.BLUE);
+      const clearColor = new ClearCommand({ color });
+      const clearDepth = new ClearCommand({ depth: 1.0 });
+      const pixels = await readWebGPUPixels(context, () => {
+        clearColor.execute(context);
+        Color.clone(Color.RED, color);
+        clearDepth.execute(context);
+      });
+      expectWebGPUPixels(pixels, [0, 0, 255, 255]);
     });
 
     it("readPixels", async function () {

@@ -1,5 +1,4 @@
 import { Color } from "@cesium/core";
-import Buffer from "../Renderer/Buffer.js";
 import globeMaterial from "../Shaders/WebGPU/GlobeMaterial.js";
 import Material from "./Material.js";
 import createSurfaceMaterial, {
@@ -101,12 +100,8 @@ function createGlobeMaterial(material, binding) {
     bind(context, entries) {
       if (needsUniforms) {
         pack(values, material, context);
-        const buffer = Buffer.createUniformBuffer({
-          context,
-          typedArray: values,
-        });
-        context.destroyAfterFrame(buffer);
-        entries.push({ binding, resource: { buffer: buffer._getBuffer() } });
+        const buffer = context.allocateUniformBuffer(values);
+        entries.push({ binding, resource: buffer });
       }
       if (image !== undefined) {
         const texture = material._textures[image] ?? context.defaultTexture;

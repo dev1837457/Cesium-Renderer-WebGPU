@@ -8,6 +8,8 @@ import {
   ResourceCache,
   RequestScheduler,
   GaussianSplat3DTileContent,
+  GaussianSplatSorter,
+  GaussianSplatTextureGenerator,
   ModelUtility,
   VertexAttributeSemantic,
 } from "../../index.js";
@@ -47,9 +49,20 @@ describe(
       };
     });
 
-    afterEach(function () {
-      scene.primitives.removeAll();
-      ResourceCache.clearForSpecs();
+    afterEach(async function () {
+      try {
+        // Content can become ready before the shared workers finish loading
+        // their WASM. Let those requests settle before the next spec resets
+        // the request scheduler.
+        await Promise.all([
+          GaussianSplatSorter._sorterTaskProcessor?._webAssemblyPromise,
+          GaussianSplatTextureGenerator._textureTaskProcessor
+            ?._webAssemblyPromise,
+        ]);
+      } finally {
+        scene.primitives.removeAll();
+        ResourceCache.clearForSpecs();
+      }
     });
 
     async function addSplatTileset() {

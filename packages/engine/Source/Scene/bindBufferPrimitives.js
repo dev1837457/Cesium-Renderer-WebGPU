@@ -1,5 +1,4 @@
 import { Cartesian3, Color, ComponentDatatype, Matrix4 } from "@cesium/core";
-import Buffer from "../Renderer/Buffer.js";
 
 const bufferPrimitiveUniforms = new Float32Array(60);
 
@@ -34,12 +33,11 @@ function bindBufferPrimitives(pipeline, command, context) {
   values[57] = outlineWidth;
   values[58] = color === undefined ? 0 : 1;
   values[59] = state.frameState.highDynamicRange ? state.gamma : 1.0;
-  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
-  context.destroyAfterFrame(buffer);
+  const buffer = context.allocateUniformBuffer(values);
   return [
     context.device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: { buffer: buffer._getBuffer() } }],
+      entries: [{ binding: 0, resource: buffer }],
     }),
   ];
 }

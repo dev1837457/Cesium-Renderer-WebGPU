@@ -3,11 +3,13 @@ import { Context } from "@cesium/engine";
 /**
  * Initializes the shared device used by synchronous fixtures in browser specs.
  */
-export function installWebGPUSetup(env) {
+export function installWebGPUSetup(env, required = false) {
   env.beforeAll(async function () {
     if (await navigator.gpu?.requestAdapter()) {
       const options = await Context.requestDeviceOptions();
       window.webgpuSpecContextOptions = { ...options, ownsDevice: false };
+    } else if (required) {
+      throw new Error("This test run requires a WebGPU adapter.");
     }
   });
 }

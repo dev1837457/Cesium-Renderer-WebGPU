@@ -373,11 +373,16 @@ Picking.prototype.pickAsync = async function (
   const { context, defaultView } = scene;
   const { pickFramebuffer } = defaultView;
   const drawingBufferRectangle = scratchRectangle;
+  let encoder;
   try {
     pickBegin(scene, windowPosition, drawingBufferRectangle, width, height);
+    encoder = context._encoder;
     return await pickFramebuffer.endAsync(drawingBufferRectangle, limit);
   } catch (error) {
-    context.abortFrame();
+    // A readback failure after submission must leave any newer frame intact.
+    if (encoder === undefined || context._encoder === encoder) {
+      context.abortFrame();
+    }
     throw error;
   }
 };

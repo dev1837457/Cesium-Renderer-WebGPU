@@ -147,12 +147,11 @@ function bindClassificationCoverage(pipeline, context, coverage) {
   values[39] =
     state.frameState.mapProjection.ellipsoid.maximumRadius * 2.0 * Math.PI;
   values[40] = state.frameState.highDynamicRange ? state.gamma : 0.0;
-  const uniforms = Buffer.createUniformBuffer({ context, typedArray: values });
-  context.destroyAfterFrame(uniforms);
+  const uniforms = context.allocateUniformBuffer(values);
 
   const depth = state.globeDepthTexture ?? context.defaultTexture;
   const entries = [
-    { binding: 0, resource: { buffer: uniforms._getBuffer() } },
+    { binding: 0, resource: uniforms },
     { binding: 1, resource: { buffer: coverage._getBuffer() } },
     { binding: 2, resource: depth.view },
   ];

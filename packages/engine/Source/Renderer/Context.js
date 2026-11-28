@@ -20,7 +20,7 @@ import ShaderCache from "./ShaderCache.js";
 import ShaderProgram from "./ShaderProgram.js";
 import Texture from "./Texture.js";
 import TextureCache from "./TextureCache.js";
-import UniformBufferPool from "./UniformBufferPool.js";
+import BufferUploadPool from "./BufferUploadPool.js";
 import UniformState from "./UniformState.js";
 import VertexArray from "./VertexArray.js";
 import clearFramebuffer from "./clearFramebuffer.js";
@@ -47,6 +47,8 @@ const optionalDeviceFeatures = [
   "texture-compression-astc",
   "float32-filterable",
 ];
+
+const smallReadbackBufferSize = 1024;
 
 const readbackTypes = {
   rgba8unorm: Uint8Array,
@@ -341,6 +343,18 @@ function frameForFramebuffer(framebuffer) {
  * @property {GPUCanvasAlphaMode} [alphaMode="opaque"] The canvas compositing alpha mode.
  */
 
+function sameUniformValues(left, right) {
+  if (left.length !== right.length) {
+    return false;
+  }
+  for (let i = 0; i < left.length; i++) {
+    if (!Object.is(left[i], right[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Owns the canvas, frame encoder, and render passes for the WebGPU renderer.
  * @private
@@ -474,7 +488,11 @@ class Context {
     this._ownsDevice = options.ownsDevice ?? false;
     this._onDestroy = options.onDestroy;
     this._pipelineCache = new PipelineCache(this.device);
-    this._uniformBufferPool = new UniformBufferPool(this.device);
+    this._uniformBufferPool = new BufferUploadPool(
+      this.device,
+      GPUBufferUsage.UNIFORM,
+      this.device.limits.minUniformBufferOffsetAlignment,
+    );
     this.shaderCache = new ShaderCache(this);
     this._resourcesToDestroy = [];
     this._encoder = undefined;
@@ -483,6 +501,8 @@ class Context {
     this._surface = undefined;
     this._surfaceDepth = undefined;
     this._surfaceSize = undefined;
+    this._passViewport = new Float64Array(6);
+    this._passBindGroups = [];
     const limits = this.device.limits;
     const maximumDimension = limits.maxTextureDimension2D;
     ContextLimits._maximumCubeMapSize = maximumDimension;
@@ -621,6 +641,20 @@ class Context {
     return this._defaultTexture;
   }
 
+  get emptyGlobeDepthTexture() {
+    if (this._emptyGlobeDepthTexture === undefined) {
+      this._emptyGlobeDepthTexture = new Texture({
+        context: this,
+        source: {
+          width: 1,
+          height: 1,
+          arrayBufferView: new Uint8Array(4),
+        },
+      });
+    }
+    return this._emptyGlobeDepthTexture;
+  }
+
   get defaultNormalTexture() {
     if (this._defaultNormalTexture === undefined) {
       this._defaultNormalTexture = new Texture({
@@ -744,7 +778,9 @@ class Context {
     const commands = this._encoder.finish();
     this._encoder = undefined;
     this._surface = undefined;
+    this._sharedUniformBindGroups = undefined;
     this._uniformBufferPool.upload();
+    this._storageBufferPool?.upload();
     this.device.queue.submit([commands]);
     this._destroyFrameResources();
     this.shaderCache.destroyReleasedShaderPrograms();
@@ -769,10 +805,13 @@ class Context {
     if (this._encoder === undefined) {
       return;
     }
+    this._pendingClear = undefined;
     this._endPass();
     this._encoder = undefined;
     this._surface = undefined;
+    this._sharedUniformBindGroups = undefined;
     this._uniformBufferPool.reset();
+    this._storageBufferPool?.reset();
     this._destroyFrameResources();
     this.shaderCache.destroyReleasedShaderPrograms();
   }
@@ -786,6 +825,37 @@ class Context {
 
   allocateUniformBuffer(data) {
     return this._uniformBufferPool.allocate(data);
+  }
+
+  allocateStorageBuffer(data) {
+    this._storageBufferPool ??= new BufferUploadPool(
+      this.device,
+      GPUBufferUsage.STORAGE,
+      this.device.limits.minStorageBufferOffsetAlignment,
+    );
+    return this._storageBufferPool.allocate(data);
+  }
+
+  // Reuse the last identical group for uniform-only draws in this frame.
+  getSharedUniformBindGroup(pipeline, values) {
+    this._sharedUniformBindGroups ??= new WeakMap();
+    const cache = this._sharedUniformBindGroups;
+    const previous = cache.get(pipeline);
+    if (previous !== undefined && sameUniformValues(values, previous.values)) {
+      return previous.bindGroup;
+    }
+
+    const bindGroup = this.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: this.allocateUniformBuffer(values) }],
+    });
+    if (previous !== undefined && previous.values.length === values.length) {
+      previous.values.set(values);
+      previous.bindGroup = bindGroup;
+    } else {
+      cache.set(pipeline, { values: values.slice(), bindGroup });
+    }
+    return bindGroup;
   }
 
   destroyAfterFrame(resource) {
@@ -984,35 +1054,86 @@ class Context {
   }
 
   _endPass() {
+    this._flushClear();
     this._pass?.end();
     this._pass = undefined;
     this._framebuffer = undefined;
+    this._passPipeline = undefined;
+    this._lastPipelineLookup = undefined;
+    this._passBindGroups.length = 0;
   }
 
-  _beginPass(framebuffer, clear) {
+  _flushClear() {
+    const pending = this._pendingClear;
+    if (pending !== undefined) {
+      this._pendingClear = undefined;
+      this._openPass(pending.frame, pending.clear);
+    }
+  }
+
+  _beginPass(framebuffer) {
     if (this._encoder === undefined) {
       throw new DeveloperError("Begin a frame before clearing or drawing.");
     }
-    if (
-      clear === undefined &&
-      this._pass !== undefined &&
-      this._framebuffer === framebuffer
-    ) {
-      return;
+    if (this._framebuffer === framebuffer) {
+      if (this._pendingClear !== undefined) {
+        this._flushClear();
+      }
+      if (this._pass !== undefined) {
+        return;
+      }
     }
     this._endPass();
-    const frame =
+    this._framebuffer = framebuffer;
+    this._openPass(
       framebuffer === undefined
         ? this._getSurface()
-        : frameForFramebuffer(framebuffer);
+        : frameForFramebuffer(framebuffer),
+    );
+  }
+
+  _openPass(frame, clear) {
     this._pass = this._encoder.beginRenderPass({
       colorAttachments: frame.colors.map((attachment) =>
         colorAttachment(attachment, clear?.color),
       ),
       depthStencilAttachment: depthAttachment(frame.depth, clear),
     });
-    this._framebuffer = framebuffer;
     this._frame = frame;
+    this._passViewport[0] = NaN;
+    this._passScissorEnabled = false;
+    this._passBlendState = undefined;
+    this._passStencilReference = 0;
+  }
+
+  _queueClear(framebuffer, clear) {
+    if (this._encoder === undefined) {
+      throw new DeveloperError("Begin a frame before clearing or drawing.");
+    }
+
+    // Combine consecutive attachment clears before the first draw. A different
+    // target, copy, compute pass, or readback still flushes them in order.
+    if (this._pendingClear === undefined || this._framebuffer !== framebuffer) {
+      this._endPass();
+      this._framebuffer = framebuffer;
+      this._pendingClear = {
+        frame:
+          framebuffer === undefined
+            ? this._getSurface()
+            : frameForFramebuffer(framebuffer),
+        clear: {},
+      };
+    }
+    const pending = this._pendingClear.clear;
+    if (clear.color !== undefined) {
+      pending.color = Color.clone(clear.color, pending.color);
+    }
+    if (clear.depth !== undefined) {
+      pending.depth = clear.depth;
+    }
+    if (clear.stencil !== undefined) {
+      pending.stencil = clear.stencil;
+    }
   }
 
   clear(command, passState) {
@@ -1045,7 +1166,7 @@ class Context {
       this._beginPass(framebuffer);
       clearFramebuffer(this, framebuffer, this._frame, clear, state, scissor);
     } else {
-      this._beginPass(framebuffer, clear);
+      this._queueClear(framebuffer, clear);
     }
   }
 
@@ -1099,21 +1220,36 @@ class Context {
     this._beginPass(framebuffer);
     const pass = this._pass;
     const frame = this._frame;
-    const viewport = state.viewport ??
-      passState?.viewport ?? {
+    const viewport =
+      state.viewport ??
+      passState?.viewport ??
+      (frame.viewport ??= {
         x: 0,
         y: 0,
         width: frame.width,
         height: frame.height,
-      };
-    pass.setViewport(
-      viewport.x,
-      frame.height - viewport.y - viewport.height,
-      viewport.width,
-      viewport.height,
-      state.depthRange.near,
-      state.depthRange.far,
-    );
+      });
+    const { x, y, width, height } = viewport;
+    const { near, far } = state.depthRange;
+    const previous = this._passViewport;
+    if (
+      x !== previous[0] ||
+      y !== previous[1] ||
+      width !== previous[2] ||
+      height !== previous[3] ||
+      near !== previous[4] ||
+      far !== previous[5]
+    ) {
+      pass.setViewport(x, frame.height - y - height, width, height, near, far);
+      previous[0] = x;
+      previous[1] = y;
+      previous[2] = width;
+      previous[3] = height;
+      previous[4] = near;
+      previous[5] = far;
+      this.uniformState.viewport = viewport;
+    }
+
     const scissor = passState?.scissorTest ?? state.scissorTest;
     if (scissor.enabled) {
       const rectangle = scissor.rectangle;
@@ -1128,13 +1264,25 @@ class Context {
         Math.max(bottom, rectangle.y + rectangle.height),
       );
       pass.setScissorRect(left, frame.height - top, right - left, top - bottom);
-    } else {
+      this._passScissorEnabled = true;
+    } else if (this._passScissorEnabled) {
       pass.setScissorRect(0, 0, frame.width, frame.height);
+      this._passScissorEnabled = false;
     }
-    pass.setBlendConstant(blendConstantForGpu(state.blending));
-    pass.setStencilReference(state.stencilTest.reference >>> 0);
 
-    this.uniformState.viewport = viewport;
+    if (passState?.blendingEnabled ?? state.blending.enabled) {
+      const blending = state.blending;
+      if (blending !== this._passBlendState) {
+        pass.setBlendConstant(blendConstantForGpu(blending));
+        this._passBlendState = Object.isFrozen(blending) ? blending : undefined;
+      }
+    }
+    const reference = state.stencilTest.reference >>> 0;
+    if (reference !== this._passStencilReference) {
+      pass.setStencilReference(reference);
+      this._passStencilReference = reference;
+    }
+
     this.uniformState.model = command.modelMatrix ?? Matrix4.IDENTITY;
     const commandProgram = command.shaderProgram;
     const prepared = commandProgram.prepareBindings?.(
@@ -1145,7 +1293,7 @@ class Context {
     const program =
       prepared?.program ?? commandProgram.getProgramForDraw(command, this);
     const cache = this._pipelineCache;
-    let key;
+    let pipeline;
     if (
       state === this._defaultRenderState ||
       (state instanceof RenderState && state.id > 0)
@@ -1159,15 +1307,45 @@ class Context {
       const vertices =
         binding === undefined ? "" : cache.getVertexLayoutKey(binding.layouts);
       const indices = expansion?.indexBuffer ?? binding?.indexBuffer;
+      const indexFormat = indices?.indexFormat;
+      const primitiveType = command.primitiveType;
       const blending = passState?.blendingEnabled ?? state.blending.enabled;
-      key = `cached:${state.id}/${command.primitiveType}/${indices?.indexFormat}/${blending}/${frame.pipelineFormatKey}/${vertices}`;
+      const previous = this._lastPipelineLookup;
+      if (
+        previous?.program === program &&
+        previous.state === state &&
+        previous.primitiveType === primitiveType &&
+        previous.indexFormat === indexFormat &&
+        previous.blending === blending &&
+        previous.vertices === vertices
+      ) {
+        pipeline = previous.pipeline;
+      } else {
+        const key = `cached:${state.id}/${primitiveType}/${indexFormat}/${blending}/${frame.pipelineFormatKey}/${vertices}`;
+        pipeline = cache.getPipeline(
+          program,
+          () => pipelineState(command, state, passState, frame, expansion),
+          key,
+        );
+        this._lastPipelineLookup = {
+          program,
+          state,
+          primitiveType,
+          indexFormat,
+          blending,
+          vertices,
+          pipeline,
+        };
+      }
+    } else {
+      pipeline = cache.getPipeline(program, () =>
+        pipelineState(command, state, passState, frame, expansion),
+      );
     }
-    const pipeline = cache.getPipeline(
-      program,
-      () => pipelineState(command, state, passState, frame, expansion),
-      key,
-    );
-    pass.setPipeline(pipeline);
+    if (pipeline !== this._passPipeline) {
+      pass.setPipeline(pipeline);
+      this._passPipeline = pipeline;
+    }
     const bindGroups =
       prepared === undefined
         ? (program.getBindGroups?.(pipeline, command, this) ?? [])
@@ -1186,8 +1364,12 @@ class Context {
       bindGroups.push(...additionalBindGroups);
     }
     for (const [index, bindGroup] of bindGroups.entries()) {
-      if (bindGroup !== undefined) {
+      if (
+        bindGroup !== undefined &&
+        bindGroup !== this._passBindGroups[index]
+      ) {
         pass.setBindGroup(index, bindGroup);
+        this._passBindGroups[index] = bindGroup;
       }
     }
     const vertexArray = command.vertexArray;
@@ -1222,6 +1404,7 @@ class Context {
     y = 0,
     width,
     height,
+    timeoutMs,
   } = {}) {
     const surface = framebuffer === undefined ? this._surface : undefined;
     const attachment =
@@ -1259,10 +1442,20 @@ class Context {
     const channels = attachment.format === "r32float" ? 1 : 4;
     const rowSize = width * channels * ArrayType.BYTES_PER_ELEMENT;
     const bytesPerRow = Math.ceil(rowSize / 256) * 256;
-    const staging = this.device.createBuffer({
-      size: bytesPerRow * height,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
+    const size = bytesPerRow * height;
+    const smallReadback = size <= smallReadbackBufferSize;
+    const available = smallReadback ? this._smallReadbackBuffer : undefined;
+    if (available !== undefined) {
+      this._smallReadbackBuffer = undefined;
+    }
+    const staging =
+      available ??
+      this.device.createBuffer({
+        size: smallReadback ? smallReadbackBufferSize : size,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      });
+    let timeout;
+    let reusable = false;
     try {
       const encoder = this._encoder ?? this.device.createCommandEncoder();
       this._endPass();
@@ -1279,8 +1472,19 @@ class Context {
       } else {
         this.endFrame();
       }
-      await staging.mapAsync(GPUMapMode.READ);
-      const source = new Uint8Array(staging.getMappedRange());
+      const mapped = staging.mapAsync(GPUMapMode.READ, 0, size);
+      if (timeoutMs === undefined) {
+        await mapped;
+      } else {
+        await new Promise((resolve, reject) => {
+          timeout = setTimeout(
+            () => reject(new RuntimeError("Pixel readback timed out.")),
+            timeoutMs,
+          );
+          mapped.then(resolve, reject);
+        });
+      }
+      const source = new Uint8Array(staging.getMappedRange(0, size));
       const result = new Uint8Array(rowSize * height);
       for (let row = 0; row < height; row++) {
         const offset = (height - row - 1) * bytesPerRow;
@@ -1302,9 +1506,21 @@ class Context {
           result[i] = 255;
         }
       }
+      staging.unmap();
+      reusable = true;
       return new ArrayType(result.buffer);
     } finally {
-      staging.destroy();
+      clearTimeout(timeout);
+      if (
+        reusable &&
+        smallReadback &&
+        !this._destroyed &&
+        this._smallReadbackBuffer === undefined
+      ) {
+        this._smallReadbackBuffer = staging;
+      } else {
+        staging.destroy();
+      }
     }
   }
 
@@ -1316,9 +1532,13 @@ class Context {
     this._destroyed = true;
     this.abortFrame();
     this._uniformBufferPool.destroy();
+    this._storageBufferPool?.destroy();
+    this._smallReadbackBuffer?.destroy();
+    this._smallReadbackBuffer = undefined;
     this.shaderCache.destroy();
     this.textureCache.destroy();
     this._defaultTexture?.destroy();
+    this._emptyGlobeDepthTexture?.destroy();
     this._defaultNormalTexture?.destroy();
     this._defaultEmissiveTexture?.destroy();
     this._defaultCubeMap?.destroy();

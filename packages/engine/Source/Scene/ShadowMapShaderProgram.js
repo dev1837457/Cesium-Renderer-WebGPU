@@ -1,14 +1,12 @@
 import { Cartesian3, Cartesian4, Matrix4 } from "@cesium/core";
-import Buffer from "../Renderer/Buffer.js";
 import shadowReceiver from "../Shaders/WebGPU/ShadowReceiver.js";
 import depthSampling from "../Shaders/WebGPU/ShadowDepthSampling.js";
 import pointSampling from "../Shaders/WebGPU/ShadowPointSampling.js";
 import pointCast from "../Shaders/WebGPU/ShadowPointCast.js";
 
 function bindUniformBuffer(context, typedArray) {
-  const buffer = Buffer.createUniformBuffer({ context, typedArray });
-  context.destroyAfterFrame(buffer);
-  return { buffer: buffer._getBuffer() };
+  const buffer = context.allocateUniformBuffer(typedArray);
+  return buffer;
 }
 
 function bindPointCaster(pipeline, command, context) {

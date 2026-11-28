@@ -20,6 +20,7 @@ import BlendingState from "./BlendingState.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
+import shaderMath from "../Shaders/WebGPU/ShaderMath.js";
 import bufferPrimitiveSource from "../Shaders/WebGPU/BufferPrimitive.js";
 import bufferPointSource from "../Shaders/WebGPU/BufferPoint.js";
 import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
@@ -452,7 +453,7 @@ function renderBufferPointCollection(
       .replace(
         "POINT_POSITION",
         useFloat64
-          ? "(input.positionHigh - uniforms.cameraHigh.xyz) + (input.positionLow - uniforms.cameraLow.xyz)"
+          ? "translateRelativeToEye(input.positionHigh, input.positionLow, uniforms.cameraHigh.xyz, uniforms.cameraLow.xyz)"
           : "input.position",
       )
       .replace("PICK_LOCATION", String(attributeLocations.pickColor))
@@ -464,8 +465,8 @@ function renderBufferPointCollection(
 
     renderContext.shaderProgram = ShaderProgram.fromCache({
       context,
-      vertexShaderSource: `${bufferPrimitiveSource}\n${nativeSource}\n${weightedTranslucency}`,
-      fragmentShaderSource: `${bufferPrimitiveSource}\n${nativeSource}\n${weightedTranslucency}`,
+      vertexShaderSource: `${shaderMath}\n${bufferPrimitiveSource}\n${nativeSource}\n${weightedTranslucency}`,
+      fragmentShaderSource: `${shaderMath}\n${bufferPrimitiveSource}\n${nativeSource}\n${weightedTranslucency}`,
       vertexShaderEntryPoint: "vertex",
       fragmentShaderEntryPoint: "fragment",
       pickFragmentEntryPoint: "pick",
@@ -488,12 +489,12 @@ function renderBufferPointCollection(
       count: 6,
       instanceCount: collection.primitiveCount,
       modelMatrix: collection.modelMatrix, // shared reference
-      boundingVolume: collection.boundingVolume, // shared reference
       debugShowBoundingVolume: collection.debugShowBoundingVolume,
     });
   }
 
   const command = renderContext.command;
+  command.boundingVolume = collection.boundingVolume;
 
   if (command.instanceCount !== collection.primitiveCount) {
     command.instanceCount = collection.primitiveCount;

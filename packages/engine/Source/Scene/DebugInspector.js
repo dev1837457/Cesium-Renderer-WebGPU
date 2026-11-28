@@ -1,5 +1,4 @@
 import { Color } from "@cesium/core";
-import Buffer from "../Renderer/Buffer.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 
 function getDebugProgram(program, context) {
@@ -78,14 +77,12 @@ function getDebugProgram(program, context) {
     getBindGroups(pipeline, command, context) {
       const bindGroups =
         program.getBindGroups?.(pipeline, command, context) ?? [];
-      const buffer = Buffer.createUniformBuffer({
-        context,
-        typedArray: command.uniformMap.debugTint(),
-      });
-      context.destroyAfterFrame(buffer);
+      const buffer = context.allocateUniformBuffer(
+        command.uniformMap.debugTint(),
+      );
       bindGroups[group] = context.device.createBindGroup({
         layout: pipeline.getBindGroupLayout(group),
-        entries: [{ binding: 0, resource: { buffer: buffer._getBuffer() } }],
+        entries: [{ binding: 0, resource: buffer }],
       });
       return bindGroups;
     },

@@ -243,6 +243,38 @@ describe(
           const picked = await scene.pickAsync(new Cartesian2(0, 0));
           expect(picked?.primitive).toBe(rectangle);
         });
+        ["rejection", "timeout"].forEach((failure) => {
+          it(`recovers from a readback ${failure}`, async function () {
+            const rectangle = createLargeRectangle(0.0);
+            const framebuffer = scene.defaultView.pickFramebuffer;
+            const previousTimeout = framebuffer._readbackTimeoutMs;
+            const mapAsync = spyOn(GPUBuffer.prototype, "mapAsync");
+            framebuffer._readbackTimeoutMs = 25;
+
+            try {
+              if (failure === "timeout") {
+                mapAsync.and.callFake(() => new Promise(() => {}));
+              } else {
+                mapAsync.and.rejectWith(new Error("GPU mapping failed."));
+              }
+              await expectAsync(
+                scene.pickAsync(Cartesian2.ZERO),
+              ).toBeRejectedWithError(
+                failure === "timeout"
+                  ? /Pixel readback timed out/
+                  : /GPU mapping failed/,
+              );
+            } finally {
+              framebuffer._readbackTimeoutMs = previousTimeout;
+              mapAsync.and.callThrough();
+            }
+
+            scene.renderForSpecs();
+            expect((await scene.pickAsync(Cartesian2.ZERO))?.primitive).toBe(
+              rectangle,
+            );
+          });
+        });
       });
 
       describe("pickVoxelCoordinate", function () {

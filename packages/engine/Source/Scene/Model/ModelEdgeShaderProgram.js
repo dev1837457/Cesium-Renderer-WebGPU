@@ -1,5 +1,4 @@
 import { Color, Matrix4 } from "@cesium/core";
-import Buffer from "../../Renderer/Buffer.js";
 import ShaderProgram from "../../Renderer/ShaderProgram.js";
 import edgeSource from "../../Shaders/WebGPU/ModelEdge.js";
 
@@ -32,15 +31,11 @@ function createEdgeBindings(pipeline, command, context) {
   parameters[62] = state.oneOverLog2FarDepthFromNearPlusOne;
   parameters[63] = state.frameState.useLogDepth ? 1 : 0;
   parameters[64] = uniforms.u_pixelsPerWorld?.() ?? 1;
-  const buffer = Buffer.createUniformBuffer({
-    context,
-    typedArray: parameters,
-  });
-  context.destroyAfterFrame(buffer);
+  const buffer = context.allocateUniformBuffer(parameters);
   return [
     context.device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: { buffer: buffer._getBuffer() } }],
+      entries: [{ binding: 0, resource: buffer }],
     }),
   ];
 }

@@ -75,6 +75,7 @@ function VertexArrayFacade(context, attributes, sizeInVertices, instanced) {
         vertexBuffer: undefined,
         usage: bufferUsage,
         needsCommit: false,
+        pendingRanges: [],
         arrayBuffer: undefined,
         arrayViews: VertexArrayFacade._createArrayViews(
           attributesForUsage,
@@ -456,26 +457,44 @@ VertexArrayFacade.prototype.subCommit = function (
 };
 
 function subCommit(buffer, offsetInVertices, lengthInVertices) {
-  if (buffer.needsCommit && buffer.vertexSizeInBytes > 0) {
-    const byteOffset = buffer.vertexSizeInBytes * offsetInVertices;
-    const byteLength = buffer.vertexSizeInBytes * lengthInVertices;
+  if (
+    !buffer.needsCommit ||
+    buffer.vertexSizeInBytes === 0 ||
+    lengthInVertices === 0
+  ) {
+    return;
+  }
 
-    // PERFORMANCE_IDEA: If we want to get really crazy, we could consider updating
-    // individual attributes instead of the entire (sub-)vertex.
-    //
-    // PERFORMANCE_IDEA: Does creating the typed view add too much GC overhead?
-    buffer.vertexBuffer.copyFromArrayView(
-      new Uint8Array(buffer.arrayBuffer, byteOffset, byteLength),
-      byteOffset,
-    );
+  const start = buffer.vertexSizeInBytes * offsetInVertices;
+  const end = start + buffer.vertexSizeInBytes * lengthInVertices;
+  const ranges = buffer.pendingRanges;
+  const previous = ranges[ranges.length - 1];
+  // Upload intervening bytes from the CPU mirror when the gap is small.
+  // Keep distant edits separate so sparse updates do not stream whole buffers.
+  const maxGapBytes = 1024;
+  if (
+    previous !== undefined &&
+    start <= previous.end + maxGapBytes &&
+    end >= previous.start - maxGapBytes
+  ) {
+    previous.start = Math.min(previous.start, start);
+    previous.end = Math.max(previous.end, end);
+  } else {
+    ranges.push({ start, end });
   }
 }
 
 VertexArrayFacade.prototype.endSubCommits = function () {
-  const allBuffers = this._allBuffers;
-
-  for (let i = 0, len = allBuffers.length; i < len; ++i) {
-    allBuffers[i].needsCommit = false;
+  for (const buffer of this._allBuffers) {
+    const ranges = buffer.pendingRanges;
+    for (const { start, end } of ranges) {
+      buffer.vertexBuffer.copyFromArrayView(
+        new Uint8Array(buffer.arrayBuffer, start, end - start),
+        start,
+      );
+    }
+    ranges.length = 0;
+    buffer.needsCommit = false;
   }
 };
 

@@ -1,5 +1,4 @@
 import { DeveloperError, createGuid } from "@cesium/core";
-import Buffer from "./Buffer.js";
 
 /**
  * WGSL stages and resource bindings shared by a family of render pipelines.
@@ -56,7 +55,13 @@ class ShaderProgram {
       getBindGroups === undefined &&
       (textureBindings !== undefined || uniformBinding !== undefined)
     ) {
+      const pipelineBindings = new WeakMap();
       this.getBindGroups = (pipeline, command, context) => {
+        let cached = pipelineBindings.get(pipeline);
+        if (cached === undefined) {
+          cached = { layout: pipeline.getBindGroupLayout(0) };
+          pipelineBindings.set(pipeline, cached);
+        }
         const entries = [];
         for (const binding of textureBindings ?? []) {
           const name = typeof binding === "string" ? binding : binding.texture;
@@ -70,22 +75,31 @@ class ShaderProgram {
           }
         }
         if (uniformBinding !== undefined) {
-          const buffer = Buffer.createUniformBuffer({
-            context,
-            typedArray: uniformBinding(command.uniformMap, context),
-          });
-          context.destroyAfterFrame(buffer);
           entries.push({
             binding: entries.length,
-            resource: { buffer: buffer._getBuffer() },
+            resource: context.allocateUniformBuffer(
+              uniformBinding(command.uniformMap, context),
+            ),
           });
         }
-        return [
-          context.device.createBindGroup({
-            layout: pipeline.getBindGroupLayout(0),
-            entries,
-          }),
-        ];
+        if (
+          cached.entries?.length === entries.length &&
+          entries.every(
+            ({ resource }, index) =>
+              resource === cached.entries[index].resource,
+          )
+        ) {
+          return [cached.bindGroup];
+        }
+        const bindGroup = context.device.createBindGroup({
+          layout: cached.layout,
+          entries,
+        });
+        if (uniformBinding === undefined) {
+          cached.entries = entries;
+          cached.bindGroup = bindGroup;
+        }
+        return [bindGroup];
       };
     }
   }

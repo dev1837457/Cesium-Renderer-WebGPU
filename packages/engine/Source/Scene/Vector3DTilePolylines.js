@@ -450,11 +450,10 @@ function bindPolyline(pipeline, command, context) {
   values[38] = state.oneOverLog2FarDepthFromNearPlusOne;
   values[39] = state.frameState.useLogDepth ? 1.0 : 0.0;
   Color.pack(uniforms.u_highlightColor(), values, 40);
-  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
-  context.destroyAfterFrame(buffer);
+  const buffer = context.allocateUniformBuffer(values);
   const style = uniforms.tile_batchTexture?.() ?? context.defaultTexture;
   const entries = [
-    { binding: 0, resource: { buffer: buffer._getBuffer() } },
+    { binding: 0, resource: buffer },
     { binding: 1, resource: style.view },
   ];
   if (command.shaderProgram.fragmentShaderEntryPoint === "pick") {

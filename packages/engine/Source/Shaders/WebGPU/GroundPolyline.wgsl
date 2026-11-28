@@ -49,7 +49,7 @@ struct VertexOutput {
 @group(0) @binding(2) var packedDepth: texture_2d<f32>;
 
 fn relativeToEye(high: vec3f, low: vec3f) -> vec3f {
-  return (high - ground.cameraHigh.xyz) + (low - ground.cameraLow.xyz);
+  return translateRelativeToEye(high, low, ground.cameraHigh.xyz, ground.cameraLow.xyz);
 }
 
 fn transformPosition(position: vec3f) -> vec3f {

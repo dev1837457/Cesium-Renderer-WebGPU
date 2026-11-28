@@ -42,7 +42,7 @@ struct FragmentOutput {
 @group(0) @binding(1) var<storage, read> lines: array<Line>;
 
 fn relative(high: vec3f, low: vec3f) -> vec3f {
-    return (high - uniforms.cameraHigh.xyz) + (low - uniforms.cameraLow.xyz);
+    return translateRelativeToEye(high, low, uniforms.cameraHigh.xyz, uniforms.cameraLow.xyz);
 }
 
 @vertex fn vertex(input: PolylineVertex) -> VertexOutput {

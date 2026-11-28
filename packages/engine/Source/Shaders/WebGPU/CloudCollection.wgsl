@@ -22,7 +22,7 @@ struct CloudVertex {
 
 fn projectCloud(high: vec4f, low: vec4f, packed: vec4f, sizeSlice: vec4f, color: vec4f, direction: vec2f) -> CloudVertex {
     let offset = direction - vec2f(0.5);
-    let relative = (high.xyz - uniforms.cameraHigh.xyz) + (low.xyz - uniforms.cameraLow.xyz);
+    let relative = translateRelativeToEye(high.xyz, low.xyz, uniforms.cameraHigh.xyz, uniforms.cameraLow.xyz);
     var eye = uniforms.modelViewRelativeToEye * vec4f(relative, 1.0);
     eye = vec4f(eye.xy + vec2f(high.w, low.w) * offset, eye.zw);
     var clip = uniforms.projection * eye;

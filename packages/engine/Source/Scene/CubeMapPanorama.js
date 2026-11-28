@@ -7,7 +7,6 @@ import {
   defined,
   destroyObject,
 } from "@cesium/core";
-import Buffer from "../Renderer/Buffer.js";
 import CubeMap from "../Renderer/CubeMap.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import loadCubeMap from "../Renderer/loadCubeMap.js";
@@ -165,16 +164,12 @@ function bindPanorama(pipeline, command, context) {
   panoramaUniforms[17] = owner._morphTime;
   panoramaUniforms[18] = owner._useHdr ? state.gamma : 1;
 
-  const values = Buffer.createUniformBuffer({
-    context,
-    typedArray: panoramaUniforms,
-  });
-  context.destroyAfterFrame(values);
+  const values = context.allocateUniformBuffer(panoramaUniforms);
   return [
     context.device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
       entries: [
-        { binding: 0, resource: { buffer: values._getBuffer() } },
+        { binding: 0, resource: values },
         { binding: 1, resource: owner._cubeMap.view },
         { binding: 2, resource: owner._cubeMap.gpuSampler },
       ],

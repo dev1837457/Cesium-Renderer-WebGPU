@@ -1,5 +1,4 @@
 import { Cartesian3, DeveloperError } from "@cesium/core";
-import Buffer from "../Renderer/Buffer.js";
 import fabricMaterial from "../Shaders/WebGPU/FabricMaterial.js";
 import {
   getUniformLayout,
@@ -119,14 +118,10 @@ function addUniforms(node, names, state, declarations) {
           unsigned,
         );
       }
-      const buffer = Buffer.createUniformBuffer({
-        context,
-        typedArray: packed,
-      });
-      context.destroyAfterFrame(buffer);
+      const buffer = context.allocateUniformBuffer(packed);
       entries.push({
         binding: bufferBinding,
-        resource: { buffer: buffer._getBuffer() },
+        resource: buffer,
       });
     },
   };
@@ -249,14 +244,10 @@ function createFabricMaterial(material, firstBinding) {
         Cartesian3.pack(state.lightDirectionEC, light, 0);
         light[3] = Number(flat);
         Cartesian3.pack(state.lightColor, light, 4);
-        const buffer = Buffer.createUniformBuffer({
-          context,
-          typedArray: light,
-        });
-        context.destroyAfterFrame(buffer);
+        const buffer = context.allocateUniformBuffer(light);
         entries.push({
           binding: lightingBinding,
-          resource: { buffer: buffer._getBuffer() },
+          resource: buffer,
         });
       }
       for (const { path, bind } of binders) {

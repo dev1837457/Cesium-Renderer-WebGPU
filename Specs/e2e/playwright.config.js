@@ -56,15 +56,18 @@ export default defineConfig({
         channel: "chromium",
         viewport: defaultViewport,
         launchOptions: {
-          args: ["--enable-unsafe-webgpu"],
+          args: [
+            "--enable-unsafe-webgpu",
+            ...(process.env.CESIUM_SOFTWARE_GPU === "1"
+              ? [
+                  "--use-gl=angle",
+                  "--use-angle=swiftshader",
+                  "--use-webgpu-adapter=swiftshader",
+                  "--enable-unsafe-swiftshader",
+                ]
+              : []),
+          ],
         },
-      },
-    },
-    {
-      name: "firefox",
-      use: {
-        ...devices["Desktop Firefox"],
-        viewport: defaultViewport,
       },
     },
     {

@@ -16,6 +16,7 @@ function PickFramebuffer(context) {
   passState.viewport = new BoundingRectangle();
 
   this._context = context;
+  this._readbackTimeoutMs = 5000;
   this._fb = new FramebufferManager({
     depthStencil: true,
   });
@@ -137,7 +138,14 @@ PickFramebuffer.prototype.endAsync = async function (
     screenSpaceRectangle.x + Math.floor((screenSpaceRectangle.width - 1) / 2);
   const centerY =
     screenSpaceRectangle.y + Math.floor((screenSpaceRectangle.height - 1) / 2);
-  const pixels = await context.readPixels({ x, y, width, height, framebuffer });
+  const pixels = await context.readPixels({
+    x,
+    y,
+    width,
+    height,
+    framebuffer,
+    timeoutMs: this._readbackTimeoutMs,
+  });
   return pickObjectsFromPixels(
     context,
     pixels,
@@ -175,7 +183,14 @@ PickFramebuffer.prototype.readCenterPixel = async function (
     context.endFrame();
     return new Uint8Array(4);
   }
-  return context.readPixels({ x, y, width: 1, height: 1, framebuffer });
+  return context.readPixels({
+    x,
+    y,
+    width: 1,
+    height: 1,
+    framebuffer,
+    timeoutMs: this._readbackTimeoutMs,
+  });
 };
 
 PickFramebuffer.prototype.isDestroyed = function () {

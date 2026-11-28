@@ -252,9 +252,8 @@ function bindVectorClassification(pipeline, command, context) {
   Color.pack(uniforms.u_highlightColor(), values, 20);
   values[24] = command.owner._batchTable.featuresLength;
   values[25] = state.frameState.highDynamicRange ? state.gamma : 1.0;
-  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
-  context.destroyAfterFrame(buffer);
-  const entries = [{ binding: 0, resource: { buffer: buffer._getBuffer() } }];
+  const buffer = context.allocateUniformBuffer(values);
+  const entries = [{ binding: 0, resource: buffer }];
   const entryPoint = command.shaderProgram.fragmentShaderEntryPoint;
   if (entryPoint !== "stencil") {
     const style = uniforms.tile_batchTexture?.() ?? context.defaultTexture;

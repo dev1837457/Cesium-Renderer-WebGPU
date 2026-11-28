@@ -272,6 +272,9 @@ Object.defineProperties(UniformState.prototype, {
       return this._model;
     },
     set: function (matrix) {
+      if (Matrix4.equals(matrix, this._model)) {
+        return;
+      }
       Matrix4.clone(matrix, this._model);
 
       this._modelView3DDirty = true;

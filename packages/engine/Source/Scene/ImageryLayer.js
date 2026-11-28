@@ -1482,13 +1482,12 @@ const reprojectionRows = 64;
 
 function createReprojectionBindings(pipeline, command, context) {
   const { rows, texture } = command.uniformMap;
-  const uniform = Buffer.createUniformBuffer({ context, typedArray: rows });
-  context.destroyAfterFrame(uniform);
+  const uniform = context.allocateUniformBuffer(rows);
   return [
     context.device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
       entries: [
-        { binding: 0, resource: { buffer: uniform._getBuffer() } },
+        { binding: 0, resource: uniform },
         { binding: 1, resource: texture.view },
         { binding: 2, resource: texture.gpuSampler },
       ],

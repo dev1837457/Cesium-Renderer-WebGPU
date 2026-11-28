@@ -1,3 +1,4 @@
+import BindGroupCache from "../Renderer/BindGroupCache.js";
 import {
   Cartesian2,
   Cartesian3,
@@ -332,6 +333,7 @@ function createBindings(count, options, vectors, material, usesWaterMask) {
   const values = new Float32Array(
     baseUniformFloats + Math.max(1, count) * layerUniformFloats,
   );
+  const pipelineBindings = new BindGroupCache();
 
   return (pipeline, command, context) => {
     const uniformMap = command.uniformMap;
@@ -498,10 +500,7 @@ function createBindings(count, options, vectors, material, usesWaterMask) {
       }
     }
     return [
-      context.device.createBindGroup({
-        layout: pipeline.getBindGroupLayout(0),
-        entries,
-      }),
+      pipelineBindings.get(context.device, pipeline, uniformMap, entries),
     ];
   };
 }

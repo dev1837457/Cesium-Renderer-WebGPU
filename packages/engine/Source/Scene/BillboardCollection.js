@@ -726,9 +726,14 @@ BillboardCollection.prototype.computeNewBuffersUsage = function () {
   let usageChanged = false;
 
   const properties = this._propertiesChanged;
+  const packedPositionChanged =
+    properties[ROTATION_INDEX] !== 0 || properties[SCALE_INDEX] !== 0;
   for (let k = 0; k < NUMBER_OF_PROPERTIES; ++k) {
-    const newUsage =
-      properties[k] === 0 ? BufferUsage.STATIC_DRAW : BufferUsage.STREAM_DRAW;
+    const changed =
+      properties[k] !== 0 || (k === POSITION_INDEX && packedPositionChanged);
+    const newUsage = changed
+      ? BufferUsage.STREAM_DRAW
+      : BufferUsage.STATIC_DRAW;
     usageChanged = usageChanged || buffersUsage[k] !== newUsage;
     buffersUsage[k] = newUsage;
   }
@@ -1497,11 +1502,12 @@ function createBillboardBindings(pipeline, command, context) {
   Color.pack(command.uniformMap.u_highlightColor(), values, 68);
   const batchTable = command.owner._batchTable;
   values[72] = batchTable?.featuresLength ?? 0;
-  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
-  context.destroyAfterFrame(buffer);
   const atlas = command.uniformMap.u_atlas();
+  values[73] = atlas.width;
+  values[74] = atlas.height;
+  const buffer = context.allocateUniformBuffer(values);
   const entries = [
-    { binding: 0, resource: { buffer: buffer._getBuffer() } },
+    { binding: 0, resource: buffer },
     { binding: 1, resource: atlas.view },
     { binding: 2, resource: atlas.gpuSampler },
   ];

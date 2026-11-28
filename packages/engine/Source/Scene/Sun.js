@@ -9,7 +9,6 @@ import {
   defined,
   destroyObject,
 } from "@cesium/core";
-import Buffer from "../Renderer/Buffer.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import RenderState from "../Renderer/RenderState.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
@@ -104,15 +103,11 @@ function bindSun(pipeline, command, context) {
   sunUniforms[6] = owner._radiusTS;
   sunUniforms[7] = owner._useHdr ? uniformState.gamma : 1;
 
-  const values = Buffer.createUniformBuffer({
-    context,
-    typedArray: sunUniforms,
-  });
-  context.destroyAfterFrame(values);
+  const values = context.allocateUniformBuffer(sunUniforms);
   return [
     context.device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: { buffer: values._getBuffer() } }],
+      entries: [{ binding: 0, resource: values }],
     }),
   ];
 }

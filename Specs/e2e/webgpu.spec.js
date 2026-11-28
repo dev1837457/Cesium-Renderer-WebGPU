@@ -22,12 +22,14 @@ async function openWebGPUViewer(cesiumPage, page) {
     }
   });
   await cesiumPage.goto();
-  test.skip(
-    !(await page.evaluate(
-      async () => !!(await navigator.gpu?.requestAdapter()),
-    )),
-    "A WebGPU adapter is required",
+  const available = await page.evaluate(
+    async () => !!(await navigator.gpu?.requestAdapter()),
   );
+  if (process.env.CESIUM_REQUIRE_WEBGPU === "1") {
+    expect(available, "A WebGPU adapter is required").toBe(true);
+  } else {
+    test.skip(!available, "A WebGPU adapter is required");
+  }
 }
 
 for (const useOIT of [false, true]) {

@@ -1,5 +1,4 @@
 import { WebGLConstants } from "@cesium/core";
-import Buffer from "./Buffer.js";
 import DrawCommand from "./DrawCommand.js";
 import RenderState from "./RenderState.js";
 import ShaderProgram from "./ShaderProgram.js";
@@ -50,18 +49,34 @@ struct ClearOutput {
 const noColorWrites = { red: false, green: false, blue: false, alpha: false };
 const replaceStencil = { zPass: WebGLConstants.REPLACE };
 
+const clearShaders = new WeakMap();
+
 function bindClearValues(pipeline, command, context) {
   return [
-    context.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [
-        {
-          binding: 0,
-          resource: { buffer: command.uniformMap.values._getBuffer() },
-        },
-      ],
-    }),
+    context.getSharedUniformBindGroup(pipeline, command.uniformMap.values),
   ];
+}
+
+function getClearShader(context, formats) {
+  let shaders = clearShaders.get(context);
+  if (shaders === undefined) {
+    shaders = new Map();
+    clearShaders.set(context, shaders);
+  }
+  const key = formats.join(",");
+  let shader = shaders.get(key);
+  if (shader === undefined) {
+    // Keep the program and its pipelines alive until the context is destroyed.
+    shader = ShaderProgram.fromCache({
+      context,
+      vertexShaderSource: vertexSource,
+      fragmentShaderSource: createFragmentSource(formats),
+      bindingKey: "clear-values",
+      getBindGroups: bindClearValues,
+    });
+    shaders.set(key, shader);
+  }
+  return shader;
 }
 
 /**
@@ -85,54 +100,36 @@ function clearFramebuffer(
   const depthEnabled =
     clear.depth !== undefined &&
     frame.depth?.format.startsWith("depth") === true;
-  const values = Buffer.createUniformBuffer({
-    context,
-    typedArray: new Float32Array([
-      color?.red ?? 0,
-      color?.green ?? 0,
-      color?.blue ?? 0,
-      color?.alpha ?? 0,
-      clear.depth ?? 0,
-      0,
-      0,
-      0,
-    ]),
+  const values = new Float32Array([
+    color?.red ?? 0,
+    color?.green ?? 0,
+    color?.blue ?? 0,
+    color?.alpha ?? 0,
+    clear.depth ?? 0,
+    0,
+    0,
+    0,
+  ]);
+  const renderState = new RenderState({
+    scissorTest,
+    colorMask: color === undefined ? noColorWrites : state?.colorMask,
+    depthTest: { enabled: depthEnabled, func: WebGLConstants.ALWAYS },
+    depthMask: depthEnabled,
+    stencilMask: state?.stencilMask,
+    stencilTest: {
+      enabled: stencilEnabled,
+      reference: clear.stencil,
+      frontOperation: replaceStencil,
+      backOperation: replaceStencil,
+    },
   });
-  try {
-    const shaderProgram = ShaderProgram.fromCache({
-      context,
-      vertexShaderSource: vertexSource,
-      fragmentShaderSource: createFragmentSource(colorFormats),
-      bindingKey: "clear-values",
-      getBindGroups: bindClearValues,
-    });
-    try {
-      const renderState = new RenderState({
-        scissorTest,
-        colorMask: color === undefined ? noColorWrites : state?.colorMask,
-        depthTest: { enabled: depthEnabled, func: WebGLConstants.ALWAYS },
-        depthMask: depthEnabled,
-        stencilMask: state?.stencilMask,
-        stencilTest: {
-          enabled: stencilEnabled,
-          reference: clear.stencil,
-          frontOperation: replaceStencil,
-          backOperation: replaceStencil,
-        },
-      });
-      new DrawCommand({
-        framebuffer,
-        count: 3,
-        renderState,
-        shaderProgram,
-        uniformMap: { values },
-      }).execute(context);
-    } finally {
-      context.destroyAfterFrame(shaderProgram);
-    }
-  } finally {
-    context.destroyAfterFrame(values);
-  }
+  new DrawCommand({
+    framebuffer,
+    count: 3,
+    renderState,
+    shaderProgram: getClearShader(context, colorFormats),
+    uniformMap: { values },
+  }).execute(context);
 }
 
 export default clearFramebuffer;

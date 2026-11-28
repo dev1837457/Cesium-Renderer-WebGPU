@@ -20,7 +20,11 @@ fn screenPosition(clip: vec4f, viewport: vec2f) -> vec2f {
 }
 
 fn normalized2(v: vec2f) -> vec2f {
-    return v / max(length(v), 0.000001);
+    let magnitude = length(v);
+    if magnitude <= 0.000001 {
+        return vec2f(0.0);
+    }
+    return v / magnitude;
 }
 
 struct PolylineJoin {

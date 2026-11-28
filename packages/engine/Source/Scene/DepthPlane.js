@@ -12,7 +12,6 @@ import {
   defined,
 } from "@cesium/core";
 import FeatureDetection from "../Core/FeatureDetection.js";
-import Buffer from "../Renderer/Buffer.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
@@ -137,12 +136,11 @@ function bindDepthPlane(pipeline, command, context) {
   values[62] = uniformState.oneOverLog2FarDepthFromNearPlusOne;
   values[63] = command.owner._useLogDepth ? 1 : 0;
 
-  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
-  context.destroyAfterFrame(buffer);
+  const buffer = context.allocateUniformBuffer(values);
   return [
     context.device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: { buffer: buffer._getBuffer() } }],
+      entries: [{ binding: 0, resource: buffer }],
     }),
   ];
 }

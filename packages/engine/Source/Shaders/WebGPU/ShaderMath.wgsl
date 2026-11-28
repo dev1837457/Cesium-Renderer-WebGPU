@@ -27,6 +27,9 @@ fn octDecodePacked(encoding: u32) -> vec3f {
 }
 
 fn distanceScale(parameters: vec4f, distanceSquared: f32) -> f32 {
+  if parameters.y == parameters.w {
+    return parameters.y;
+  }
   let near = parameters.x * parameters.x;
   let far = parameters.z * parameters.z;
   let fraction = pow(clamp((distanceSquared - near) / max(far - near, 0.000001), 0.0, 1.0), 0.2);
@@ -34,5 +37,9 @@ fn distanceScale(parameters: vec4f, distanceSquared: f32) -> f32 {
 }
 
 fn translateRelativeToEye(high: vec3f, low: vec3f, cameraHigh: vec3f, cameraLow: vec3f) -> vec3f {
-  return (high - cameraHigh) + (low - cameraLow);
+  // EncodedCartesian3 stores the high parts as multiples of 65536.
+  // Rounding their difference in those units prevents the compiler from
+  // reassociating the expression into a subtraction of rounded world positions.
+  let highDelta = round((high - cameraHigh) * (1.0 / 65536.0));
+  return fma(highDelta, vec3f(65536.0), low - cameraLow);
 }

@@ -10,7 +10,6 @@ import {
 } from "@cesium/core";
 import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
 import shaderMath from "../Shaders/WebGPU/ShaderMath.js";
-import Buffer from "../Renderer/Buffer.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
 import classificationSource from "../Shaders/WebGPU/ClassificationPrimitive.js";
 import polylineJoin from "../Shaders/WebGPU/PolylineJoin.js";
@@ -487,16 +486,10 @@ function createBindings(
           ));
     }
 
-    const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
-    const instanceBuffer = Buffer.createStorageBuffer({
-      context,
-      typedArray: instances,
-    });
-    context.destroyAfterFrame(buffer);
-    context.destroyAfterFrame(instanceBuffer);
+    const buffer = context.allocateUniformBuffer(values);
     const entries = [
-      { binding: 0, resource: { buffer: buffer._getBuffer() } },
-      { binding: 1, resource: { buffer: instanceBuffer._getBuffer() } },
+      { binding: 0, resource: buffer },
+      { binding: 1, resource: context.allocateStorageBuffer(instances) },
     ];
     surfaceMaterial?.bind(
       context,

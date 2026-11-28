@@ -26,11 +26,6 @@ struct VertexOutput {
     @location(4) @interpolate(flat) shape: vec4f,
 }
 
-struct FragmentOutput {
-    @location(0) color: vec4f,
-    @builtin(frag_depth) depth: f32,
-}
-
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
 
 fn unpackRgb(encoding: f32) -> vec3f {
@@ -39,9 +34,8 @@ fn unpackRgb(encoding: f32) -> vec3f {
 }
 
 @vertex fn vertex(point: Point, @builtin(vertex_index) vertexIndex: u32) -> VertexOutput {
-    let corners = array<vec2f, 6>(
-        vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0),
-        vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
+    let corners = array<vec2f, 4>(
+        vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0),
     );
     let corner = corners[vertexIndex];
     let relative = translateRelativeToEye(point.highAndSize.xyz, point.lowAndOutline.xyz, uniforms.cameraHigh.xyz, uniforms.cameraLow.xyz);
@@ -70,15 +64,23 @@ fn unpackRgb(encoding: f32) -> vec3f {
         clip.z = -clip.w;
         fromNearPlusOne = 1.0;
     }
-    if uniforms.logarithmicDepth.y != 0.0 {
-        clip.z = clamp(clip.z, -abs(clip.w), abs(clip.w));
+    let useLogDepth = uniforms.logarithmicDepth.y != 0.0;
+    let projectedZ = select(clip.z, clamp(clip.z, -abs(clip.w), abs(clip.w)), useLogDepth);
+    let windowZ = (projectedZ + clip.w) * 0.5;
+    let validDepth = !useLogDepth || (fromNearPlusOne >= 1.0 && fromNearPlusOne <= uniforms.depth.w);
+    let windowDepth = windowZ / select(clip.w, 1.0, clip.w == 0.0);
+    var nativeZ = windowZ;
+    if useLogDepth && validDepth {
+        // Both triangles have constant depth. Set it in the vertex stage so
+        // depth testing can reject occluded fragments before shading them.
+        nativeZ = log2(fromNearPlusOne) * uniforms.logarithmicDepth.x * clip.w;
     }
     clip = vec4f(
         clip.xy + corner * (paddedSize / uniforms.viewport.xy) * clip.w,
-        (clip.z + clip.w) * 0.5,
+        nativeZ,
         clip.w,
     );
-    if (packedShowAndAlpha >> 8u) == 0u || scaledSize <= 0.0 || opacity < 0.004 ||
+    if !validDepth || (packedShowAndAlpha >> 8u) == 0u || scaledSize <= 0.0 || opacity < 0.004 ||
         eyeDistanceSquared < point.distancesAndSplit.x || eyeDistanceSquared > point.distancesAndSplit.y {
         clip = vec4f(2.0, 2.0, 0.0, 1.0);
     }
@@ -89,7 +91,7 @@ fn unpackRgb(encoding: f32) -> vec3f {
         vec4f(unpackRgb(point.colors.x), alphas.x * opacity),
         vec4f(unpackRgb(point.colors.y), alphas.y * opacity),
         vec4f(unpackRgb(point.colors.z), alphas.z),
-        vec4f(inner, 2.0 / paddedSize, point.distancesAndSplit.w, fromNearPlusOne),
+        vec4f(inner, 2.0 / paddedSize, point.distancesAndSplit.w, windowDepth),
     );
 }
 
@@ -107,62 +109,49 @@ fn pointColor(input: VertexOutput) -> vec4f {
     return vec4f(color.rgb, color.a * circle);
 }
 
-fn pointDepth(input: VertexOutput) -> f32 {
-    if uniforms.logarithmicDepth.y == 0.0 {
-        return input.position.z;
-    }
-    let depth = input.shape.w;
-    if depth < 1.0 || depth > uniforms.depth.w {
-        discard;
-    }
-    return log2(depth) * uniforms.logarithmicDepth.x;
-}
-
-fn fragmentColorOutput(input: VertexOutput) -> FragmentOutput {
+fn fragmentColor(input: VertexOutput) -> vec4f {
     let color = pointColor(input);
     if color.a < 0.005 {
         discard;
     }
-    return FragmentOutput(color, pointDepth(input));
+    return color;
 }
 
-@fragment fn opaque(input: VertexOutput) -> FragmentOutput {
+@fragment fn opaque(input: VertexOutput) -> @location(0) vec4f {
     let color = pointColor(input);
     if color.a < 0.995 {
         discard;
     }
-    return FragmentOutput(color, pointDepth(input));
+    return color;
 }
 
-fn translucentColorOutput(input: VertexOutput) -> FragmentOutput {
+fn translucentColor(input: VertexOutput) -> vec4f {
     let color = pointColor(input);
     if color.a < 0.005 || color.a >= 0.995 {
         discard;
     }
-    return FragmentOutput(color, pointDepth(input));
+    return color;
 }
 
-@fragment fn pick(input: VertexOutput) -> FragmentOutput {
+@fragment fn pick(input: VertexOutput) -> @location(0) vec4f {
     if pointColor(input).a < 0.005 {
         discard;
     }
-    return FragmentOutput(input.pickColor, pointDepth(input));
+    return input.pickColor;
 }
 
-@fragment fn fragment(input: VertexOutput) -> FragmentOutput {
-    return fragmentColorOutput(input);
+@fragment fn fragment(input: VertexOutput) -> @location(0) vec4f {
+    return fragmentColor(input);
 }
 
 @fragment fn oit(input: VertexOutput) -> TranslucencyOutput {
-    let output = fragmentColorOutput(input);
-    return encodeTranslucency(output.color, output.depth, input.position.z);
+    return encodeTranslucency(fragmentColor(input), input.position.z, input.shape.w);
 }
 
-@fragment fn translucent(input: VertexOutput) -> FragmentOutput {
-    return translucentColorOutput(input);
+@fragment fn translucent(input: VertexOutput) -> @location(0) vec4f {
+    return translucentColor(input);
 }
 
 @fragment fn oitTranslucent(input: VertexOutput) -> TranslucencyOutput {
-    let output = translucentColorOutput(input);
-    return encodeTranslucency(output.color, output.depth, input.position.z);
+    return encodeTranslucency(translucentColor(input), input.position.z, input.shape.w);
 }

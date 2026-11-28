@@ -1,5 +1,4 @@
 import { Cartesian3, Color } from "@cesium/core";
-import Buffer from "../Renderer/Buffer.js";
 import surfaceMaterial from "../Shaders/WebGPU/SurfaceMaterial.js";
 import waterNoise from "../Shaders/WebGPU/WaterNoise.js";
 import Material from "./Material.js";
@@ -190,12 +189,8 @@ function createSurfaceMaterial(material, binding) {
         Cartesian3.pack(state.lightColor, values, 24);
         values[27] = Number(state.frameState.mode === SceneMode.SCENE3D);
       }
-      const buffer = Buffer.createUniformBuffer({
-        context,
-        typedArray: values,
-      });
-      context.destroyAfterFrame(buffer);
-      entries.push({ binding, resource: { buffer: buffer._getBuffer() } });
+      const buffer = context.allocateUniformBuffer(values);
+      entries.push({ binding, resource: buffer });
       if (image) {
         const texture =
           material._textures[water ? "specularMap" : "image"] ??

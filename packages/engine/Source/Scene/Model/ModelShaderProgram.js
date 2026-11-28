@@ -13,7 +13,7 @@ import atmosphereCommon from "../../Shaders/WebGPU/AtmosphereCommon.js";
 import eyeToGeodeticDelta from "../../Shaders/WebGPU/EyeToGeodeticDelta.js";
 import imageryLayer from "../../Shaders/WebGPU/ImageryLayer.js";
 import weightedTranslucency from "../../Shaders/WebGPU/WeightedTranslucency.js";
-import Buffer from "../../Renderer/Buffer.js";
+import BindGroupCache from "../../Renderer/BindGroupCache.js";
 import Pass from "../../Renderer/Pass.js";
 import ShaderProgram from "../../Renderer/ShaderProgram.js";
 import Texture from "../../Renderer/Texture.js";
@@ -1085,9 +1085,10 @@ function shaderForModel(resources, limits) {
 }
 
 function bindStorageBuffer(context, entries, binding, typedArray) {
-  const buffer = Buffer.createStorageBuffer({ context, typedArray });
-  context.destroyAfterFrame(buffer);
-  entries.push({ binding, resource: { buffer: buffer._getBuffer() } });
+  entries.push({
+    binding,
+    resource: context.allocateStorageBuffer(typedArray),
+  });
 }
 
 function bindImageBasedLighting(context, model, values, entries) {
@@ -1646,6 +1647,7 @@ function createModelShaderProgram(resources, frameState) {
   const options = shaderForModel(resources, frameState.context.device.limits);
   const source = `${options.source}\n${weightedTranslucency}`;
   const bind = createBindings(options, frameState);
+  const bindGroups = new BindGroupCache();
   const needsExplicitFloatLayouts =
     !frameState.context.textureFloatLinear &&
     options.custom?.hasSampledTextures === true;
@@ -1690,10 +1692,12 @@ function createModelShaderProgram(resources, frameState) {
     },
     getBindGroups(pipeline, command, context) {
       return [
-        context.device.createBindGroup({
-          layout: pipeline.getBindGroupLayout(0),
-          entries: bind(command, context),
-        }),
+        bindGroups.get(
+          context.device,
+          pipeline,
+          command.uniformMap,
+          bind(command, context),
+        ),
       ];
     },
     prepareBindings: needsExplicitFloatLayouts

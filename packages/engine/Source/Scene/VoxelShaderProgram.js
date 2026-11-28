@@ -6,7 +6,6 @@ import {
   Matrix3,
   Matrix4,
 } from "@cesium/core";
-import Buffer from "../Renderer/Buffer.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
 import postProcessDepth from "../Shaders/WebGPU/PostProcessDepth.js";
 import intersectBox from "../Shaders/WebGPU/Voxels/IntersectBox.js";
@@ -81,9 +80,8 @@ function createShapeUniforms(shape) {
 }
 
 function bindUniformBuffer(context, entries, binding, typedArray) {
-  const buffer = Buffer.createUniformBuffer({ context, typedArray });
-  context.destroyAfterFrame(buffer);
-  entries.push({ binding, resource: { buffer: buffer._getBuffer() } });
+  const buffer = context.allocateUniformBuffer(typedArray);
+  entries.push({ binding, resource: buffer });
 }
 
 function metadataOrder(primitive) {
@@ -236,7 +234,7 @@ function createVoxelShaderProgram(primitive, context) {
       clippingCount > 0 ? "intersectClippingPlanes(local, intersections);" : "",
     ),
   ].join("\n");
-  const values = new Float32Array(124);
+  const values = new Float32Array(128);
   const integers = new Int32Array(values.buffer);
   return new ShaderProgram({
     context,
@@ -247,7 +245,38 @@ function createVoxelShaderProgram(primitive, context) {
     getBindGroups(pipeline, command, context) {
       const state = context.uniformState;
       const uniforms = primitive._uniforms;
-      Matrix4.pack(state.inverseProjection, values, 0);
+      const orthographic = state.orthographicIn3D;
+      // The automatic GLSL uniform uses zero to signal orthographic projection.
+      // The WebGPU voxel shader unprojects rays and depth with the matrix itself.
+      if (orthographic) {
+        const projection = state.projection;
+        const x = 1 / projection[0];
+        const y = 1 / projection[5];
+        const z = 1 / projection[10];
+        values.set(
+          [
+            x,
+            0,
+            0,
+            0,
+            0,
+            y,
+            0,
+            0,
+            0,
+            0,
+            z,
+            0,
+            -projection[12] * x,
+            -projection[13] * y,
+            -projection[14] * z,
+            1,
+          ],
+          0,
+        );
+      } else {
+        Matrix4.pack(state.inverseProjection, values, 0);
+      }
       Matrix4.pack(uniforms.transformPositionViewToLocal, values, 16);
       Matrix4.pack(
         Matrix4.fromRotationTranslation(
@@ -294,13 +323,20 @@ function createVoxelShaderProgram(primitive, context) {
       values.set(
         [
           uniforms.stepSize,
-          Number(state.projection[15] === 1),
-          Number(depthTexture !== undefined),
+          Number(orthographic),
+          Number(
+            depthTexture !== undefined &&
+              depthTexture !== context._emptyGlobeDepthTexture,
+          ),
           Number(primitive.nearestSampling),
         ],
         116,
       );
       Cartesian3.pack(state.lightDirectionEC, values, 120);
+      const { inputDimensions, megatextureTileCounts } = uniforms;
+      values[124] = 1 / (inputDimensions.x * megatextureTileCounts.x);
+      values[125] = 1 / (inputDimensions.y * megatextureTileCounts.y);
+      values[126] = 1 / (inputDimensions.z * megatextureTileCounts.z);
 
       const entries = [
         { binding: 1, resource: uniforms.octreeInternalNodeTexture.view },

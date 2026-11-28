@@ -215,6 +215,39 @@ describe(
       expect(vaf.va[0].va.getAttribute(1).strideInBytes).toEqual(2 * 2);
     });
 
+    it("uploads nearby sub-commit ranges without changing their intervening vertices", async function () {
+      const vaf = new VertexArrayFacade(
+        context,
+        [
+          {
+            index: 0,
+            componentsPerAttribute: 1,
+            usage: BufferUsage.STREAM_DRAW,
+          },
+        ],
+        5,
+      );
+      try {
+        const write = vaf.writers[0];
+        for (let i = 0; i < 5; i++) {
+          write(i, i);
+        }
+        vaf.commit();
+
+        write(3, 20);
+        vaf.subCommit(3, 1);
+        write(1, 10);
+        vaf.subCommit(1, 1);
+        vaf.endSubCommits();
+
+        const vertices = new Float32Array(5);
+        await vaf.va[0].va.getAttribute(0).vertexBuffer.getBufferData(vertices);
+        expect(Array.from(vertices)).toEqual([0, 10, 2, 20, 4]);
+      } finally {
+        vaf.destroy();
+      }
+    });
+
     it("sub-commits", function () {
       const positionIndex = 0;
       const temperatureIndex = 2;

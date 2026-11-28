@@ -20,6 +20,7 @@ struct Boundary {
 struct Intersections {
   boundaries: array<Boundary, INTERSECTION_COUNT * 2>,
   index: i32,
+  count: i32,
   surrounding: i32,
   insideShape: bool,
   distanceToDepthBuffer: f32,
@@ -55,27 +56,29 @@ fn setShapeIntersection(
 }
 
 fn initializeIntersections(intersections: ptr<function, Intersections>) {
-  let count = INTERSECTION_COUNT * 2;
-  for (var index = 1; index < count; index++) {
+  var count = 0;
+  for (var index = 0; index < INTERSECTION_COUNT * 2; index++) {
     let current = (*intersections).boundaries[index];
-    var position = index;
+    if (current.surface.w == NO_HIT) {
+      continue;
+    }
+    var position = count;
     while (position > 0 && (*intersections).boundaries[position - 1].surface.w > current.surface.w) {
       (*intersections).boundaries[position] = (*intersections).boundaries[position - 1];
       position -= 1;
     }
     (*intersections).boundaries[position] = current;
+    count += 1;
   }
+  (*intersections).count = count;
 }
 
 fn nextIntersection(intersections: ptr<function, Intersections>) -> RayShapeIntersection {
-  let count = INTERSECTION_COUNT * 2;
+  let count = (*intersections).count;
   var interval = missingIntersection();
   while ((*intersections).index < count) {
     let boundary = (*intersections).boundaries[(*intersections).index];
     (*intersections).index += 1;
-    if (boundary.surface.w == NO_HIT) {
-      continue;
-    }
     (*intersections).surrounding += select(-1, 1, boundary.entry);
     if (boundary.positive) {
       (*intersections).insideShape = boundary.entry;

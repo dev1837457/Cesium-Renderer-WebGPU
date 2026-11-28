@@ -2,6 +2,7 @@ import { Cartesian3, Cartesian4, Color, Matrix4 } from "@cesium/core";
 import ApproximateTerrainHeights from "../Core/ApproximateTerrainHeights.js";
 import Buffer from "../Renderer/Buffer.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
+import shaderMath from "../Shaders/WebGPU/ShaderMath.js";
 import groundPolyline from "../Shaders/WebGPU/GroundPolyline.js";
 import windowToEye from "../Shaders/WebGPU/WindowToEye.js";
 
@@ -148,19 +149,18 @@ function createBindings(groundPrimitive, primitive) {
           : batch.getBatchedAttribute(index, indices.show);
     }
 
-    const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
+    const buffer = context.allocateUniformBuffer(values);
     const instances = Buffer.createStorageBuffer({
       context,
       typedArray: instanceData,
     });
-    context.destroyAfterFrame(buffer);
     context.destroyAfterFrame(instances);
 
     return [
       context.device.createBindGroup({
         layout: pipeline.getBindGroupLayout(0),
         entries: [
-          { binding: 0, resource: { buffer: buffer._getBuffer() } },
+          { binding: 0, resource: buffer },
           { binding: 1, resource: { buffer: instances._getBuffer() } },
           {
             binding: 2,
@@ -190,7 +190,7 @@ function createGroundPolylineShaderProgram(groundPrimitive, frameState) {
       "MAX_TERRAIN_HEIGHT",
       ApproximateTerrainHeights._defaultMaxTerrainHeight.toFixed(1),
     );
-  const source = `${windowToEye}\n${code}`;
+  const source = `${shaderMath}\n${windowToEye}\n${code}`;
   return new ShaderProgram({
     context: frameState.context,
     vertexShaderSource: source,

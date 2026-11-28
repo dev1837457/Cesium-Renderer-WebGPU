@@ -1,5 +1,4 @@
 import { Cartesian3, Matrix3, Matrix4 } from "@cesium/core";
-import Buffer from "../../Renderer/Buffer.js";
 import materialExtensions from "../../Shaders/WebGPU/ModelMaterialExtensions.js";
 
 const transformScratch = new Matrix4();
@@ -174,14 +173,10 @@ function createModelMaterialExtensions(
           { binding: binding + 1, resource: texture.gpuSampler },
         );
       }
-      const buffer = Buffer.createUniformBuffer({
-        context,
-        typedArray: packed,
-      });
-      context.destroyAfterFrame(buffer);
+      const buffer = context.allocateUniformBuffer(packed);
       entries.push({
         binding: uniformBinding,
-        resource: { buffer: buffer._getBuffer() },
+        resource: buffer,
       });
     },
   };

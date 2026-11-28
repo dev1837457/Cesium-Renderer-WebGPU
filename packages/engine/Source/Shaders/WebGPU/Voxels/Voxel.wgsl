@@ -18,6 +18,7 @@ struct VoxelUniforms {
   pickColor: vec4f,
   stepAndDepth: vec4f,
   lightDirection: vec4f,
+  inverseAtlasDimensions: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> uniforms: VoxelUniforms;
@@ -109,10 +110,11 @@ fn getRays(screen: vec2f) -> array<Ray, 2> {
   let viewPosition = near.xyz / near.w;
   if (uniforms.stepAndDepth.y != 0.0) {
     let eyeOrigin = vec3f(viewPosition.xy, 0.0);
+    let eyeRayPoint = uniforms.inverseProjection * vec4f(ndc, 0.0, 1.0);
     let localOrigin = (uniforms.viewToLocal * vec4f(eyeOrigin, 1.0)).xyz;
     return array<Ray, 2>(
       Ray(localOrigin, uniforms.cameraDirectionLocal.xyz),
-      Ray(eyeOrigin, vec3f(0.0, 0.0, -1.0)),
+      Ray(eyeOrigin, normalize(eyeRayPoint.xyz)),
     );
   }
   let eyeDirection = normalize(viewPosition);

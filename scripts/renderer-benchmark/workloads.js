@@ -1,0 +1,418 @@
+/* global document */
+
+const data = "../Data";
+const tilesData = `${data}/Cesium3DTiles`;
+const modelsData = `${data}/Models/glTF-2.0`;
+
+const noUpdate = () => {};
+
+function cameraOverGlobe(C, scene) {
+  scene.camera.setView({
+    destination: C.Cartesian3.fromDegrees(0, 0, 250000),
+    orientation: { heading: 0, pitch: -Math.PI / 2, roll: 0 },
+  });
+}
+
+function addGlobe(C, scene, layers = 1) {
+  const globe = new C.Globe(C.Ellipsoid.WGS84);
+  globe.showGroundAtmosphere = false;
+  scene.globe = globe;
+  for (let i = 0; i < layers; i++) {
+    const layer = globe.imageryLayers.addImageryProvider(
+      new C.GridImageryProvider({
+        color: i === 0 ? C.Color.GREEN : C.Color.BLUE,
+        cells: 8 + i,
+      }),
+    );
+    layer.alpha = i === 0 ? 1 : 0.25;
+  }
+  cameraOverGlobe(C, scene);
+  return {
+    ready: () =>
+      globe.tilesLoaded &&
+      scene.frameState.commandList.some(
+        (command) => command.uniformMap?.u_dayTextures?.().length >= layers,
+      ),
+  };
+}
+
+function gridPosition(C, n, columns, spacing, height = 0) {
+  return C.Cartesian3.fromDegrees(
+    ((n % columns) - columns / 2) * spacing,
+    (Math.floor(n / columns) - columns / 2) * spacing,
+    height,
+  );
+}
+
+function points(C, scene, collections, count, blendOption) {
+  cameraOverGlobe(C, scene);
+  const moving = [];
+  const columns = Math.ceil(Math.sqrt(collections * count));
+  for (let i = 0; i < collections; i++) {
+    const collection = scene.primitives.add(
+      new C.PointPrimitiveCollection({ blendOption }),
+    );
+    for (let j = 0; j < count; j++) {
+      const point = collection.add({
+        position: gridPosition(C, i * count + j, columns, 1.8 / columns),
+        color: C.Color.CYAN.withAlpha(
+          blendOption === C.BlendOption.TRANSLUCENT ? 0.45 : 1,
+        ),
+        pixelSize: blendOption === C.BlendOption.TRANSLUCENT ? 12 : 3,
+      });
+      if (j % 32 === 0) {
+        moving.push(point);
+      }
+    }
+  }
+  return {
+    update(i) {
+      for (const point of moving) {
+        point.pixelSize = 3 + (i % 2);
+      }
+    },
+  };
+}
+
+function tileMemory(tilesets) {
+  const memory = {
+    tilesetContentBytes: 0,
+    tileGeometryBytes: 0,
+    tileTextureBytes: 0,
+    tileMetadataBytes: 0,
+  };
+  for (const tileset of tilesets) {
+    const stats = tileset._statistics;
+    memory.tilesetContentBytes += tileset.totalMemoryUsageInBytes;
+    memory.tileGeometryBytes += stats.geometryByteLength;
+    memory.tileTextureBytes += stats.texturesByteLength;
+    memory.tileMetadataBytes += stats.batchTableByteLength;
+  }
+  return memory;
+}
+
+async function tiles(C, scene, path, displayGlobe) {
+  if (displayGlobe) {
+    addGlobe(C, scene);
+  }
+  const manifestStart = performance.now();
+  const tileset = await C.Cesium3DTileset.fromUrl(
+    `${tilesData}/${path}/tileset.json`,
+    { cullRequestsWhileMoving: false },
+  );
+  const manifestMs = performance.now() - manifestStart;
+  scene.primitives.add(tileset);
+  if (path.startsWith("GaussianSplats/")) {
+    const { center, radius } = tileset.boundingSphere;
+    scene.camera.lookAt(
+      center,
+      new C.HeadingPitchRange(0, -Math.PI / 2, radius),
+    );
+  } else {
+    scene.camera.viewBoundingSphere(tileset.boundingSphere);
+  }
+  const contentStart = performance.now();
+  let initialTilesLoadedMs;
+  tileset.initialTilesLoaded.addEventListener(() => {
+    initialTilesLoadedMs = performance.now() - contentStart;
+  });
+  return {
+    ready: () =>
+      tileset.tilesLoaded &&
+      ((tileset._statistics?.numberOfCommands ?? 0) > 0 ||
+        scene.frameState.commandList.some(
+          (command) => command.pass === C.Pass.GAUSSIAN_SPLATS,
+        )),
+    assets: () => ({
+      manifestMs,
+      initialTilesLoadedMs,
+      ...tileMemory([tileset]),
+      selectedTiles: tileset._statistics?.selected,
+    }),
+  };
+}
+
+export const workloads = {
+  "moving-points"(C, scene) {
+    return points(C, scene, 320, 32, C.BlendOption.OPAQUE);
+  },
+  "dense-points"(C, scene) {
+    points(C, scene, 1, 65_536, C.BlendOption.OPAQUE);
+    return {};
+  },
+  translucency(C, scene) {
+    points(C, scene, 32, 512, C.BlendOption.TRANSLUCENT);
+    return {};
+  },
+  billboards(C, scene) {
+    cameraOverGlobe(C, scene);
+    const image = document.createElement("canvas");
+    image.width = image.height = 16;
+    const ctx = image.getContext("2d");
+    ctx.fillStyle = "#ff8833";
+    ctx.fillRect(0, 0, 16, 16);
+    const collection = scene.primitives.add(
+      new C.BillboardCollection({ blendOption: C.BlendOption.OPAQUE }),
+    );
+    const moving = [];
+    for (let i = 0; i < 4096; i++) {
+      const billboard = collection.add({
+        image,
+        position: gridPosition(C, i, 64, 0.026),
+        scale: 0.55,
+      });
+      if (i % 16 === 0) {
+        moving.push(billboard);
+      }
+    }
+    return {
+      ready: () => collection.ready,
+      update(i) {
+        for (const billboard of moving) {
+          billboard.scale = 0.55 + (i % 2) * 0.1;
+        }
+      },
+    };
+  },
+  labels(C, scene) {
+    cameraOverGlobe(C, scene);
+    const collection = scene.primitives.add(new C.LabelCollection());
+    for (let i = 0; i < 512; i++) {
+      collection.add({
+        position: gridPosition(C, i, 24, 0.07),
+        text: `Station ${i}`,
+        font: "14px sans-serif",
+        fillColor: C.Color.WHITE,
+        outlineColor: C.Color.BLACK,
+        outlineWidth: 2,
+        style: C.LabelStyle.FILL_AND_OUTLINE,
+      });
+    }
+    return { ready: () => collection.ready };
+  },
+  polylines(C, scene) {
+    cameraOverGlobe(C, scene);
+    const collection = scene.primitives.add(new C.PolylineCollection());
+    for (let row = 0; row < 128; row++) {
+      const positions = [];
+      for (let col = 0; col < 96; col++) {
+        positions.push(
+          C.Cartesian3.fromDegrees(
+            -0.9 + col * 0.019,
+            (row - 64) * 0.014 + 0.028 * Math.sin(col * 0.2),
+          ),
+        );
+      }
+      collection.add({ positions, width: 2 });
+    }
+    return {};
+  },
+  "globe-imagery"(C, scene) {
+    return addGlobe(C, scene);
+  },
+  "terrain-imagery"(C, scene) {
+    const result = addGlobe(C, scene, 3);
+    scene.terrainProvider = new C.CustomHeightmapTerrainProvider({
+      width: 32,
+      height: 32,
+      callback: (x, y) => {
+        const heights = new Float32Array(1024);
+        for (let i = 0; i < heights.length; i++) {
+          heights[i] =
+            750 +
+            500 *
+              Math.sin(((i % 32) + x * 31) * 0.12) *
+              Math.cos((Math.floor(i / 32) + y * 31) * 0.12);
+        }
+        return heights;
+      },
+    });
+    return result;
+  },
+  async "terrain-quantized"(C, scene) {
+    const result = addGlobe(C, scene);
+    const start = performance.now();
+    scene.terrainProvider = await C.CesiumTerrainProvider.fromUrl(
+      `${data}/CesiumTerrainTileJson/QuantizedMesh/`,
+    );
+    const terrainManifestMs = performance.now() - start;
+    return { ...result, assets: () => ({ terrainManifestMs }) };
+  },
+  "globe-2d"(C, scene) {
+    addGlobe(C, scene);
+    scene.morphTo2D(0);
+    scene.camera.setView({
+      destination: C.Cartesian3.fromDegrees(0, 0, 5000000),
+    });
+    return { ready: () => scene.globe.tilesLoaded, move: noUpdate };
+  },
+  "globe-columbus"(C, scene) {
+    addGlobe(C, scene);
+    scene.morphToColumbusView(0);
+    scene.camera.setView({
+      destination: C.Cartesian3.fromDegrees(0, 0, 1500000),
+    });
+    return { ready: () => scene.globe.tilesLoaded };
+  },
+  "textured-tiles"(C, scene) {
+    return tiles(C, scene, "Batched/BatchedTextured", true);
+  },
+  "nested-tiles"(C, scene) {
+    return tiles(C, scene, "Tilesets/TilesetOfTilesets", true);
+  },
+  "instanced-tiles"(C, scene) {
+    return tiles(C, scene, "Instanced/InstancedTextured", true);
+  },
+  async "tiled-city"(C, scene) {
+    addGlobe(C, scene);
+    const url = `${tilesData}/Batched/BatchedTextured/tileset.json`;
+    const start = performance.now();
+    const tilesets = await Promise.all(
+      Array.from({ length: 16 }, () =>
+        C.Cesium3DTileset.fromUrl(url, { cullRequestsWhileMoving: false }),
+      ),
+    );
+    const manifestsMs = performance.now() - start;
+    const { center: firstCenter, radius } = tilesets[0].boundingSphere;
+    const center = C.Cartesian3.clone(firstCenter);
+    const frame = C.FixedFrameTransforms.eastNorthUpToFixedFrame(center);
+    const offset = new C.Cartesian3();
+    for (const [i, tileset] of tilesets.entries()) {
+      offset.x = ((i % 4) - 1.5) * radius * 2.25;
+      offset.y = (Math.floor(i / 4) - 1.5) * radius * 2.25;
+      offset.z = 0;
+      C.Matrix4.multiplyByPointAsVector(frame, offset, offset);
+      tileset.modelMatrix = C.Matrix4.fromTranslation(offset);
+      scene.primitives.add(tileset);
+    }
+    scene.camera.viewBoundingSphere(new C.BoundingSphere(center, radius * 7));
+    return {
+      ready: () =>
+        tilesets.filter((tileset) => tileset._statistics.numberOfCommands > 0)
+          .length >= 8,
+      assets: () => ({
+        manifestsMs,
+        visibleTilesets: tilesets.filter(
+          (tileset) => tileset._statistics.numberOfCommands > 0,
+        ).length,
+        ...tileMemory(tilesets),
+      }),
+    };
+  },
+  async "shadowed-tiles"(C, scene) {
+    scene.shadowMap.enabled = true;
+    return tiles(C, scene, "Batched/BatchedTextured", true);
+  },
+  classification(C, scene) {
+    const result = addGlobe(C, scene);
+    const geometryInstances = [];
+    for (let i = 0; i < 64; i++) {
+      const lon = ((i % 8) - 4) * 0.15;
+      const lat = (Math.floor(i / 8) - 4) * 0.15;
+      geometryInstances.push(
+        new C.GeometryInstance({
+          geometry: new C.RectangleGeometry({
+            rectangle: C.Rectangle.fromDegrees(
+              lon,
+              lat,
+              lon + 0.08,
+              lat + 0.08,
+            ),
+            vertexFormat: C.PerInstanceColorAppearance.FLAT_VERTEX_FORMAT,
+          }),
+          attributes: {
+            color: C.ColorGeometryInstanceAttribute.fromColor(C.Color.GOLD),
+          },
+        }),
+      );
+    }
+    const primitive = scene.primitives.add(
+      new C.GroundPrimitive({
+        geometryInstances,
+        classificationType: C.ClassificationType.TERRAIN,
+      }),
+    );
+    return { ready: () => result.ready() && primitive.ready };
+  },
+  "point-cloud"(C, scene) {
+    return tiles(C, scene, "PointCloud/PointCloudDraco", false);
+  },
+  "gaussian-splats"(C, scene) {
+    return tiles(C, scene, "GaussianSplats/sh_unit_cube", false);
+  },
+  async voxels(C, scene) {
+    const provider = await C.Cesium3DTilesVoxelProvider.fromUrl(
+      `${tilesData}/Voxel/VoxelEllipsoid3DTiles/tileset.json`,
+    );
+    const primitive = scene.primitives.add(new C.VoxelPrimitive({ provider }));
+    scene.camera.position = new C.Cartesian3(-10, -10, -10);
+    scene.camera.direction = C.Cartesian3.normalize(
+      new C.Cartesian3(1, 1, 1),
+      new C.Cartesian3(),
+    );
+    scene.camera.up = C.Cartesian3.normalize(
+      new C.Cartesian3(-1, -1, 2),
+      new C.Cartesian3(),
+    );
+    return {
+      ready: () => primitive.ready && scene.frameState.commandList.length > 0,
+    };
+  },
+  async "animated-model"(C, scene) {
+    const start = performance.now();
+    const model = scene.primitives.add(
+      await C.Model.fromGltfAsync({
+        url: `${modelsData}/AnimatedMorphCube/glTF/AnimatedMorphCube.gltf`,
+      }),
+    );
+    const modelLoadMs = performance.now() - start;
+    scene.camera.position = new C.Cartesian3(0, 0, 8);
+    scene.camera.direction = new C.Cartesian3(0, 0, -1);
+    scene.camera.up = new C.Cartesian3(0, 1, 0);
+    let modelReadyMs;
+    const readyStart = performance.now();
+    model.readyEvent.addEventListener(() => {
+      modelReadyMs = performance.now() - readyStart;
+      model.activeAnimations.addAll({
+        loop: C.ModelAnimationLoop.REPEAT,
+      });
+    });
+    return {
+      ready: () => model.ready,
+      assets: () => ({ modelLoadMs, modelReadyMs }),
+    };
+  },
+  "postprocess-msaa"(C, scene) {
+    scene.msaaSamples = 4;
+    const result = addGlobe(C, scene, 2);
+    scene.postProcessStages.fxaa.enabled = true;
+    scene.postProcessStages.add(
+      C.PostProcessStageLibrary.createBlackAndWhiteStage(),
+    );
+    return result;
+  },
+  picking(C, scene) {
+    cameraOverGlobe(C, scene);
+    const collection = scene.primitives.add(new C.PointPrimitiveCollection());
+    const center = new C.Cartesian2(
+      scene.canvas.width / 2,
+      scene.canvas.height / 2,
+    );
+    const id = "center-point";
+    collection.add({
+      id,
+      position: C.Cartesian3.fromDegrees(0, 0),
+      pixelSize: 28,
+      color: C.Color.AQUA,
+    });
+    return {
+      move: noUpdate,
+      async interaction() {
+        const hit = await scene.pick(center);
+        if (hit?.id !== id) {
+          throw new Error("Picking missed the center point.");
+        }
+      },
+    };
+  },
+};

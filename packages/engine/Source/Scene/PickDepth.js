@@ -1,4 +1,9 @@
-import { Cartesian4, defined, destroyObject } from "@cesium/core";
+import {
+  PixelDatatype,
+  PixelFormat,
+  defined,
+  destroyObject,
+} from "@cesium/core";
 import FramebufferManager from "../Renderer/FramebufferManager.js";
 import RenderState from "../Renderer/RenderState.js";
 import pickDepthShader from "../Shaders/WebGPU/PickDepth.js";
@@ -10,7 +15,10 @@ import pickDepthShader from "../Shaders/WebGPU/PickDepth.js";
  * @private
  */
 function PickDepth() {
-  this._framebuffer = new FramebufferManager();
+  this._framebuffer = new FramebufferManager({
+    pixelDatatype: PixelDatatype.FLOAT,
+    pixelFormat: PixelFormat.RED,
+  });
 
   this._textureToCopy = undefined;
   this._copyDepthCommand = undefined;
@@ -60,14 +68,6 @@ PickDepth.prototype.update = function (context, depthTexture) {
   updateCopyCommands(this, context, depthTexture);
 };
 
-const scratchPackedDepth = new Cartesian4();
-const packedDepthScale = new Cartesian4(
-  1.0,
-  1.0 / 255.0,
-  1.0 / 65025.0,
-  1.0 / 16581375.0,
-);
-
 /**
  * Read the depth from the framebuffer at the given coordinate.
  *
@@ -92,9 +92,7 @@ PickDepth.prototype.getDepth = async function (context, x, y) {
     framebuffer: this.framebuffer,
   });
 
-  const packedDepth = Cartesian4.unpack(pixels, 0, scratchPackedDepth);
-  Cartesian4.divideByScalar(packedDepth, 255.0, packedDepth);
-  return Cartesian4.dot(packedDepth, packedDepthScale);
+  return pixels[0];
 };
 
 PickDepth.prototype.executeCopyDepth = function (context, passState) {

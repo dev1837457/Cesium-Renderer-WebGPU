@@ -75,6 +75,22 @@ module.exports = function (config) {
 
     //During CI, we need to run with the no-sandbox flag
     customLaunchers: {
+      ChromeHeadlessWebGPU: {
+        base: "Chrome",
+        flags: [
+          "--headless=new",
+          "--enable-unsafe-webgpu",
+          ...(process.env.CESIUM_SOFTWARE_GPU === "1"
+            ? [
+                "--no-sandbox",
+                "--use-gl=angle",
+                "--use-angle=swiftshader",
+                "--use-webgpu-adapter=swiftshader",
+                "--enable-unsafe-swiftshader",
+              ]
+            : []),
+        ],
+      },
       ChromeDebugging: {
         base: "Chrome",
         flags: ["--remote-debugging-port=9333"],

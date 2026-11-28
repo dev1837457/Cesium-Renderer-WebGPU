@@ -1,5 +1,4 @@
 import { DeveloperError } from "@cesium/core";
-import Buffer from "../../Renderer/Buffer.js";
 import Texture from "../../Renderer/Texture.js";
 
 const scalarTypes = {
@@ -139,14 +138,10 @@ function createCustomShaderUniforms(
           unsigned,
         );
       }
-      const buffer = Buffer.createUniformBuffer({
-        context,
-        typedArray: packed,
-      });
-      context.destroyAfterFrame(buffer);
+      const buffer = context.allocateUniformBuffer(packed);
       entries.push({
         binding: uniformBinding,
-        resource: { buffer: buffer._getBuffer() },
+        resource: buffer,
       });
     },
   };

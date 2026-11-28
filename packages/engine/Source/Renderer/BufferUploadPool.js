@@ -1,21 +1,33 @@
+import { DeveloperError } from "@cesium/core";
+
 const pageSize = 256 * 1024;
 
 /**
- * Reuses uniform buffers across frames and uploads each used page in one write.
+ * Reuses GPU buffers across frames and uploads each used page in one write.
  * Queue order keeps the next frame's uploads behind earlier submissions.
  *
  * @private
  */
-class UniformBufferPool {
-  constructor(device) {
+class BufferUploadPool {
+  constructor(device, usage, alignment) {
     this._device = device;
-    this._alignment = device.limits.minUniformBufferOffsetAlignment;
+    this._alignment = alignment;
+    this._usage = usage | GPUBufferUsage.COPY_DST;
     this._pages = [];
     this._usedPages = 0;
   }
 
   allocate(data) {
-    const size = data.byteLength;
+    const byteLength = data?.byteLength;
+    if (
+      (!ArrayBuffer.isView(data) && !(data instanceof ArrayBuffer)) ||
+      byteLength === 0
+    ) {
+      throw new DeveloperError(
+        "Upload data requires a nonempty buffer or view.",
+      );
+    }
+    const size = Math.ceil(byteLength / 4) * 4;
     let page = this._pages[this._usedPages - 1];
     let offset =
       page === undefined
@@ -29,7 +41,7 @@ class UniformBufferPool {
         page = {
           buffer: this._device.createBuffer({
             size: capacity,
-            usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+            usage: this._usage,
           }),
           bytes: new Uint8Array(capacity),
           used: 0,
@@ -39,7 +51,13 @@ class UniformBufferPool {
       this._usedPages++;
       offset = 0;
     }
-    page.bytes.set(new Uint8Array(data.buffer, data.byteOffset, size), offset);
+    const bytes = ArrayBuffer.isView(data)
+      ? new Uint8Array(data.buffer, data.byteOffset, byteLength)
+      : new Uint8Array(data);
+    page.bytes.set(bytes, offset);
+    if (size !== byteLength) {
+      page.bytes.fill(0, offset + byteLength, offset + size);
+    }
     page.used = offset + size;
     return { buffer: page.buffer, offset, size };
   }
@@ -65,4 +83,4 @@ class UniformBufferPool {
   }
 }
 
-export default UniformBufferPool;
+export default BufferUploadPool;

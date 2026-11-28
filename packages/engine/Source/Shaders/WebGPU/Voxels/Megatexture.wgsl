@@ -12,7 +12,7 @@ fn megatextureCoordinate(sample: SampleData) -> vec3f {
   let origin = index1DTo3DTexCoord(sample.megatextureIndex);
   let dimensions = vec3f(uniforms.inputDimensions.xyz);
   let offset = clamp(sample.inputCoordinate, vec3f(0.5), dimensions - 0.5);
-  let uv = origin + offset / dimensions / vec3f(uniforms.megatextureTileCounts.xyz);
+  let uv = origin + offset * uniforms.inverseAtlasDimensions.xyz;
   return vec3f(uv.x, 1.0 - uv.y, uv.z);
 }
 

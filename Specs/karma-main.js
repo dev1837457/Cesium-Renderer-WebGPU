@@ -28,7 +28,7 @@ if (release) {
 jasmine.DEFAULT_TIMEOUT_INTERVAL = 30000;
 
 const env = jasmine.getEnv();
-installWebGPUSetup(env);
+installWebGPUSetup(env, __karma__.config.args?.[5] === true);
 env.beforeEach(function () {
   const debug = !release;
   env.addMatchers({

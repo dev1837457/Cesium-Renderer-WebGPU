@@ -176,6 +176,10 @@ function updateFrustums(view, scene, near, far) {
   const is2D = scene.mode === SceneMode.SCENE2D;
   const nearToFarDistance2D = scene.nearToFarDistance2D;
 
+  // GPU calculations are float32. Keep a tight, CPU-computed near plane
+  // from clipping geometry whose vertices round to a slightly smaller depth.
+  near *= 1.0 - CesiumMath.EPSILON6;
+
   // Extend the far plane slightly further to prevent geometry clipping against the far plane.
   far *= 1.0 + CesiumMath.EPSILON2;
 

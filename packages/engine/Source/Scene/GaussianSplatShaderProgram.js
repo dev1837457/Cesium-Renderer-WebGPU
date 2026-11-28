@@ -1,5 +1,4 @@
 import { Cartesian3, Matrix4 } from "@cesium/core";
-import Buffer from "../Renderer/Buffer.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
 import gaussianSplat from "../Shaders/WebGPU/GaussianSplat.js";
 import gaussianSplatCustomShader from "../Shaders/WebGPU/GaussianSplatCustomShader.js";
@@ -115,13 +114,9 @@ function createGaussianSplatShaderProgram(primitive, frameState) {
       if (custom.text !== "") {
         Matrix4.pack(state.inverseModelView, values, 84);
       }
-      const buffer = Buffer.createUniformBuffer({
-        context,
-        typedArray: values,
-      });
-      context.destroyAfterFrame(buffer);
+      const buffer = context.allocateUniformBuffer(values);
       const entries = [
-        { binding: 0, resource: { buffer: buffer._getBuffer() } },
+        { binding: 0, resource: buffer },
         { binding: 1, resource: primitive.gaussianSplatTexture.view },
       ];
       if (hasHarmonics) {

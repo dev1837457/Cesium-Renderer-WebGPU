@@ -508,12 +508,14 @@ export async function websiteRelease() {
   await buildWidgets({});
   // Generate Build/CesiumUnminified
   await buildCesium({
+    iife: true,
     minify: false,
     removePragmas: false,
     node: false,
   });
   // Generate Build/Cesium
   await buildCesium({
+    iife: true,
     minify: true,
     removePragmas: true,
     node: false,
@@ -535,6 +537,7 @@ export async function buildRelease() {
   await buildWidgets({});
   // Generate Build/CesiumUnminified
   await buildCesium({
+    iife: true,
     minify: false,
     removePragmas: false,
     node: true,
@@ -542,6 +545,7 @@ export async function buildRelease() {
   });
   // Generate Build/Cesium
   await buildCesium({
+    iife: true,
     minify: true,
     removePragmas: true,
     node: true,
@@ -963,7 +967,7 @@ export async function test() {
       { pattern: "Build/Cesium/Cesium.js", included: true },
       { pattern: "Build/Cesium/Cesium.js.map", included: false },
       { pattern: "Build/Cesium/**", included: false },
-      { pattern: "Build/Specs/karma-main.js", included: true },
+      { pattern: "Build/Specs/karma-main.js", included: true, type: "module" },
       { pattern: "Build/Specs/SpecList.js", included: true, type: "module" },
       { pattern: "Build/Specs/TestWorkers/**.js", included: false },
     ];
@@ -995,6 +999,7 @@ export async function test() {
           release,
           debugCanvasWidth,
           debugCanvasHeight,
+          process.env.CESIUM_REQUIRE_WEBGPU === "1",
           "--grep",
           grep,
         ],

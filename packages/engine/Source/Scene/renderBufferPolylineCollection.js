@@ -20,6 +20,7 @@ import BlendingState from "./BlendingState.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
+import shaderMath from "../Shaders/WebGPU/ShaderMath.js";
 import bufferPrimitiveSource from "../Shaders/WebGPU/BufferPrimitive.js";
 import bufferPolylineSource from "../Shaders/WebGPU/BufferPolyline.js";
 import polylineJoin from "../Shaders/WebGPU/PolylineJoin.js";
@@ -574,11 +575,11 @@ function renderBufferPolylineCollection(collection, frameState, renderContext) {
       vertexAndFragment = vertexAndFragment.replace(
         token,
         useFloat64
-          ? `(input.${name}High - uniforms.cameraHigh.xyz) + (input.${name}Low - uniforms.cameraLow.xyz)`
+          ? `translateRelativeToEye(input.${name}High, input.${name}Low, uniforms.cameraHigh.xyz, uniforms.cameraLow.xyz)`
           : `input.${name}`,
       );
     }
-    const source = `${bufferPrimitiveSource}\n${polylineJoin}\n${vertexAndFragment}\n${weightedTranslucency}`;
+    const source = `${shaderMath}\n${bufferPrimitiveSource}\n${polylineJoin}\n${vertexAndFragment}\n${weightedTranslucency}`;
     renderContext.shaderProgram = ShaderProgram.fromCache({
       context,
       vertexShaderSource: source,
@@ -605,12 +606,12 @@ function renderBufferPolylineCollection(collection, frameState, renderContext) {
       owner: collection,
       count: drawCount,
       modelMatrix: collection.modelMatrix, // shared reference
-      boundingVolume: collection.boundingVolume, // shared reference
       debugShowBoundingVolume: collection.debugShowBoundingVolume,
     });
   }
 
   const command = renderContext.command;
+  command.boundingVolume = collection.boundingVolume;
 
   if (command.count !== drawCount) {
     command.count = drawCount;

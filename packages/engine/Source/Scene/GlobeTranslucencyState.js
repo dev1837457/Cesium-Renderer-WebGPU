@@ -5,7 +5,6 @@ import {
   combine,
   defined,
 } from "@cesium/core";
-import Buffer from "../Renderer/Buffer.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
@@ -403,15 +402,11 @@ function getDerivedShaderProgram(shaderProgram, type) {
       Cartesian4.pack(uniforms.u_translucencyRectangle(), values, 8);
       const depth = context.uniformState.globeDepthTexture;
       values[12] = manualDepthTest && depth !== undefined ? 1.0 : 0.0;
-      const buffer = Buffer.createUniformBuffer({
-        context,
-        typedArray: values,
-      });
-      context.destroyAfterFrame(buffer);
+      const buffer = context.allocateUniformBuffer(values);
       groups[1] = context.device.createBindGroup({
         layout: pipeline.getBindGroupLayout(1),
         entries: [
-          { binding: 0, resource: { buffer: buffer._getBuffer() } },
+          { binding: 0, resource: buffer },
           { binding: 1, resource: uniforms.u_classificationTexture().view },
           { binding: 2, resource: (depth ?? context.defaultTexture).view },
         ],

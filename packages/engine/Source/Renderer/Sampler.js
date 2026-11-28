@@ -95,10 +95,14 @@ const addressModes = {
 const samplersByDevice = new WeakMap();
 
 Sampler.prototype.getGpuSampler = function (device) {
-  let samplers = samplersByDevice.get(device);
-  if (samplers === undefined) {
-    samplers = new Map();
-    samplersByDevice.set(device, samplers);
+  let cache = samplersByDevice.get(device);
+  if (cache === undefined) {
+    cache = { bySampler: new WeakMap(), byDescriptor: new Map() };
+    samplersByDevice.set(device, cache);
+  }
+  const cached = cache.bySampler.get(this);
+  if (cached !== undefined) {
+    return cached;
   }
 
   const Filter = TextureMinificationFilter;
@@ -138,11 +142,12 @@ Sampler.prototype.getGpuSampler = function (device) {
         : 1,
   };
   const key = JSON.stringify(descriptor);
-  let sampler = samplers.get(key);
+  let sampler = cache.byDescriptor.get(key);
   if (sampler === undefined) {
     sampler = device.createSampler(descriptor);
-    samplers.set(key, sampler);
+    cache.byDescriptor.set(key, sampler);
   }
+  cache.bySampler.set(this, sampler);
   return sampler;
 };
 

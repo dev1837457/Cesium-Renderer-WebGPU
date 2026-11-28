@@ -20,6 +20,65 @@ Built on open formats, CesiumJS is designed for robust interoperability and scal
 
 Run `npm run build` in this checkout to build the WebGPU renderer. Serve the application over HTTPS or localhost and open it in a browser with WebGPU enabled.
 
+### Compare renderer performance
+
+Build each checkout with `npm run build` and install Playwright Chromium with
+`npx playwright install chromium`. From this checkout, run the benchmark on
+the same machine and browser for each build.
+
+```sh
+node scripts/benchmark-renderers.js /path/to/upstream-webgl /path/to/original-webgpu .
+```
+
+Each line of output is JSON for one workload and checkout. The runner starts
+a fresh browser process for each workload and opens a new page for each build. The suite
+covers dynamic and dense points, billboards, polylines, translucency,
+terrain and imagery, 2D and Columbus View, 3D Tiles and compressed point
+clouds, animated models, splats, voxels, labels, classification, shadows,
+post-processing, MSAA, and picking.
+
+- CPU time and paced frame intervals are sampled without blocking on the GPU
+  between frames. Each distribution includes a median, p95, and p99.
+- Native GPU timers run separately. WebGL measures the elapsed query around
+  rendering. WebGPU reports the span from the first pass start to the last
+  pass end, plus the sum of individual pass durations. Passes can overlap.
+  An unavailable timer or invalid sample is reported without a replacement
+  CPU estimate.
+- Cold initialization, first draw submission, fixture readiness, and asset
+  requests are recorded from local fixtures. 3D Tiles also report manifest
+  initialization, initial visible tile loading, and Cesium's content-byte
+  estimate.
+- The harness captures JavaScript heap and backing storage, picking latency,
+  and API calls for a separate frame. Heap readings and tileset statistics
+  describe application memory. Physical VRAM and power are outside the
+  browser harness's measurements.
+
+Use `BENCH_ROUNDS=3` to rotate checkout order across repetitions.
+Set `BENCH_WIDTH` and `BENCH_HEIGHT` for a resolution sweep, or select named
+scenarios with `BENCH_WORKLOADS=dense-points,billboards`. The sampling controls
+are `BENCH_WARMUP`, `BENCH_SAMPLES`, and `BENCH_GPU_SAMPLES`.
+Set `BENCH_PROFILE_DIR` to save Chromium CPU profiles from a separate warmed
+render phase and include WebGPU timestamps grouped by draw pass in the JSON.
+Use the ordinary benchmark run to compare timings across builds.
+
+### Verify rendering outcomes
+
+Build the port and matching upstream CesiumJS checkout with `npm run build-release`.
+Set `CESIUM_WEBGL_BUILD` to the upstream `Build/Cesium` directory to compare
+terrain, imagery, shadowed 3D Tiles, and both voxel camera projections. The
+comparison records both screenshots. The Sandcastle smoke tests use local assets.
+
+```sh
+SANDCASTLE_NO_EMBEDDINGS=1 SANDCASTLE_ORIGIN=http://localhost:8080 npm run build-sandcastle
+CESIUM_REQUIRE_WEBGPU=1 CESIUM_WEBGL_BUILD=/path/to/upstream/Build/Cesium \
+  npm run test-e2e-release-all -- --project=webkit \
+  webgpu.spec.js renderer-parity.spec.js voxel-cameras.spec.js sandcastle-release.spec.js
+```
+
+To run the packaged rendering specs in headless Chrome, use
+`npm run test-release -- --include WebGL --browsers ChromeHeadlessWebGPU --failTaskOnError`.
+The category name comes from the upstream Cesium specs.
+
 ### npm & yarn
 
 For an application using a module bundler, install this built checkout as a local dependency.

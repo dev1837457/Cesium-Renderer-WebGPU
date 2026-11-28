@@ -8,7 +8,6 @@ import {
   defined,
   destroyObject,
 } from "@cesium/core";
-import Buffer from "../Renderer/Buffer.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import RenderState from "../Renderer/RenderState.js";
@@ -220,12 +219,11 @@ function bindAtmosphere(pipeline, command, context) {
   values[62] = atmosphere.brightnessShift;
   values[63] = atmosphere._frameState.morphTime;
 
-  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
-  context.destroyAfterFrame(buffer);
+  const buffer = context.allocateUniformBuffer(values);
   return [
     context.device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: { buffer: buffer._getBuffer() } }],
+      entries: [{ binding: 0, resource: buffer }],
     }),
   ];
 }

@@ -20,6 +20,7 @@ import BlendingState from "./BlendingState.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
+import shaderMath from "../Shaders/WebGPU/ShaderMath.js";
 import bufferPrimitiveSource from "../Shaders/WebGPU/BufferPrimitive.js";
 import bufferPolygonSource from "../Shaders/WebGPU/BufferPolygon.js";
 import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
@@ -384,12 +385,12 @@ function renderBufferPolygonCollection(collection, frameState, renderContext) {
       .replace(
         "POLYGON_POSITION",
         useFloat64
-          ? "(input.positionHigh - uniforms.cameraHigh.xyz) + (input.positionLow - uniforms.cameraLow.xyz)"
+          ? "translateRelativeToEye(input.positionHigh, input.positionLow, uniforms.cameraHigh.xyz, uniforms.cameraLow.xyz)"
           : "input.position",
       )
       .replace("PICK_LOCATION", String(attributeLocations.pickColor))
       .replace("COLOR_LOCATION", String(attributeLocations.showColorAlpha));
-    const source = `${bufferPrimitiveSource}\n${nativeSource}\n${weightedTranslucency}`;
+    const source = `${shaderMath}\n${bufferPrimitiveSource}\n${nativeSource}\n${weightedTranslucency}`;
     renderContext.shaderProgram = ShaderProgram.fromCache({
       context,
       vertexShaderSource: source,
@@ -416,12 +417,12 @@ function renderBufferPolygonCollection(collection, frameState, renderContext) {
       owner: collection,
       count: drawCount,
       modelMatrix: collection.modelMatrix, // shared reference
-      boundingVolume: collection.boundingVolume, // shared reference
       debugShowBoundingVolume: collection.debugShowBoundingVolume,
     });
   }
 
   const command = renderContext.command;
+  command.boundingVolume = collection.boundingVolume;
 
   if (command.count !== drawCount) {
     command.count = drawCount;

@@ -515,13 +515,12 @@ function bindPointCloud(pipeline, command, context) {
   values[94] = state.oneOverLog2FarDepthFromNearPlusOne;
   values[95] = state.frameState.useLogDepth ? 1.0 : 0.0;
 
-  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
-  context.destroyAfterFrame(buffer);
+  const buffer = context.allocateUniformBuffer(values);
   return [
     context.device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
       entries: [
-        { binding: 0, resource: { buffer: buffer._getBuffer() } },
+        { binding: 0, resource: buffer },
         {
           binding: 1,
           resource: (clipping?.texture ?? context.defaultTexture).view,

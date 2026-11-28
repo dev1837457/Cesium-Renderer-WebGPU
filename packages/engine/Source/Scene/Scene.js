@@ -653,6 +653,7 @@ function Scene(options) {
     renderTranslucentDepthForPick: false,
 
     originalFramebuffer: undefined,
+    clearCanvasAtResolve: false,
     useGlobeDepthFramebuffer: false,
     useOIT: false,
     useInvertClassification: false,
@@ -2885,7 +2886,19 @@ function executeCommands(scene, passState) {
     }
 
     if (useGlobeDepthFramebuffer) {
-      globeDepth.executeCopyDepth(context, passState);
+      const indices = frustumCommands.indices;
+      if (
+        !defined(scene.globe) &&
+        !useInvertClassification &&
+        indices[Pass.GLOBE] === 0 &&
+        indices[Pass.TERRAIN_CLASSIFICATION] === 0 &&
+        indices[Pass.CESIUM_3D_TILE] === 0
+      ) {
+        // The depth attachment only contains the clear value, which packs to zero.
+        uniformState.globeDepthTexture = context.emptyGlobeDepthTexture;
+      } else {
+        globeDepth.executeCopyDepth(context, passState);
+      }
     }
 
     // Draw terrain classification
@@ -3407,17 +3420,7 @@ function executeWebVRCommands(scene, passState) {
     environmentState.renderTranslucentDepthForPick;
 
   updateAndRenderPrimitives(scene);
-  if (scene._environmentState.useOIT) {
-    const translucent = scene.frameState.commandList.filter(
-      (command) => command.pass === Pass.TRANSLUCENT,
-    );
-    scene._environmentState.useOIT =
-      translucent.length > 0 &&
-      !scene._hdr &&
-      translucent.every(
-        (command) => command.shaderProgram?.oitFragmentEntryPoint !== undefined,
-      );
-  }
+  prepareOIT(scene, passState, true);
 
   view.createPotentiallyVisibleSet(scene);
 
@@ -3648,6 +3651,30 @@ function execute2DViewportCommands(scene, passState) {
   passState.viewport = originalViewport;
 }
 
+function prepareOIT(scene, passState, firstViewport) {
+  const environment = scene._environmentState;
+  if (!environment.useOIT) {
+    return;
+  }
+
+  let translucent = false;
+  for (const command of scene.frameState.commandList) {
+    if (command.pass === Pass.TRANSLUCENT) {
+      if (command.shaderProgram?.oitFragmentEntryPoint === undefined) {
+        environment.useOIT = false;
+        return;
+      }
+      translucent = true;
+    }
+  }
+  environment.useOIT = translucent;
+  if (translucent && firstViewport) {
+    const { oit, globeDepth } = scene._view;
+    oit.update(scene.context, passState, globeDepth.colorFramebufferManager);
+    oit.clear(scene.context, passState);
+  }
+}
+
 /**
  * Execute the draw commands to render the scene into the viewport.
  * If this is the first viewport rendered, the framebuffers will be cleared to the background color.
@@ -3667,17 +3694,7 @@ function executeCommandsInViewport(firstViewport, scene, passState) {
   }
 
   updateAndRenderPrimitives(scene);
-  if (scene._environmentState.useOIT) {
-    const translucent = scene.frameState.commandList.filter(
-      (command) => command.pass === Pass.TRANSLUCENT,
-    );
-    scene._environmentState.useOIT =
-      translucent.length > 0 &&
-      !scene._hdr &&
-      translucent.every(
-        (command) => command.shaderProgram?.oitFragmentEntryPoint !== undefined,
-      );
-  }
+  prepareOIT(scene, passState, firstViewport);
 
   view.createPotentiallyVisibleSet(scene);
 
@@ -4028,15 +4045,34 @@ function updateAndClearFramebuffers(scene, passState, clearColor) {
     scene._sunBloom = false;
   }
 
-  // Clear the pass state framebuffer.
   const clear = scene._clearColorCommand;
   Color.clone(clearColor, clear.color);
-  clear.execute(context, passState);
 
-  // Update globe depth rendering based on the current context and clear the globe depth framebuffer.
-  // Globe depth is copied for the pick pass to support picking batched geometries in GroundPrimitives.
+  // Defer the canvas clear so it can share a pass with the final composite.
   const useGlobeDepthFramebuffer = (environmentState.useGlobeDepthFramebuffer =
     defined(view.globeDepth));
+  const postProcess = scene.postProcessStages;
+  const wantsPostProcess =
+    scene._hdr ||
+    postProcess.length > 0 ||
+    postProcess.ambientOcclusion.enabled ||
+    postProcess.fxaa.enabled ||
+    postProcess.bloom.enabled;
+  environmentState.clearCanvasAtResolve =
+    useGlobeDepthFramebuffer &&
+    passes.render &&
+    !picking &&
+    !defined(passState.framebuffer) &&
+    scene.mode === SceneMode.SCENE3D &&
+    !useWebVR &&
+    !wantsPostProcess &&
+    !(environmentState.isSunVisible && scene.sunBloom) &&
+    BoundingRectangle.equals(view.viewport, passState.viewport);
+  if (!environmentState.clearCanvasAtResolve) {
+    clear.execute(context, passState);
+  }
+
+  // Globe depth also supports picking batched geometries in GroundPrimitives.
   if (useGlobeDepthFramebuffer) {
     view.globeDepth.update(
       context,
@@ -4049,33 +4085,17 @@ function updateAndClearFramebuffers(scene, passState, clearColor) {
     view.globeDepth.clear(context, passState, clearColor);
   }
 
-  // If supported, configure OIT to use the globe depth framebuffer and clear the OIT framebuffer.
+  // Wait for the command list before allocating or clearing OIT attachments.
   const oit = view.oit;
   const useOIT = (environmentState.useOIT =
     !picking &&
+    !scene._hdr &&
     !scene.invertClassification &&
     defined(oit) &&
     oit.isSupported());
-  if (useOIT) {
-    oit.update(
-      context,
-      passState,
-      view.globeDepth.colorFramebufferManager,
-      scene._hdr,
-      scene.msaaSamples,
-    );
-    oit.clear(context, passState, clearColor);
-    environmentState.useOIT = oit.isSupported();
-  }
 
-  const postProcess = scene.postProcessStages;
   let usePostProcess = (environmentState.usePostProcess =
-    !picking &&
-    (scene._hdr ||
-      postProcess.length > 0 ||
-      postProcess.ambientOcclusion.enabled ||
-      postProcess.fxaa.enabled ||
-      postProcess.bloom.enabled));
+    !picking && wantsPostProcess);
   environmentState.usePostProcessSelected = false;
   if (usePostProcess) {
     view.sceneFramebuffer.update(
@@ -4191,6 +4211,14 @@ Scene.prototype.resolveFramebuffers = function (passState) {
     : undefined;
   const sceneFramebuffer = view.sceneFramebuffer._colorFramebuffer;
   const idFramebuffer = view.sceneFramebuffer.idFramebuffer;
+
+  if (environmentState.clearCanvasAtResolve) {
+    const framebuffer = passState.framebuffer;
+    passState.framebuffer = originalFramebuffer;
+    this._clearColorCommand.execute(context, passState);
+    passState.framebuffer = framebuffer;
+    environmentState.clearCanvasAtResolve = false;
+  }
 
   if (useOIT) {
     passState.framebuffer = usePostProcess

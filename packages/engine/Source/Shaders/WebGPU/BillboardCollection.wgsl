@@ -66,8 +66,11 @@ fn unpackRgb(encoding: f32) -> vec3f {
 
     let relative = translateRelativeToEye(input.highAndScale.xyz, input.lowAndRotation.xyz, uniforms.cameraHigh.xyz, uniforms.cameraLow.xyz);
     var eye = uniforms.modelViewRelativeToEye * vec4f(relative, 1.0);
-    let eyeOffset = normalize(eye) * input.eyeOffset.z;
-    eye = vec4f(eye.xy + input.eyeOffset.xy + eyeOffset.xy, eye.z + eyeOffset.z, eye.w);
+    var eyePosition = eye.xyz + vec3f(input.eyeOffset.xy, 0.0);
+    if input.eyeOffset.z != 0.0 {
+        eyePosition += normalize(eye).xyz * input.eyeOffset.z;
+    }
+    eye = vec4f(eyePosition, eye.w);
     let distance = select(dot(eye.xyz, eye.xyz), uniforms.parameters.y, uniforms.parameters.y >= 0.0);
     let scale = distanceScale(input.scaleByDistance, distance);
     let opacity = distanceScale(
@@ -86,8 +89,14 @@ fn unpackRgb(encoding: f32) -> vec3f {
         let norm = max(dot(projected, projected), 0.000001);
         angle += sign(-projected.x) * acos(clamp(sign(projected.y) * projected.y * projected.y / norm, -1.0, 1.0));
     }
-    let rotation = mat2x2f(vec2f(cos(angle), sin(angle)), vec2f(-sin(angle), cos(angle)));
-    let sizeOffset = origin * abs(halfSize) + rotation * local;
+    var rotated = local;
+    if angle != 0.0 {
+        let sine = sin(angle);
+        let cosine = cos(angle);
+        let rotation = mat2x2f(vec2f(cosine, sine), vec2f(-sine, cosine));
+        rotated = rotation * local;
+    }
+    let sizeOffset = origin * abs(halfSize) + rotated;
     let sizeInMeters = (flags & 2u) != 0u;
     if sizeInMeters {
         eye = vec4f(eye.xy + sizeOffset, eye.zw);
@@ -113,7 +122,7 @@ fn unpackRgb(encoding: f32) -> vec3f {
         clip = vec4f(2.0, 2.0, 0.0, 1.0);
     }
 
-    let atlasSize = vec2f(textureDimensions(atlas));
+    let atlasSize = uniforms.batch.yz;
     let packedOrigin = unpackUV(input.compressed0.w);
     let packedRange = unpackUV(input.eyeOffset.w);
     // The atlas rectangles are stored in whole texels before packing.

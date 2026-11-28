@@ -16,7 +16,6 @@ import {
 } from "@cesium/core";
 import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
 import shaderMath from "../Shaders/WebGPU/ShaderMath.js";
-import Buffer from "../Renderer/Buffer.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
@@ -424,9 +423,14 @@ PointPrimitiveCollection.prototype.computeNewBuffersUsage = function () {
   let usageChanged = false;
 
   const properties = this._propertiesChanged;
+  const packedPositionChanged =
+    properties[OUTLINE_WIDTH_INDEX] !== 0 || properties[PIXEL_SIZE_INDEX] !== 0;
   for (let k = 0; k < NUMBER_OF_PROPERTIES; ++k) {
-    const newUsage =
-      properties[k] === 0 ? BufferUsage.STATIC_DRAW : BufferUsage.STREAM_DRAW;
+    const changed =
+      properties[k] !== 0 || (k === POSITION_INDEX && packedPositionChanged);
+    const newUsage = changed
+      ? BufferUsage.STREAM_DRAW
+      : BufferUsage.STATIC_DRAW;
     usageChanged = usageChanged || buffersUsage[k] !== newUsage;
     buffersUsage[k] = newUsage;
   }
@@ -434,9 +438,11 @@ PointPrimitiveCollection.prototype.computeNewBuffersUsage = function () {
   return usageChanged;
 };
 
+const pointUniformsScratch = new Float32Array(52);
+
 function createPointBindings(pipeline, command, context) {
   const state = context.uniformState;
-  const values = new Float32Array(52);
+  const values = pointUniformsScratch;
   Matrix4.pack(state.projection, values, 0);
   Matrix4.pack(state.modelViewRelativeToEye, values, 16);
   Cartesian3.pack(state.encodedCameraPositionMCHigh, values, 32);
@@ -452,14 +458,7 @@ function createPointBindings(pipeline, command, context) {
   values[47] = state.farDepthFromNearPlusOne;
   values[48] = state.oneOverLog2FarDepthFromNearPlusOne;
   values[49] = state.frameState.useLogDepth ? 1 : 0;
-  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
-  context.destroyAfterFrame(buffer);
-  return [
-    context.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: { buffer: buffer._getBuffer() } }],
-    }),
-  ];
+  return [context.getSharedUniformBindGroup(pipeline, values)];
 }
 
 function createPointShader(context, shaderProgram, fragmentShaderEntryPoint) {
@@ -1084,8 +1083,8 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
         command = colorList[j] = new DrawCommand();
       }
 
-      command.primitiveType = PrimitiveType.TRIANGLES;
-      command.count = 6;
+      command.primitiveType = PrimitiveType.TRIANGLE_STRIP;
+      command.count = 4;
       command.instanceCount = pointPrimitivesLength;
       command.pass =
         opaqueCommand || !opaqueAndTranslucent ? Pass.OPAQUE : Pass.TRANSLUCENT;

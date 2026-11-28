@@ -10,7 +10,6 @@ import {
   defined,
   destroyObject,
 } from "@cesium/core";
-import Buffer from "../Renderer/Buffer.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
@@ -251,9 +250,8 @@ function bindEllipsoid(pipeline, command, context, surfaceMaterial) {
   values[84] = ellipsoid.material.uniforms.repeat?.x ?? 1;
   values[85] = ellipsoid.material.uniforms.repeat?.y ?? 1;
 
-  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
-  context.destroyAfterFrame(buffer);
-  const entries = [{ binding: 0, resource: { buffer: buffer._getBuffer() } }];
+  const buffer = context.allocateUniformBuffer(values);
+  const entries = [{ binding: 0, resource: buffer }];
   if (surfaceMaterial === undefined) {
     const texture =
       ellipsoid.material._textures.image ?? context.defaultTexture;

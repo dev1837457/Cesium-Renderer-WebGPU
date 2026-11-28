@@ -574,11 +574,10 @@ function bindClampedPolyline(pipeline, command, context) {
   values[59] = projection[15] === 0.0 ? 1.0 : 0.0;
   values[60] = command.owner._batchTable.featuresLength;
   Color.pack(uniforms.u_highlightColor(), values, 64);
-  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
-  context.destroyAfterFrame(buffer);
+  const buffer = context.allocateUniformBuffer(values);
   const style = uniforms.tile_batchTexture?.() ?? context.defaultTexture;
   const entries = [
-    { binding: 0, resource: { buffer: buffer._getBuffer() } },
+    { binding: 0, resource: buffer },
     { binding: 1, resource: style.view },
     {
       binding: 3,

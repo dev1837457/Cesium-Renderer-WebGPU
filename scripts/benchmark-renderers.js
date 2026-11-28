@@ -1,0 +1,177 @@
+import { chromium } from "@playwright/test";
+import express from "express";
+import { mkdir, writeFile } from "node:fs/promises";
+import { once } from "node:events";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { workloads } from "./renderer-benchmark/workloads.js";
+
+const checkouts = process.argv.slice(2).map((path) => resolve(path));
+if (checkouts.length === 0) {
+  throw new Error("Pass one or more built Cesium checkouts as arguments.");
+}
+
+function envInteger(name, fallback, minimum) {
+  const value = Number(process.env[name] ?? fallback);
+  if (!Number.isSafeInteger(value) || value < minimum) {
+    throw new Error(
+      `${name} must be an integer greater than or equal to ${minimum}.`,
+    );
+  }
+  return value;
+}
+
+const options = {
+  warmup: envInteger("BENCH_WARMUP", 24, 0),
+  samples: envInteger("BENCH_SAMPLES", 90, 2),
+  gpuSamples: envInteger("BENCH_GPU_SAMPLES", 20, 0),
+  width: envInteger("BENCH_WIDTH", 960, 1),
+  height: envInteger("BENCH_HEIGHT", 540, 1),
+};
+const selected =
+  process.env.BENCH_WORKLOADS?.split(",") ?? Object.keys(workloads);
+for (const name of selected) {
+  if (!Object.hasOwn(workloads, name)) {
+    throw new Error(
+      `Unknown workload: ${name}. Available: ${Object.keys(workloads).join(", ")}.`,
+    );
+  }
+}
+const profileDirectory = process.env.BENCH_PROFILE_DIR;
+if (profileDirectory) {
+  await mkdir(profileDirectory, { recursive: true });
+}
+const rounds = envInteger("BENCH_ROUNDS", 1, 1);
+const timeoutMs = envInteger("BENCH_TIMEOUT_MS", 60000, 1000);
+
+function runWithTimeout(action) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      reject(new Error(`Workload exceeded ${timeoutMs} ms.`));
+    }, timeoutMs);
+    action.then(resolve, reject).finally(() => clearTimeout(timeout));
+  });
+}
+
+const app = express();
+app.use(
+  "/benchmark",
+  express.static(
+    fileURLToPath(new URL("./renderer-benchmark/", import.meta.url)),
+  ),
+);
+for (const [index, checkout] of checkouts.entries()) {
+  app.use(
+    `/checkout/${index}`,
+    express.static(checkout, {
+      cacheControl: false,
+    }),
+  );
+}
+const server = app.listen(0, "127.0.0.1");
+let browser;
+try {
+  await once(server, "listening");
+  const { port } = server.address();
+  const launch = () =>
+    chromium.launch({
+      executablePath: process.env.CHROME_BIN,
+      args: ["--enable-unsafe-webgpu"],
+    });
+  for (let round = 0; round < rounds; round++) {
+    // Alternate checkout order on repeat runs to reduce warm-machine bias.
+    const indices = Array.from(
+      checkouts.keys(),
+      (index) => (index + round) % checkouts.length,
+    );
+    for (const workload of selected) {
+      await browser?.close();
+      browser = await launch();
+      for (const index of indices) {
+        const checkout = checkouts[index];
+        let page;
+        try {
+          if (!browser.isConnected()) {
+            browser = await launch();
+          }
+          page = await browser.newPage({
+            viewport: { width: options.width, height: options.height },
+          });
+          const url = `http://127.0.0.1:${port}/checkout/${index}`;
+          await page.goto(`${url}/Specs/e2e/cesium.html`);
+          await page.evaluate((base) => {
+            globalThis.CESIUM_BASE_URL = `${base}/`;
+          }, `${url}/Build/CesiumUnminified`);
+          await page.addScriptTag({
+            url: `${url}/Build/CesiumUnminified/Cesium.js`,
+          });
+          const results = await runWithTimeout(
+            page.evaluate(
+              async ({ moduleUrl, benchmark }) => {
+                const { run } = await import(moduleUrl);
+                return run(benchmark);
+              },
+              {
+                moduleUrl: "/benchmark/benchmark-page.js",
+                benchmark: {
+                  ...options,
+                  workload,
+                  profile: Boolean(profileDirectory),
+                },
+              },
+            ),
+          );
+          const session = await page.context().newCDPSession(page);
+          const { usedSize, backingStorageSize } = await session.send(
+            "Runtime.getHeapUsage",
+          );
+          if (profileDirectory) {
+            await session.send("Profiler.enable");
+            await session.send("Profiler.setSamplingInterval", {
+              interval: 200,
+            });
+            await session.send("Profiler.start");
+            await page.evaluate(() => globalThis.benchmarkProfileFrames());
+            const { profile } = await session.send("Profiler.stop");
+            await writeFile(
+              resolve(
+                profileDirectory,
+                `${workload}-${index}-${round + 1}.cpuprofile`,
+              ),
+              JSON.stringify(profile),
+            );
+          }
+          console.log(
+            JSON.stringify({
+              checkout,
+              workload,
+              round: round + 1,
+              browser: browser.version(),
+              options,
+              ...results,
+              jsHeap: {
+                usedBytes: usedSize,
+                backingStorageBytes: backingStorageSize,
+              },
+            }),
+          );
+        } catch (error) {
+          console.log(
+            JSON.stringify({
+              checkout,
+              workload,
+              round: round + 1,
+              error: error.message,
+            }),
+          );
+          process.exitCode = 1;
+        } finally {
+          await page?.close().catch(() => {});
+        }
+      }
+    }
+  }
+} finally {
+  await browser?.close();
+  server.close();
+}

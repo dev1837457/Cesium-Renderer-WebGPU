@@ -19,6 +19,7 @@ import Buffer from "../Renderer/Buffer.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
 import ComputeCommand from "../Renderer/ComputeCommand.js";
 import CloudType from "./CloudType.js";
+import shaderMath from "../Shaders/WebGPU/ShaderMath.js";
 import CloudCollectionShader from "../Shaders/WebGPU/CloudCollection.js";
 import CloudNoise from "../Shaders/WebGPU/CloudNoise.js";
 import WeightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
@@ -618,15 +619,13 @@ function writeCloud(cloudCollection, frameState, vafWriters, cloud) {
 }
 
 function createNoiseBindings(pipeline, command, context) {
-  const buffer = Buffer.createUniformBuffer({
-    context,
-    typedArray: command.uniformMap.noiseUniforms(),
-  });
-  context.destroyAfterFrame(buffer);
+  const buffer = context.allocateUniformBuffer(
+    command.uniformMap.noiseUniforms(),
+  );
   return [
     context.device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: { buffer: buffer._getBuffer() } }],
+      entries: [{ binding: 0, resource: buffer }],
     }),
   ];
 }
@@ -800,21 +799,20 @@ function createCloudBindings(pipeline, command, context) {
   values[48] = collection.debugBillboards ? 1.0 : 0.0;
   values[49] = collection.debugEllipsoids ? 1.0 : 0.0;
 
-  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
-  context.destroyAfterFrame(buffer);
+  const buffer = context.allocateUniformBuffer(values);
   const noise = collection._noiseTexture ?? context.defaultTexture;
   return [
     context.device.createBindGroup({
       layout: pipeline.getBindGroupLayout(0),
       entries: [
-        { binding: 0, resource: { buffer: buffer._getBuffer() } },
+        { binding: 0, resource: buffer },
         { binding: 1, resource: noise.view },
       ],
     }),
   ];
 }
 
-const cloudShader = `${CloudCollectionShader}\n${WeightedTranslucency}`;
+const cloudShader = `${shaderMath}\n${CloudCollectionShader}\n${WeightedTranslucency}`;
 
 function createShaderProgram(collection, context) {
   collection._sp = ShaderProgram.replaceCache({

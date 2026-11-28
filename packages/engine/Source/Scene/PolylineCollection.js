@@ -18,6 +18,7 @@ import {
   defined,
   destroyObject,
 } from "@cesium/core";
+import shaderMath from "../Shaders/WebGPU/ShaderMath.js";
 import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
 import polylineJoin from "../Shaders/WebGPU/PolylineJoin.js";
 import polylineMaterial from "../Shaders/WebGPU/PolylineMaterial.js";
@@ -470,10 +471,9 @@ function createPolylineBindings(pipeline, command, context, surfaceMaterial) {
     packPolylineMaterial(material, values, 49, 52);
   }
   Color.pack(collection._highlightColor, values, 60);
-  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
-  context.destroyAfterFrame(buffer);
+  const buffer = context.allocateUniformBuffer(values);
   const entries = [
-    { binding: 0, resource: { buffer: buffer._getBuffer() } },
+    { binding: 0, resource: buffer },
     {
       binding: 1,
       resource: { buffer: collection._gpuBatchBuffer._getBuffer() },
@@ -1452,7 +1452,7 @@ PolylineBucket.prototype.updateShader = function (context) {
     .replace("PREVIOUS_POSITION", eyePosition("prevPosition"))
     .replace("NEXT_POSITION", eyePosition("nextPosition"))
     .replace("SAMPLE_POLYLINE_MATERIAL", sampleMaterial);
-  const source = `${polylineJoin}\n${materialShader}\n${collectionShader}\n${weightedTranslucency}`;
+  const source = `${shaderMath}\n${polylineJoin}\n${materialShader}\n${collectionShader}\n${weightedTranslucency}`;
 
   this.shaderProgram = ShaderProgram.fromCache({
     context,

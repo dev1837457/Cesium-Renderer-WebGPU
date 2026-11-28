@@ -242,6 +242,10 @@ function VoxelTraversal(
    * @readonly
    */
   this.leafNodeTexture = undefined;
+  /** @type {number[]|undefined} */
+  this._uploadedInternalNodeData = undefined;
+  /** @type {number[]|undefined} */
+  this._uploadedLeafNodeData = undefined;
 
   /**
    * Only generated when there are two or more samples.
@@ -336,6 +340,7 @@ VoxelTraversal.prototype.update = function (
     this.leafNodeTilesPerRow = leafNodeTilesPerRow;
   } else if (!useLeafNodes && defined(this.leafNodeTexture)) {
     this.leafNodeTexture = this.leafNodeTexture.destroy();
+    this._uploadedLeafNodeData = undefined;
   }
 
   this._keyframeLocation = CesiumMath.clamp(
@@ -1083,20 +1088,43 @@ function generateOctree(that, sampleCount, levelBlendFactor) {
     buildOctree(rootNode, 0, 0, 0, 0);
   }
 
-  copyToInternalNodeTexture(
-    internalNodeOctreeData,
-    9,
-    that.internalNodeTilesPerRow,
-    that.internalNodeTexture,
-  );
-  if (useLeafNodes) {
+  // Traversal still raises visibility events and updates LOD every frame.
+  // Skip texture uploads when the draw would read the same node data.
+  if (
+    !octreeDataEquals(that._uploadedInternalNodeData, internalNodeOctreeData)
+  ) {
+    copyToInternalNodeTexture(
+      internalNodeOctreeData,
+      9,
+      that.internalNodeTilesPerRow,
+      that.internalNodeTexture,
+    );
+    that._uploadedInternalNodeData = internalNodeOctreeData;
+  }
+  if (
+    useLeafNodes &&
+    !octreeDataEquals(that._uploadedLeafNodeData, leafNodeOctreeData)
+  ) {
     copyToLeafNodeTexture(
       leafNodeOctreeData,
       2,
       that.leafNodeTilesPerRow,
       that.leafNodeTexture,
     );
+    that._uploadedLeafNodeData = leafNodeOctreeData;
   }
+}
+
+function octreeDataEquals(previous, current) {
+  if (previous?.length !== current.length) {
+    return false;
+  }
+  for (let i = 0; i < current.length; i++) {
+    if (previous[i] !== current[i]) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**

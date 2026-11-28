@@ -52,9 +52,8 @@ function expandGpuIndices(
     device.limits.maxComputeWorkgroupsPerDimension,
   );
   const rows = Math.ceil(groups / columns);
-  const uniform = Buffer.createUniformBuffer({
-    context,
-    typedArray: new Uint32Array([
+  const uniform = context.allocateUniformBuffer(
+    new Uint32Array([
       offset,
       count,
       4 / source.bytesPerIndex,
@@ -64,12 +63,11 @@ function expandGpuIndices(
       0,
       0,
     ]),
-  });
-  context.destroyAfterFrame(uniform);
+  );
   const bindings = device.createBindGroup({
     layout: pipeline.getBindGroupLayout(0),
     entries: [
-      { binding: 0, resource: { buffer: uniform._getBuffer() } },
+      { binding: 0, resource: uniform },
       { binding: 1, resource: { buffer: source._getBuffer() } },
       { binding: 2, resource: { buffer: destination._getBuffer() } },
     ],
