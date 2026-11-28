@@ -42,7 +42,7 @@ const unpackLeafSamples = /* wgsl */ `
 `;
 
 const unpackLeaf = /* wgsl */ `
-  let tile = select(coordinates, parentCoordinates(coordinates), node.flag == OCTREE_LEAF_FROM_PARENT);
+  let tile = select(coordinates, parentCoordinates(coordinates), node.flag == OCTREE_LEAF_FROM_PARENT && !ROOT_TILE_ONLY);
   samples[0] = SampleData(node.index, tile, vec3f(0.0), vec3f(0.0), 1.0);
 `;
 
@@ -205,6 +205,7 @@ function createVoxelShaderProgram(primitive, context) {
   const shapeCode = shapeShader(primitive);
   const source = [
     `const SAMPLE_COUNT: i32 = ${sampleCount};`,
+    `const ROOT_TILE_ONLY = ${primitive._availableLevels === 1 && sampleCount === 1};`,
     `const INTERSECTION_COUNT: i32 = ${intersectionCount};`,
     `const DEPTH_INDEX: i32 = ${depthIndex};`,
     `const DEPTH_TEST = ${primitive._depthTest};`,

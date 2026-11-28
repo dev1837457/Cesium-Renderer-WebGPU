@@ -440,8 +440,7 @@ PointPrimitiveCollection.prototype.computeNewBuffersUsage = function () {
 
 const pointUniformsScratch = new Float32Array(52);
 
-function createPointBindings(pipeline, command, context) {
-  const state = context.uniformState;
+function packPointUniforms(state) {
   const values = pointUniformsScratch;
   Matrix4.pack(state.projection, values, 0);
   Matrix4.pack(state.modelViewRelativeToEye, values, 16);
@@ -458,7 +457,15 @@ function createPointBindings(pipeline, command, context) {
   values[47] = state.farDepthFromNearPlusOne;
   values[48] = state.oneOverLog2FarDepthFromNearPlusOne;
   values[49] = state.frameState.useLogDepth ? 1 : 0;
-  return [context.getSharedUniformBindGroup(pipeline, values)];
+  return values;
+}
+
+function createPointBindings(pipeline, command, context) {
+  const { mode, useLogDepth } = context.uniformState.frameState;
+  const variant = mode * 2 + Number(useLogDepth);
+  return [
+    context.getDrawStateUniformBindGroup(pipeline, packPointUniforms, variant),
+  ];
 }
 
 function createPointShader(context, shaderProgram, fragmentShaderEntryPoint) {
@@ -538,11 +545,12 @@ function writePositionSizeAndOutline(
   context,
   vafWriters,
   pointPrimitive,
+  positionChanged = true,
 ) {
   const i = pointPrimitive._index;
   const position = pointPrimitive._getActualPosition();
 
-  if (pointPrimitiveCollection._mode === SceneMode.SCENE3D) {
+  if (positionChanged && pointPrimitiveCollection._mode === SceneMode.SCENE3D) {
     BoundingSphere.expand(
       pointPrimitiveCollection._baseVolume,
       position,
@@ -903,11 +911,12 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
     this._pointPrimitivesToUpdateIndex = 0;
   } else if (pointPrimitivesToUpdateLength > 0) {
     // PointPrimitives were modified, but none were added or removed.
+    const positionChanged = properties[POSITION_INDEX] !== 0;
     const writers = scratchWriterArray;
     writers.length = 0;
 
     if (
-      properties[POSITION_INDEX] ||
+      positionChanged ||
       properties[OUTLINE_WIDTH_INDEX] ||
       properties[PIXEL_SIZE_INDEX]
     ) {
@@ -950,7 +959,7 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
         b._dirty = false;
 
         for (let n = 0; n < numWriters; ++n) {
-          writers[n](this, context, vafWriters, b);
+          writers[n](this, context, vafWriters, b, positionChanged);
         }
       }
       this._vaf.commit();
@@ -960,7 +969,7 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
         bb._dirty = false;
 
         for (let o = 0; o < numWriters; ++o) {
-          writers[o](this, context, vafWriters, bb);
+          writers[o](this, context, vafWriters, bb, positionChanged);
         }
         this._vaf.subCommit(bb._index, 1);
       }
@@ -1073,8 +1082,8 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
     va = this._vaf.va;
     vaLength = va.length;
 
-    colorList.length = vaLength;
     const totalLength = opaqueAndTranslucent ? vaLength * 2 : vaLength;
+    colorList.length = totalLength;
     for (j = 0; j < totalLength; ++j) {
       const opaqueCommand = opaque || (opaqueAndTranslucent && j % 2 === 0);
 

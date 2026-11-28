@@ -63,7 +63,11 @@ fn getTileUv(coordinate: TileAndUvCoordinate, sampleCoordinates: vec4i) -> vec3f
 
 fn addSampleCoordinates(coordinate: TileAndUvCoordinate, sample: SampleData) -> SampleData {
   var result = sample;
-  result.tileUv = getTileUv(coordinate, sample.tileCoordinates);
+  if (ROOT_TILE_ONLY) {
+    result.tileUv = coordinate.uv;
+  } else {
+    result.tileUv = getTileUv(coordinate, sample.tileCoordinates);
+  }
   var inputCoordinate = result.tileUv * vec3f(uniforms.dimensions.xyz) + vec3f(uniforms.paddingBefore.xyz);
   METADATA_ORDER
   result.inputCoordinate = inputCoordinate;
@@ -107,7 +111,7 @@ fn sampleOctree(coordinates: TileAndUvCoordinate, traversal: TraversalData, node
 fn traverseOctreeFromBeginning(coordinate: TileAndUvCoordinate) -> OctreeSample {
   var traversal = TraversalData(vec4i(0), 0);
   var node = getOctreeNodeData(vec2i(0));
-  if (node.flag != OCTREE_LEAF) {
+  if (!ROOT_TILE_ONLY && node.flag != OCTREE_LEAF) {
     node = traverseOctreeDownward(coordinate.coordinates, &traversal);
   }
   return sampleOctree(coordinate, traversal, node);
@@ -120,7 +124,7 @@ fn insideTile(destination: vec4i, current: vec4i) -> bool {
 
 fn traverseOctreeFromExisting(coordinate: TileAndUvCoordinate, previous: OctreeSample) -> OctreeSample {
   var traversal = previous.traversal;
-  if (insideTile(coordinate.coordinates, traversal.coordinates)) {
+  if (ROOT_TILE_ONLY || insideTile(coordinate.coordinates, traversal.coordinates)) {
     var result = previous;
     for (var i = 0; i < SAMPLE_COUNT; i++) {
       result.samples[i] = addSampleCoordinates(coordinate, result.samples[i]);

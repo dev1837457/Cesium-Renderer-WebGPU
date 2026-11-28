@@ -68,6 +68,16 @@ struct ModelMaterial {
 fn getTileAndUvCoordinate(positionEC: vec3f) -> TileAndUvCoordinate {
   let offset = uniforms.cameraTileUv.xyz + convertEcToDeltaTile(positionEC);
   let camera = uniforms.cameraTileCoordinates;
+  if (ROOT_TILE_ONLY) {
+    // A single-level tree has a fixed tile index and no parent transitions.
+    let shapeUv = offset + vec3f(camera.xyz);
+    var uv = clamp(shapeUv, vec3f(0.0), vec3f(1.0));
+    if (WRAP_AXIS >= 0) {
+      let axis = u32(max(WRAP_AXIS, 0));
+      uv[axis] = fract(offset[axis]);
+    }
+    return TileAndUvCoordinate(vec4i(0), uv);
+  }
   let maximum = (1 << u32(camera.w)) - 1;
   let unclamped = camera.xyz + vec3i(floor(offset));
   var tile = clamp(unclamped, vec3i(0), vec3i(maximum));
@@ -84,7 +94,11 @@ fn getTileAndUvCoordinate(positionEC: vec3f) -> TileAndUvCoordinate {
 fn getStep(sample: SampleData, local: Ray, bounds: RayShapeIntersection, position: vec3f, time: f32) -> vec4f {
   let gradientMatrix = convertLocalToShapeSpaceDerivative(position);
   let gradient = local.direction * gradientMatrix;
-  let size = scaleShapeUvToShapeSpace(1.0 / (exp2(f32(sample.tileCoordinates.w)) * vec3f(uniforms.dimensions.xyz)));
+  var tileScale = 1.0;
+  if (!ROOT_TILE_ONLY) {
+    tileScale = exp2(f32(sample.tileCoordinates.w));
+  }
+  let size = scaleShapeUvToShapeSpace(1.0 / (tileScale * vec3f(uniforms.dimensions.xyz)));
   let moving = abs(gradient) > vec3f(0.00000000001);
   let stepAlongRay = select(vec3f(VOXEL_INFINITY), size / abs(gradient), moving);
   let direction = sign(gradient);

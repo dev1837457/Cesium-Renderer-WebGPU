@@ -836,6 +836,29 @@ class Context {
     return this._storageBufferPool.allocate(data);
   }
 
+  // Uniform-only draws can share packed data until the draw state changes.
+  getDrawStateUniformBindGroup(pipeline, pack, variant) {
+    this._sharedUniformBindGroups ??= new WeakMap();
+    const cache = this._sharedUniformBindGroups;
+    const revision = this.uniformState._drawUniformRevision;
+    const previous = cache.get(pipeline);
+    if (
+      previous !== undefined &&
+      previous.revision === revision &&
+      previous.variant === variant
+    ) {
+      return previous.bindGroup;
+    }
+
+    const values = pack(this.uniformState);
+    const bindGroup = this.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: this.allocateUniformBuffer(values) }],
+    });
+    cache.set(pipeline, { revision, variant, bindGroup });
+    return bindGroup;
+  }
+
   // Reuse the last identical group for uniform-only draws in this frame.
   getSharedUniformBindGroup(pipeline, values) {
     this._sharedUniformBindGroups ??= new WeakMap();

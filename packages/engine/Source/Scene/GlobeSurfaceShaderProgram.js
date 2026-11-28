@@ -293,14 +293,14 @@ function packImagery(uniformMap, count, values, defaultGamma) {
     const offset = baseUniformFloats + i * layerUniformFloats;
     Cartesian4.pack(translation[i], values, offset);
     Cartesian4.pack(rectangles[i], values, offset + 4);
-    values.set(
-      [alpha[i], brightness[i], contrast[i], saturation[i]],
-      offset + 8,
-    );
-    values.set(
-      [webMercator[i] ? 1 : 0, hue[i], defaultGamma ?? gamma[i], split[i]],
-      offset + 12,
-    );
+    values[offset + 8] = alpha[i];
+    values[offset + 9] = brightness[i];
+    values[offset + 10] = contrast[i];
+    values[offset + 11] = saturation[i];
+    values[offset + 12] = webMercator[i] ? 1 : 0;
+    values[offset + 13] = hue[i];
+    values[offset + 14] = defaultGamma ?? gamma[i];
+    values[offset + 15] = split[i];
     Cartesian4.pack(cutout[i] ?? Cartesian4.ZERO, values, offset + 16);
     Cartesian4.pack(colorToAlpha[i] ?? Cartesian4.ZERO, values, offset + 20);
     values[offset + 24] = dayAlpha[i];

@@ -62,6 +62,7 @@ function UniformState() {
   this._view = Matrix4.clone(Matrix4.IDENTITY);
   this._inverseView = Matrix4.clone(Matrix4.IDENTITY);
   this._projection = Matrix4.clone(Matrix4.IDENTITY);
+  this._drawUniformRevision = 0;
   this._infiniteProjection = Matrix4.clone(Matrix4.IDENTITY);
   this._entireFrustum = new Cartesian2();
   this._currentFrustum = new Cartesian2();
@@ -235,6 +236,7 @@ Object.defineProperties(UniformState.prototype, {
         vc.w = v.height;
 
         this._viewportDirty = true;
+        ++this._drawUniformRevision;
       }
     },
   },
@@ -276,6 +278,7 @@ Object.defineProperties(UniformState.prototype, {
         return;
       }
       Matrix4.clone(matrix, this._model);
+      ++this._drawUniformRevision;
 
       this._modelView3DDirty = true;
       this._inverseModelView3DDirty = true;
@@ -1450,6 +1453,7 @@ UniformState.prototype.updateFrustum = function (frustum) {
   // If any frustum parameters have changed, calling the frustum.projectionMatrix
   // getter will recompute the projection before it is copied.
   setProjection(this, frustum.projectionMatrix);
+  ++this._drawUniformRevision;
 
   if (defined(frustum.infiniteProjectionMatrix)) {
     setInfiniteProjection(this, frustum.infiniteProjectionMatrix);

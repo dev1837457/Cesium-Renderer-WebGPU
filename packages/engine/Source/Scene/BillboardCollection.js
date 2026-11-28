@@ -854,6 +854,7 @@ function writePositionScaleAndRotation(
   frameState,
   vafWriters,
   billboard,
+  positionChanged = true,
 ) {
   const positionHighWriter =
     vafWriters[attributeLocations.positionHighAndScale];
@@ -861,7 +862,7 @@ function writePositionScaleAndRotation(
     vafWriters[attributeLocations.positionLowAndRotation];
   const position = billboard._getActualPosition();
 
-  if (billboardCollection._mode === SceneMode.SCENE3D) {
+  if (positionChanged && billboardCollection._mode === SceneMode.SCENE3D) {
     BoundingSphere.expand(
       billboardCollection._baseVolume,
       position,
@@ -1691,11 +1692,12 @@ BillboardCollection.prototype.update = function (frameState) {
     this._billboardsToUpdateIndex = 0;
   } else if (billboardsToUpdateLength > 0) {
     // Billboards were modified, but none were added or removed.
+    const positionChanged = properties[POSITION_INDEX] !== 0;
     const writers = scratchWriterArray;
     writers.length = 0;
 
     if (
-      properties[POSITION_INDEX] ||
+      positionChanged ||
       properties[ROTATION_INDEX] ||
       properties[SCALE_INDEX]
     ) {
@@ -1773,7 +1775,7 @@ BillboardCollection.prototype.update = function (frameState) {
         b.textureDirty = false;
 
         for (let n = 0; n < numWriters; ++n) {
-          writers[n](this, frameState, vafWriters, b);
+          writers[n](this, frameState, vafWriters, b, positionChanged);
         }
       }
       this._vaf.commit(getIndexBuffer(context));
@@ -1784,7 +1786,7 @@ BillboardCollection.prototype.update = function (frameState) {
         bb.textureDirty = false;
 
         for (let o = 0; o < numWriters; ++o) {
-          writers[o](this, frameState, vafWriters, bb);
+          writers[o](this, frameState, vafWriters, bb, positionChanged);
         }
 
         this._vaf.subCommit(bb._index, 1);
@@ -1914,8 +1916,8 @@ BillboardCollection.prototype.update = function (frameState) {
       ? this._batchTable.getUniformMapCallback()(this._uniforms)
       : this._uniforms;
 
-    colorList.length = vaLength;
     const totalLength = opaqueAndTranslucent ? vaLength * 2 : vaLength;
+    colorList.length = totalLength;
     for (let j = 0; j < totalLength; ++j) {
       let command = colorList[j];
       if (!defined(command)) {
