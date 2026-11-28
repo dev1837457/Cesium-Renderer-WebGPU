@@ -1,3 +1,4 @@
+import { Cartesian3 } from "@cesium/core";
 import { DepthPlane } from "../../index.js";
 import createCamera from "../../../../Specs/createCamera.js";
 import createContext from "../../../../Specs/createContext.js";
@@ -30,5 +31,27 @@ describe("Scene/DepthPlane", function () {
     depthPlane.update(frameState);
 
     expect(depthPlane._command.boundingVolume.radius).toEqual(6370000);
+  });
+
+  it("uploads a perspective depth quad only when its position changes", function () {
+    const camera = createCamera();
+    camera.position = Cartesian3.fromDegrees(10, 20, 100000);
+    const frameState = createFrameState(context, camera);
+    const depthPlane = new DepthPlane();
+    try {
+      depthPlane.update(frameState);
+      const buffer = depthPlane._va.getAttribute(0).vertexBuffer;
+      const upload = spyOn(buffer, "copyFromArrayView").and.callThrough();
+
+      camera.lookRight(0.01);
+      depthPlane.update(frameState);
+      expect(upload).not.toHaveBeenCalled();
+
+      camera.moveForward(50);
+      depthPlane.update(frameState);
+      expect(upload).toHaveBeenCalledTimes(1);
+    } finally {
+      depthPlane.destroy();
+    }
   });
 });

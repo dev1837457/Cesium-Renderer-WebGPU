@@ -12,6 +12,7 @@ import {
   defined,
 } from "@cesium/core";
 import FeatureDetection from "../Core/FeatureDetection.js";
+import BindGroupCache from "../Renderer/BindGroupCache.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
@@ -32,6 +33,10 @@ function DepthPlane(depthPlaneEllipsoidOffset) {
   this._mode = undefined;
   this._useLogDepth = false;
   this._ellipsoidOffset = depthPlaneEllipsoidOffset ?? 0;
+  this._sourceRadii = undefined;
+  this._ellipsoid = undefined;
+  this._quadReference = undefined;
+  this._quadUp = undefined;
 }
 
 const depthQuadScratch = FeatureDetection.supportsTypedArrays()
@@ -43,22 +48,19 @@ const scratchCartesian3 = new Cartesian3();
 const scratchCartesian4 = new Cartesian3();
 const scratchCartesian5 = new Cartesian3();
 
-function computeDepthQuad(ellipsoid, frameState) {
+function computeDepthQuad(ellipsoid, reference, up) {
   const radii = ellipsoid.radii;
-  const camera = frameState.camera;
   let center, eastOffset, northOffset;
 
-  if (camera.frustum instanceof OrthographicFrustum) {
+  if (defined(up)) {
     center = Cartesian3.ZERO;
-    eastOffset = camera.rightWC;
-    northOffset = camera.upWC;
+    eastOffset = reference;
+    northOffset = up;
   } else {
-    const p = camera.positionWC;
-
     // Find the corresponding position in the scaled space of the ellipsoid.
     const q = Cartesian3.multiplyComponents(
       ellipsoid.oneOverRadii,
-      p,
+      reference,
       scratchCartesian1,
     );
 
@@ -119,6 +121,7 @@ function computeDepthQuad(ellipsoid, frameState) {
 }
 
 const depthPlaneUniforms = new Float32Array(64);
+const depthPlaneBindings = new BindGroupCache();
 
 function bindDepthPlane(pipeline, command, context) {
   const { uniformState } = context;
@@ -138,10 +141,9 @@ function bindDepthPlane(pipeline, command, context) {
 
   const buffer = context.allocateUniformBuffer(values);
   return [
-    context.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: buffer }],
-    }),
+    depthPlaneBindings.get(context.device, pipeline, command, [
+      { binding: 0, resource: buffer },
+    ]),
   ];
 }
 
@@ -155,14 +157,19 @@ DepthPlane.prototype.update = function (frameState) {
 
   // Allow offsetting the ellipsoid radius to address rendering artifacts below ellipsoid zero elevation.
   const radii = frameState.mapProjection.ellipsoid.radii;
-  const ellipsoid = new Ellipsoid(
-    radii.x + this._ellipsoidOffset,
-    radii.y + this._ellipsoidOffset,
-    radii.z + this._ellipsoidOffset,
-  );
+  const radiiChanged = !Cartesian3.equals(radii, this._sourceRadii);
+  if (radiiChanged) {
+    this._ellipsoid = new Ellipsoid(
+      radii.x + this._ellipsoidOffset,
+      radii.y + this._ellipsoidOffset,
+      radii.z + this._ellipsoidOffset,
+    );
+    this._sourceRadii = Cartesian3.clone(radii, this._sourceRadii);
+    this._inverseRadii = this._ellipsoid.oneOverRadii;
+  }
 
+  const ellipsoid = this._ellipsoid;
   this._useLogDepth = frameState.useLogDepth;
-  this._inverseRadii = ellipsoid.oneOverRadii;
 
   if (!defined(this._command)) {
     this._rs = RenderState.fromCache({
@@ -190,6 +197,8 @@ DepthPlane.prototype.update = function (frameState) {
       pass: Pass.OPAQUE,
       owner: this,
     });
+  } else if (radiiChanged) {
+    this._command.boundingVolume.radius = ellipsoid.maximumRadius;
   }
 
   if (!defined(this._sp)) {
@@ -206,8 +215,22 @@ DepthPlane.prototype.update = function (frameState) {
     this._command.shaderProgram = this._sp;
   }
 
-  // update depth plane
-  const depthQuad = computeDepthQuad(ellipsoid, frameState);
+  const camera = frameState.camera;
+  const orthographic = camera.frustum instanceof OrthographicFrustum;
+  const reference = orthographic ? camera.rightWC : camera.positionWC;
+  const up = orthographic ? camera.upWC : undefined;
+  if (
+    defined(this._va) &&
+    !radiiChanged &&
+    Cartesian3.equals(reference, this._quadReference) &&
+    Cartesian3.equals(up, this._quadUp)
+  ) {
+    return;
+  }
+
+  // The perspective quad depends on the camera position alone. The
+  // orthographic quad depends on the camera's right and up directions.
+  const depthQuad = computeDepthQuad(ellipsoid, reference, up);
 
   // depth plane
   if (!defined(this._va)) {
@@ -236,6 +259,8 @@ DepthPlane.prototype.update = function (frameState) {
   } else {
     this._va.getAttribute(0).vertexBuffer.copyFromArrayView(depthQuad);
   }
+  this._quadReference = Cartesian3.clone(reference, this._quadReference);
+  this._quadUp = Cartesian3.clone(up, this._quadUp);
 };
 
 DepthPlane.prototype.execute = function (context, passState) {
