@@ -192,7 +192,7 @@ function createSource(
   }
   const applyOffset = locations.applyOffset;
   if (applyOffset !== undefined) {
-    attributes.push(`@location(${applyOffset}) applyOffset: f32,`);
+    attributes.push(`@location(${applyOffset}) applyOffset: u32,`);
   }
   const useTextureCoordinates =
     classification === undefined &&
@@ -346,7 +346,7 @@ function createSource(
     )
     .replace(
       "OFFSET_MASK",
-      applyOffset === undefined ? "0.0" : "input.applyOffset",
+      applyOffset === undefined ? "0.0" : "f32(input.applyOffset)",
     )
     .replace(
       "PLANAR_POSITION",

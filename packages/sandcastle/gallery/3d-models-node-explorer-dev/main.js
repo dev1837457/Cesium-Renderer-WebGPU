@@ -131,7 +131,7 @@ try {
     );
 
     // enumerate nodes and add options
-    const options = Object.keys(model._nodesByName).map(function (nodeName) {
+    const options = Array.from(model._nodesByName.keys(), function (nodeName) {
       return {
         text: nodeName,
         onselect: function () {
@@ -139,6 +139,9 @@ try {
         },
       };
     });
+    if (options.length === 0) {
+      return;
+    }
     options[0].onselect();
     Sandcastle.addToolbarMenu(options);
 

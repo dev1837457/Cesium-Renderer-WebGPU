@@ -326,7 +326,7 @@ function addModelFeature(
   const attribute = declare(name, "featureId");
   coordinates.push("@interpolate(flat) featureId: u32,");
   values.push(
-    attribute === undefined ? "0xffffffffu," : "u32(input.featureId),",
+    attribute === undefined ? "0xffffffffu," : `u32(input.${attribute.field}),`,
   );
   return {
     source: modelFeatureSource.replace(

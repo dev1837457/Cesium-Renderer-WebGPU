@@ -4427,8 +4427,8 @@ Scene.prototype.updateHeight = function (
   const createPrimitiveEventListener = (primitive) => {
     if (
       ignore3dTiles ||
-      primitive.isDestroyed() ||
-      !primitive.isCesium3DTileset
+      !primitive.isCesium3DTileset ||
+      primitive.isDestroyed()
     ) {
       return;
     }
@@ -4454,7 +4454,7 @@ Scene.prototype.updateHeight = function (
   );
   const removeRemovedListener =
     this.primitives.primitiveRemoved.addEventListener((primitive) => {
-      if (primitive.isDestroyed() || !primitive.isCesium3DTileset) {
+      if (!primitive.isCesium3DTileset || primitive.isDestroyed()) {
         return;
       }
       if (defined(tilesetRemoveCallbacks[primitive.id])) {

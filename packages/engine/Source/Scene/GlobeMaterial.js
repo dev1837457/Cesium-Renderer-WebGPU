@@ -68,13 +68,16 @@ function createGlobeMaterial(material, binding) {
   }
   const terrain = terrainMaterials[material.type];
   if (terrain === undefined) {
-    const surface = createSurfaceMaterial(material, binding);
+    const surface = createSurfaceMaterial(material, binding, true);
     if (surface === undefined) {
       return undefined;
     }
-    const argumentsList = surface.lighting
-      ? "input.uv.xy, input.positionEC"
-      : "input.uv.xy";
+    const argumentsList =
+      surface.functionName === "renderGlobeFabricMaterial"
+        ? "input"
+        : surface.lighting
+          ? "input.uv.xy, input.positionEC"
+          : "input.uv.xy";
     return {
       source: surface.shader,
       shade: `${surface.functionName}(${argumentsList})`,

@@ -654,6 +654,11 @@ describe(
           expectPosition(attributes[0]);
           expectColorRGB(attributes[1]);
           expectCountsToBe(attributes, 1000);
+          const id = attributes.find((attribute) => attribute.name === "_ID");
+          expect(id.componentDatatype).toBe(ComponentDatatype.UNSIGNED_INT);
+          expect(id.buffer.sizeInBytes).toBe(
+            1000 * Uint32Array.BYTES_PER_ELEMENT,
+          );
         },
       );
     });

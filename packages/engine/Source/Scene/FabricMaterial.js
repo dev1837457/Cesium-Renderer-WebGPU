@@ -13,6 +13,44 @@ const bumpTexelSize = "(1.0 / vec2f(textureDimensions(image)))";
 const bumpHeight = `${imageSample}.channel`;
 const bumpRight = `textureSample(image, imageSampler, fabricTextureUv(${bumpCoordinates} + vec2f(${bumpTexelSize}.x, 0.0))).channel`;
 const bumpAbove = `textureSample(image, imageSampler, fabricTextureUv(${bumpCoordinates} + vec2f(0.0, ${bumpTexelSize}.y))).channel`;
+const terrainSources = {
+  [Material.WaterMaskType]: {
+    uniforms: ["waterColor", "landColor"],
+    source: `
+    fn getMaterial(input: FabricMaterialInput, waterColor: vec4f, landColor: vec4f) -> FabricMaterialComponents {
+      var result = defaultFabricMaterial(input);
+      let color = mix(landColor, waterColor, surfaceWaterMask(input.st));
+      result.diffuse = color.rgb;
+      result.alpha = color.a;
+      return result;
+    }`,
+  },
+  [Material.ElevationContourType]: {
+    uniforms: ["color", "spacing", "width"],
+    source: `
+    fn getMaterial(input: FabricMaterialInput, color: vec4f, spacing: f32, width: f32) -> FabricMaterialComponents {
+      var result = defaultFabricMaterial(input);
+      let interval = max(spacing, 0.000001);
+      let delta = max(abs(dpdx(input.height)), abs(dpdy(input.height)));
+      let coverage = fract(input.height / interval) * interval < delta * width * input.pixelRatio;
+      result.diffuse = color.rgb;
+      result.alpha = color.a * select(0.0, 1.0, coverage);
+      return result;
+    }`,
+  },
+  [Material.ElevationRampType]: {
+    uniforms: ["image", "minimumHeight", "maximumHeight"],
+    source: `
+    fn getMaterial(input: FabricMaterialInput, image: texture_2d<f32>, imageSampler: sampler, minimumHeight: f32, maximumHeight: f32) -> FabricMaterialComponents {
+      var result = defaultFabricMaterial(input);
+      let fraction = clamp((input.height - minimumHeight) / max(maximumHeight - minimumHeight, 0.000001), 0.0, 1.0);
+      let color = textureSample(image, imageSampler, vec2f(fraction, 0.5));
+      result.diffuse = color.rgb;
+      result.alpha = color.a;
+      return result;
+    }`,
+  },
+};
 const builtInComponents = {
   [Material.ColorType]: {
     diffuse: "color.rgb",
@@ -137,12 +175,19 @@ function compileNode(material, state, declarations, binders, path = []) {
   const components =
     customComponents ??
     (customSource === undefined ? (builtIn ?? template.components) : undefined);
+  const terrain =
+    state.globe && customSource === undefined && components === undefined
+      ? terrainSources[material.type]
+      : undefined;
   let source =
-    customSource ?? (components === undefined ? template.source : undefined);
+    customSource ??
+    (components === undefined
+      ? (terrain?.source ?? template.source)
+      : undefined);
   const content = source ?? Object.values(components ?? {}).join("\n");
-  const names = Object.keys(template.uniforms).filter((name) =>
-    usesName(content, name),
-  );
+  const names =
+    terrain?.uniforms ??
+    Object.keys(template.uniforms).filter((name) => usesName(content, name));
   const uniform = addUniforms({ index, material }, names, state, declarations);
   binders.push({ path, bind: uniform.bind });
   for (const [name, child] of Object.entries(material.materials)) {
@@ -196,8 +241,8 @@ function compileNode(material, state, declarations, binders, path = []) {
   return functionName;
 }
 
-function createFabricMaterial(material, firstBinding) {
-  const state = { nextIndex: 0, nextBinding: firstBinding };
+function createFabricMaterial(material, firstBinding, globe = false) {
+  const state = { nextIndex: 0, nextBinding: firstBinding, globe };
   const { components, source } = material.fabric;
   const lit =
     components?.normal !== undefined ||
@@ -212,6 +257,13 @@ function createFabricMaterial(material, firstBinding) {
         : "return vec4f(material.diffuse + material.emission, material.alpha);",
     ),
   ];
+  if (globe) {
+    declarations.push(`
+      fn renderGlobeFabricMaterial(input: SurfaceVertex) -> vec4f {
+        return renderFabricMaterialAtHeight(input.uv.xy, input.positionEC, input.height, uniforms.pixelRatio);
+      }
+    `);
+  }
   if (lit) {
     declarations.push(`
       struct FabricLight { direction: vec4f, color: vec4f }
@@ -235,7 +287,7 @@ function createFabricMaterial(material, firstBinding) {
   const light = new Float32Array(8);
   return {
     shader: declarations.join("\n"),
-    functionName: "renderFabricMaterial",
+    functionName: globe ? "renderGlobeFabricMaterial" : "renderFabricMaterial",
     nextBinding: state.nextBinding,
     lighting: true,
     bind(context, material, entries, flat = false) {

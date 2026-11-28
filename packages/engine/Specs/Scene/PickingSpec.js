@@ -189,7 +189,7 @@ describe(
 
           const rectangle = createLargeRectangle(0.0);
 
-          const position = new Cartesian2(6, 6);
+          const position = new Cartesian2(7, 7);
           expect((await scene.pick(position, 5, 5))?.primitive).toBe(rectangle);
           expect(await scene.pick(position, 3, 3)).toBeUndefined();
         });
@@ -549,7 +549,7 @@ describe(
 
           const rectangle = createLargeRectangle(0.0);
 
-          const position = new Cartesian2(6, 6);
+          const position = new Cartesian2(7, 7);
           const hits = await scene.drillPick(position, undefined, 5, 5);
           expect(hits.map((hit) => hit.primitive)).toEqual([rectangle]);
           expect(await scene.drillPick(position, undefined, 3, 3)).toEqual([]);

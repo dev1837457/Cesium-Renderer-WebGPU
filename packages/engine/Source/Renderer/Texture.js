@@ -574,7 +574,7 @@ class Texture {
       throw new DeveloperError("This texture was destroyed.");
     }
     this._destroyed = true;
-    this.gpuTexture.destroy();
+    this._context.destroyAfterFrame(this.gpuTexture);
     this.gpuTexture = undefined;
   }
 }

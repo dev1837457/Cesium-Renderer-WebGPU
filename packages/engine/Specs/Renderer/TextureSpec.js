@@ -53,7 +53,7 @@ describe(
         }
       }
 
-      async function sampleTexture(gpuContext, texture, mip = 0) {
+      async function sampleTexture(gpuContext, texture, mip = 0, afterDraw) {
         const command = gpuContext.createViewportQuadCommand(
           `
           @group(0) @binding(0) var image: texture_2d<f32>;
@@ -66,13 +66,34 @@ describe(
           },
         );
         try {
-          return await readWebGPUPixels(gpuContext, () =>
-            command.execute(gpuContext),
-          );
+          return await readWebGPUPixels(gpuContext, () => {
+            command.execute(gpuContext);
+            afterDraw?.();
+          });
         } finally {
           command.shaderProgram.destroy();
         }
       }
+
+      it("can release a texture after encoding a draw that samples it", async function () {
+        const texture = new Texture({
+          context,
+          width: 1,
+          height: 1,
+          source: { arrayBufferView: new Uint8Array([255, 0, 0, 255]) },
+        });
+        try {
+          const pixels = await sampleTexture(context, texture, 0, () => {
+            texture.destroy();
+            expect(texture.isDestroyed()).toBe(true);
+          });
+          expectWebGPUPixels(pixels, [255, 0, 0, 255]);
+        } finally {
+          if (!texture.isDestroyed()) {
+            texture.destroy();
+          }
+        }
+      });
 
       it("can create a texture from the framebuffer", async function () {
         let texture;

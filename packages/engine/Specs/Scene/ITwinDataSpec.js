@@ -491,7 +491,7 @@ describe("ITwinData", () => {
 
       expect(geojsonSpy).toHaveBeenCalledTimes(1);
       expect(geojsonSpy.calls.mostRecent().args[0].url).toEqual(
-        "https://api.bentley.com/geospatial-features/itwins/itwin-id-1/ogc/collections/collection-id-1/items?limit=10000&client=CesiumJS",
+        "https://api.bentley.com/geospatial-features/itwins/itwin-id-1/ogc/collections/collection-id-1/items?limit=10000",
       );
     });
   });

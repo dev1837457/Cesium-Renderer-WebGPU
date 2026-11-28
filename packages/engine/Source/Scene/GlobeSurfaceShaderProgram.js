@@ -360,6 +360,7 @@ function createBindings(count, options, vectors, material, usesWaterMask) {
       88,
     );
     values[90] = frameState.mapProjection.ellipsoid.minimumRadius;
+    values[91] = state.pixelRatio;
     values[92] = state.splitPosition ?? 0;
     values[93] = clippedByBoundaries ? 1 : 0;
     values[95] = useWebMercatorProjection ? 1 : 0;
@@ -505,6 +506,14 @@ function createBindings(count, options, vectors, material, usesWaterMask) {
   };
 }
 
+function hasWaterMaskMaterial(material) {
+  return (
+    material !== undefined &&
+    (material.type === Material.WaterMaskType ||
+      Object.values(material.materials).some(hasWaterMaskMaterial))
+  );
+}
+
 /**
  * Creates the shader and bind group layout for one globe surface variant.
  * @private
@@ -514,7 +523,7 @@ function createGlobeSurfaceShaderProgram(options, globeMaterial) {
   const encoding = surfaceTile.renderedMesh.encoding;
   const usesWaterMask =
     options.showReflectiveOcean ||
-    (options.hasWaterMask && globeMaterial?.type === Material.WaterMaskType);
+    (options.hasWaterMask && hasWaterMaskMaterial(globeMaterial));
   const vectors = createVectorLayer(
     numberOfDayTextures,
     options,

@@ -14,6 +14,7 @@ import {
   GeometryAttribute,
   GeometryInstance,
   GeometryInstanceAttribute,
+  GeometryOffsetAttribute,
   HeadingPitchRange,
   Math as CesiumMath,
   Matrix4,
@@ -32,6 +33,7 @@ import {
   Primitive,
   SceneMode,
 } from "../../index.js";
+import OffsetGeometryInstanceAttribute from "../../Source/Core/OffsetGeometryInstanceAttribute.js";
 import BadGeometry from "../../../../Specs/BadGeometry.js";
 import { createWebGPUContext } from "../../../../Specs/createContext.js";
 import createFrameState from "../../../../Specs/createFrameState.js";
@@ -293,6 +295,39 @@ describe(
 
       primitive.update(frameState);
       expect(frameState.commandList.length).toEqual(0);
+    });
+
+    it("renders a geometry offset stored as an unsigned vertex attribute", async function () {
+      const rectangle = Rectangle.fromDegrees(-1.0, -1.0, 1.0, 1.0);
+      primitive = scene.primitives.add(
+        new Primitive({
+          geometryInstances: new GeometryInstance({
+            id: "offset",
+            geometry: new RectangleGeometry({
+              rectangle,
+              vertexFormat: PerInstanceColorAppearance.FLAT_VERTEX_FORMAT,
+              offsetAttribute: GeometryOffsetAttribute.ALL,
+            }),
+            attributes: {
+              color: ColorGeometryInstanceAttribute.fromColor(Color.RED),
+              offset: new OffsetGeometryInstanceAttribute(0.0, 0.0, 0.0),
+            },
+          }),
+          appearance: new PerInstanceColorAppearance({
+            flat: true,
+            translucent: false,
+          }),
+          asynchronous: false,
+        }),
+      );
+      scene.camera.setView({ destination: rectangle });
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [255, 0, 0, 255]);
+
+      primitive.getGeometryInstanceAttributes("offset").offset =
+        OffsetGeometryInstanceAttribute.toValue(
+          new Cartesian3(0.0, 0.0, 10000000.0),
+        );
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
     it("renders in two passes for closed, translucent geometry", async function () {

@@ -271,7 +271,6 @@ ITwinData.loadGeospatialFeatures = async function ({
     },
     queryParameters: {
       limit: pageLimit,
-      client: "CesiumJS",
     },
   });
 

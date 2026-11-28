@@ -4700,7 +4700,7 @@ describe(
           planes: [plane],
         });
         const model = await loadAndZoomToModelAsync(
-          { gltf: boxTexturedGlbUrl },
+          { gltf: boxTexturedGlbUrl, incrementallyLoadTextures: false },
           scene,
         );
         await verifyClippingRender(model, true);

@@ -2,6 +2,8 @@ struct FabricMaterialInput {
   st: vec2f,
   normalEC: vec3f,
   positionToEyeEC: vec3f,
+  height: f32,
+  pixelRatio: f32,
 }
 
 struct FabricMaterialComponents {
@@ -38,9 +40,13 @@ fn fabricMappedNormal(input: FabricMaterialInput, slope: vec2f, strength: f32) -
 }
 
 fn renderFabricMaterial(st: vec2f, positionEC: vec3f) -> vec4f {
+  return renderFabricMaterialAtHeight(st, positionEC, 0.0, 1.0);
+}
+
+fn renderFabricMaterialAtHeight(st: vec2f, positionEC: vec3f, height: f32, pixelRatio: f32) -> vec4f {
   let normal = cross(dpdy(positionEC), dpdx(positionEC));
   let normalEC = select(vec3f(0.0, 0.0, 1.0), normalize(normal), dot(normal, normal) > 0.0);
-  let input = FabricMaterialInput(st, normalEC, -positionEC);
+  let input = FabricMaterialInput(st, normalEC, -positionEC, height, pixelRatio);
   let material = renderFabricNode0(input);
   FABRIC_COLOR
 }

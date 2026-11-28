@@ -2080,9 +2080,9 @@ function processExtendedData(node, entity) {
   entity.kml.extendedData = result;
 }
 
-let scratchDiv;
+let descriptionTemplate;
 if (typeof document !== "undefined") {
-  scratchDiv = document.createElement("div");
+  descriptionTemplate = document.createElement("template");
 }
 
 function processDescription(
@@ -2167,45 +2167,45 @@ function processDescription(
   //Turns non-explicit links into clickable links.
   text = autolinker.link(text);
 
-  //Use a temporary div to manipulate the links
-  //so that they open in a new window.
-  scratchDiv.innerHTML = text;
-  const links = scratchDiv.querySelectorAll("a");
+  // Keep embedded resources inert until their URLs have been resolved.
+  descriptionTemplate.innerHTML = text;
+  const descriptionContent = descriptionTemplate.content;
+  const links = descriptionContent.querySelectorAll("a");
   for (i = 0; i < links.length; i++) {
     links[i].setAttribute("target", "_blank");
   }
 
   //Rewrite any KMZ embedded urls
   if (defined(uriResolver) && uriResolver.keys.length > 1) {
-    embedDataUris(scratchDiv, "a", "href", uriResolver);
-    embedDataUris(scratchDiv, "link", "href", uriResolver);
-    embedDataUris(scratchDiv, "area", "href", uriResolver);
-    embedDataUris(scratchDiv, "img", "src", uriResolver);
-    embedDataUris(scratchDiv, "iframe", "src", uriResolver);
-    embedDataUris(scratchDiv, "video", "src", uriResolver);
-    embedDataUris(scratchDiv, "audio", "src", uriResolver);
-    embedDataUris(scratchDiv, "source", "src", uriResolver);
-    embedDataUris(scratchDiv, "track", "src", uriResolver);
-    embedDataUris(scratchDiv, "input", "src", uriResolver);
-    embedDataUris(scratchDiv, "embed", "src", uriResolver);
-    embedDataUris(scratchDiv, "script", "src", uriResolver);
-    embedDataUris(scratchDiv, "video", "poster", uriResolver);
+    embedDataUris(descriptionContent, "a", "href", uriResolver);
+    embedDataUris(descriptionContent, "link", "href", uriResolver);
+    embedDataUris(descriptionContent, "area", "href", uriResolver);
+    embedDataUris(descriptionContent, "img", "src", uriResolver);
+    embedDataUris(descriptionContent, "iframe", "src", uriResolver);
+    embedDataUris(descriptionContent, "video", "src", uriResolver);
+    embedDataUris(descriptionContent, "audio", "src", uriResolver);
+    embedDataUris(descriptionContent, "source", "src", uriResolver);
+    embedDataUris(descriptionContent, "track", "src", uriResolver);
+    embedDataUris(descriptionContent, "input", "src", uriResolver);
+    embedDataUris(descriptionContent, "embed", "src", uriResolver);
+    embedDataUris(descriptionContent, "script", "src", uriResolver);
+    embedDataUris(descriptionContent, "video", "poster", uriResolver);
   }
 
   //Make relative urls absolute using the sourceResource
-  applyBasePath(scratchDiv, "a", "href", sourceResource);
-  applyBasePath(scratchDiv, "link", "href", sourceResource);
-  applyBasePath(scratchDiv, "area", "href", sourceResource);
-  applyBasePath(scratchDiv, "img", "src", sourceResource);
-  applyBasePath(scratchDiv, "iframe", "src", sourceResource);
-  applyBasePath(scratchDiv, "video", "src", sourceResource);
-  applyBasePath(scratchDiv, "audio", "src", sourceResource);
-  applyBasePath(scratchDiv, "source", "src", sourceResource);
-  applyBasePath(scratchDiv, "track", "src", sourceResource);
-  applyBasePath(scratchDiv, "input", "src", sourceResource);
-  applyBasePath(scratchDiv, "embed", "src", sourceResource);
-  applyBasePath(scratchDiv, "script", "src", sourceResource);
-  applyBasePath(scratchDiv, "video", "poster", sourceResource);
+  applyBasePath(descriptionContent, "a", "href", sourceResource);
+  applyBasePath(descriptionContent, "link", "href", sourceResource);
+  applyBasePath(descriptionContent, "area", "href", sourceResource);
+  applyBasePath(descriptionContent, "img", "src", sourceResource);
+  applyBasePath(descriptionContent, "iframe", "src", sourceResource);
+  applyBasePath(descriptionContent, "video", "src", sourceResource);
+  applyBasePath(descriptionContent, "audio", "src", sourceResource);
+  applyBasePath(descriptionContent, "source", "src", sourceResource);
+  applyBasePath(descriptionContent, "track", "src", sourceResource);
+  applyBasePath(descriptionContent, "input", "src", sourceResource);
+  applyBasePath(descriptionContent, "embed", "src", sourceResource);
+  applyBasePath(descriptionContent, "script", "src", sourceResource);
+  applyBasePath(descriptionContent, "video", "poster", sourceResource);
 
   let tmp = '<div class="cesium-infoBox-description-lighter" style="';
   tmp += "overflow:auto;";
@@ -2213,8 +2213,8 @@ function processDescription(
   tmp += `background-color:${background.toCssColorString()};`;
   tmp += `color:${foreground.toCssColorString()};`;
   tmp += '">';
-  tmp += `${scratchDiv.innerHTML}</div>`;
-  scratchDiv.innerHTML = "";
+  tmp += `${descriptionTemplate.innerHTML}</div>`;
+  descriptionTemplate.innerHTML = "";
 
   //Set the final HTML as the description.
   entity.description = tmp;

@@ -136,9 +136,9 @@ function getPickOrthographicCullingVolume(
   );
 
   const ortho = scratchOrthoPickingFrustum;
-  ortho.right = pixelSize.x * 0.5;
+  ortho.right = pixelSize.x * width * 0.5;
   ortho.left = -ortho.right;
-  ortho.top = pixelSize.y * 0.5;
+  ortho.top = pixelSize.y * height * 0.5;
   ortho.bottom = -ortho.top;
   ortho.near = frustum.near;
   ortho.far = frustum.far;

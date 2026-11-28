@@ -79,6 +79,17 @@ To run the packaged rendering specs in headless Chrome, use
 `npm run test-release -- --include WebGL --browsers ChromeHeadlessWebGPU --failTaskOnError`.
 The category name comes from the upstream Cesium specs.
 
+To audit every local Sandcastle example, start `npm run start -- --production`
+after building Sandcastle and run the following commands. The audit writes one
+JSON record per example with its initial render status, browser errors, GPU
+submissions, and failed network requests. Pass example IDs as arguments to
+repeat specific cases.
+
+```sh
+node scripts/audit-sandcastle.js
+SANDCASTLE_BROWSER=webkit node scripts/audit-sandcastle.js
+```
+
 ### npm & yarn
 
 For an application using a module bundler, install this built checkout as a local dependency.

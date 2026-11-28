@@ -1111,7 +1111,7 @@ function createWaterMaskTextureIfNeeded(context, surfaceTile) {
   let texture;
 
   const waterMaskLength = waterMask.length;
-  if (waterMask instanceof ImageBitmap) {
+  if (!ArrayBuffer.isView(waterMask)) {
     texture = Texture.create({
       context: context,
       source: waterMask,

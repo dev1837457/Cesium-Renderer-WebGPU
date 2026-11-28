@@ -248,7 +248,7 @@ Texture3D.prototype.isDestroyed = function () {
 };
 
 Texture3D.prototype.destroy = function () {
-  this.gpuTexture.destroy();
+  this._context.destroyAfterFrame(this.gpuTexture);
   return destroyObject(this);
 };
 

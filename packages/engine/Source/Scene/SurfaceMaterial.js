@@ -153,7 +153,7 @@ const values = new Float32Array(28);
  * Supplies the WGSL material function and its bindings to a surface shader.
  * @private
  */
-function createSurfaceMaterial(material, binding) {
+function createSurfaceMaterial(material, binding, globe = false) {
   if (material === undefined) {
     return undefined;
   }
@@ -163,7 +163,7 @@ function createSurfaceMaterial(material, binding) {
     fabric.source !== undefined ||
     !Object.hasOwn(materialTypes, type)
   ) {
-    return createFabricMaterial(material, binding);
+    return createFabricMaterial(material, binding, globe);
   }
   const { functionName, pack, image, water, lighting } = materialTypes[type];
   const shader = `

@@ -12,6 +12,7 @@ import {
   EllipsoidTerrainProvider,
   Globe,
   HeightmapTerrainData,
+  Material,
   SingleTileImageryProvider,
   createElevationBandMaterial,
 } from "../../index.js";
@@ -215,6 +216,51 @@ describe(
           await readWebGPUScenePixels(scene),
           [128, 0, 127, 255],
           1,
+        );
+      } finally {
+        globe.material = undefined;
+        material.destroy();
+      }
+    });
+
+    it("composes an elevation ramp and contour in a globe Fabric material", async function () {
+      globe.showGroundAtmosphere = false;
+      globe.baseColor = Color.BLUE;
+      scene.camera.setView({
+        destination: new Rectangle(0.0001, 0.0001, 0.0025, 0.0025),
+      });
+      await updateUntilDone(globe);
+
+      const image = document.createElement("canvas");
+      image.width = 2;
+      image.height = 1;
+      const context = image.getContext("2d");
+      context.fillStyle = "red";
+      context.fillRect(0, 0, 1, 1);
+      context.fillStyle = "green";
+      context.fillRect(1, 0, 1, 1);
+      const material = new Material({
+        fabric: {
+          materials: {
+            contour: { type: Material.ElevationContourType },
+            ramp: {
+              type: Material.ElevationRampType,
+              uniforms: { image, minimumHeight: 0.0, maximumHeight: 100.0 },
+            },
+          },
+          components: {
+            diffuse: "mix(ramp.diffuse, contour.diffuse, contour.alpha)",
+            alpha: "max(ramp.alpha, contour.alpha)",
+          },
+        },
+      });
+      try {
+        globe.material = material;
+        // The first update queues uploads for canvas-backed material images.
+        await readWebGPUScenePixels(scene);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
         );
       } finally {
         globe.material = undefined;

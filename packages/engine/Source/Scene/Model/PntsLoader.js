@@ -713,10 +713,24 @@ function addPropertyAttributesToPrimitive(
   for (let i = 0; i < length; i++) {
     const customAttribute = customAttributes[i];
 
-    // Upload the typed array to the GPU and free the CPU copy.
+    let typedArray = customAttribute.typedArray;
+    // WebGPU vertex strides are four-byte aligned, and packed triples have
+    // no vertex format. Widen these per-point integers without losing precision.
+    const components = AttributeType.getNumberOfComponents(
+      customAttribute.type,
+    );
+    if ((typedArray.BYTES_PER_ELEMENT * components) % 4 !== 0) {
+      const signed =
+        typedArray instanceof Int8Array || typedArray instanceof Int16Array;
+      typedArray = signed
+        ? Int32Array.from(typedArray)
+        : Uint32Array.from(typedArray);
+      customAttribute.componentDatatype =
+        ComponentDatatype.fromTypedArray(typedArray);
+    }
     const buffer = Buffer.createVertexBuffer({
       keepCpuCopy: true,
-      typedArray: customAttribute.typedArray,
+      typedArray,
       context: context,
       usage: BufferUsage.STATIC_DRAW,
     });
