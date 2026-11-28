@@ -285,9 +285,15 @@ GlobeDepth.prototype.prepareColorTextures = function (context, blitStencil) {
   }
 };
 
-GlobeDepth.prototype.executeCopyDepth = function (context, passState) {
+GlobeDepth.prototype.executeCopyDepth = function (
+  context,
+  passState,
+  needsResolvedDepth,
+) {
   let command = this._copyDepthCommand;
-  if (!this.picking && !this.snapping && this._numSamples > 1) {
+  if (needsResolvedDepth) {
+    this.prepareColorTextures(context);
+  } else if (!this.picking && !this.snapping && this._numSamples > 1) {
     // The packed globe depth only needs the nearest sample. Read it directly
     // rather than resolving an intermediate single-sample depth attachment.
     this._copyMultisampleDepthCommand ??= context.createViewportQuadCommand(

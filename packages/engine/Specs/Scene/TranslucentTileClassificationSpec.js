@@ -15,6 +15,7 @@ import {
   TranslucentTileClassification,
   ApproximateTerrainHeights,
   GroundPolylineGeometry,
+  Globe,
   ClearCommand,
   Framebuffer,
   Pass,
@@ -52,9 +53,6 @@ describe(
 
       context = scene.context;
       passState = scene.defaultView.passState;
-      if (defined(scene.defaultView.globeDepth)) {
-        globeDepthFramebuffer = scene.defaultView.globeDepth.framebuffer;
-      }
 
       ellipsoid = Ellipsoid.WGS84;
       return GroundPolylinePrimitive.initializeTerrainHeights();
@@ -102,6 +100,7 @@ describe(
     beforeEach(function () {
       scene.morphTo3D(0);
       scene.render(); // clear any afterRender commands
+      globeDepthFramebuffer = scene.defaultView.globeDepth?.framebuffer;
       scene.camera.lookAt(lookPosition, lookOffset);
 
       const renderState = RenderState.fromCache({
@@ -301,6 +300,43 @@ describe(
     function executeCommand(command, scene, passState) {
       command.execute(scene.context, passState);
     }
+
+    it("resolves opaque globe depth before translucent classification with MSAA", async function () {
+      if (!scene.msaaSupported) {
+        return;
+      }
+      const savedSamples = scene.msaaSamples;
+      const savedDepthPicking = scene.useDepthPicking;
+      const savedOIT = scene.defaultView.oit;
+      scene.globe = new Globe();
+      scene.defaultView.oit = undefined;
+      scene.msaaSamples = 4;
+      scene.useDepthPicking = false;
+      const { globeDepth, translucentTileClassification } = scene.defaultView;
+      const resolveDepth = spyOn(
+        globeDepth,
+        "prepareColorTextures",
+      ).and.callThrough();
+      const executeTranslucentCommands =
+        translucentTileClassification.executeTranslucentCommands;
+      const classify = spyOn(
+        translucentTileClassification,
+        "executeTranslucentCommands",
+      ).and.callFake(function (...args) {
+        expect(resolveDepth).toHaveBeenCalled();
+        return executeTranslucentCommands.apply(this, args);
+      });
+
+      try {
+        await withWebGPUValidation(context, () => scene.render());
+        expect(classify).toHaveBeenCalled();
+      } finally {
+        scene.msaaSamples = savedSamples;
+        scene.useDepthPicking = savedDepthPicking;
+        scene.defaultView.oit = savedOIT;
+        scene.globe = undefined;
+      }
+    });
 
     it("draws translucent commands into a buffer for depth", async function () {
       const translucentTileClassification = new TranslucentTileClassification(

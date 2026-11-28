@@ -163,10 +163,9 @@ for (const useOIT of [false, true]) {
           position: Cesium.Cartesian3.fromDegrees(0, 0, 25000),
           pixelSize: 24,
         });
-        scene.postProcessStages.add(
-          new Cesium.PostProcessStage({
-            textureBindings: ["depthTexture"],
-            fragmentShader: `
+        const depthStage = new Cesium.PostProcessStage({
+          textureBindings: ["depthTexture"],
+          fragmentShader: `
               @group(0) @binding(0) var depthTexture: texture_depth_2d;
               @fragment fn main(@location(0) uv: vec2f) -> @location(0) vec4f {
                 let texel = vec2i(uv * vec2f(textureDimensions(depthTexture)));
@@ -174,9 +173,23 @@ for (const useOIT of [false, true]) {
                 return select(vec4f(1.0, 0.0, 0.0, 1.0), vec4f(0.0, 1.0, 0.0, 1.0),
                   depth > 0.0 && depth < 1.0);
               }`,
+        });
+        const sibling =
+          Cesium.PostProcessStageLibrary.createBlackAndWhiteStage();
+        const inner = new Cesium.PostProcessStageComposite({
+          stages: [sibling, depthStage],
+          inputPreviousStageTexture: false,
+        });
+        scene.postProcessStages.add(
+          new Cesium.PostProcessStageComposite({
+            stages: [
+              Cesium.PostProcessStageLibrary.createBrightnessStage(),
+              inner,
+            ],
           }),
         );
         const postProcessed = await sampleCenter();
+        sibling.enabled = false;
         point.show = false;
         const emptyDepth = await sampleCenter();
         const validationError = await device.popErrorScope();

@@ -2929,7 +2929,12 @@ function executeCommands(scene, passState) {
         // The depth attachment only contains the clear value, which packs to zero.
         uniformState.globeDepthTexture = context.emptyGlobeDepthTexture;
       } else {
-        globeDepth.executeCopyDepth(context, passState);
+        // Translucent tile classification can also read the single-sample
+        // globe depth, even when this frustum has no opaque tiles.
+        const needsResolvedDepth =
+          indices[Pass.CESIUM_3D_TILE_CLASSIFICATION] > 0 &&
+          indices[Pass.TRANSLUCENT] > 0;
+        globeDepth.executeCopyDepth(context, passState, needsResolvedDepth);
       }
     }
 
