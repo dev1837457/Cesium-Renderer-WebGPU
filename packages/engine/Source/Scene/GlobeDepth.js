@@ -56,6 +56,8 @@ function GlobeDepth() {
     supportsDepthTexture: true,
   });
   this._copyDepthFramebuffer = new FramebufferManager();
+  // Picking must leave the previous rendered frame's globe depth available.
+  this._pickCopyDepthFramebuffer = new FramebufferManager();
 
   this._clearGlobeColorCommand = undefined;
   this._copyColorCommand = undefined;
@@ -83,6 +85,13 @@ Object.defineProperties(GlobeDepth.prototype, {
       return this._picking
         ? this._pickColorFramebuffer
         : this._outputFramebuffer;
+    },
+  },
+  _activeCopyDepthFramebuffer: {
+    get: function () {
+      return this._picking || this._snapping
+        ? this._pickCopyDepthFramebuffer
+        : this._copyDepthFramebuffer;
     },
   },
   framebuffer: {
@@ -165,7 +174,7 @@ function updateCopyCommands(globeDepth, context, width, height, passState) {
   }
 
   globeDepth._copyDepthCommand.framebuffer =
-    globeDepth._copyDepthFramebuffer.framebuffer;
+    globeDepth._activeCopyDepthFramebuffer.framebuffer;
   globeDepth._copyDepthCommand.renderState = globeDepth._rs;
 
   if (!defined(globeDepth._copyColorCommand)) {
@@ -237,7 +246,7 @@ GlobeDepth.prototype.update = function (
       pixelDatatype,
     );
   }
-  this._copyDepthFramebuffer.update(context, width, height);
+  this._activeCopyDepthFramebuffer.update(context, width, height);
   updateCopyCommands(this, context, width, height, passState);
   context.uniformState.globeDepthTexture = undefined;
 
@@ -267,7 +276,7 @@ GlobeDepth.prototype.executeCopyDepth = function (context, passState) {
     this.prepareColorTextures(context);
     this._copyDepthCommand.execute(context, passState);
     context.uniformState.globeDepthTexture =
-      this._copyDepthFramebuffer.getColorTexture();
+      this._activeCopyDepthFramebuffer.getColorTexture();
   }
 };
 
@@ -321,7 +330,7 @@ GlobeDepth.prototype.executeUpdateDepth = function (
     };
   }
   const command = this._updateDepthCommand;
-  command.framebuffer = this._copyDepthFramebuffer.framebuffer;
+  command.framebuffer = this._activeCopyDepthFramebuffer.framebuffer;
   command.renderState = this._rs;
   command.execute(context, passState);
 };
@@ -349,6 +358,7 @@ GlobeDepth.prototype.destroy = function () {
   this._snapColorFramebuffer.destroy();
   this._outputFramebuffer.destroy();
   this._copyDepthFramebuffer.destroy();
+  this._pickCopyDepthFramebuffer.destroy();
 
   if (defined(this._copyColorCommand)) {
     this._copyColorCommand.shaderProgram =

@@ -3,6 +3,7 @@ import { compareCanvases, hasUpstream, openUpstream } from "./visualParity.js";
 
 for (const workload of [
   "textured-tiles",
+  "instanced-tiles",
   "terrain-imagery",
   "globe-2d",
   "globe-2d-wrapped",
@@ -122,8 +123,10 @@ async function renderFixture(page, workload, webgpu) {
           new Cesium.Cartesian2(146, 250),
           new Cesium.Cartesian2(72, 160),
         ];
-        for (const pixel of pixels) {
-          const position = await scene.pickPosition(pixel);
+        const worldPositions = await Promise.all(
+          pixels.map((pixel) => scene.pickPosition(pixel)),
+        );
+        for (const position of worldPositions) {
           depthSamples.push({
             position: position ? Cesium.Cartesian3.pack(position, []) : [],
           });

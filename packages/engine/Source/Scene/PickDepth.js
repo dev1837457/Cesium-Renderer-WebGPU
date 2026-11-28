@@ -13,7 +13,7 @@ const pickTileDepthShader = /* wgsl */ `
 ${pickDepthShader}
 @group(0) @binding(2) var tileStencil: texture_2d<u32>;
 
-@fragment fn pickTileDepth(@location(0) uv: vec2f) -> @location(0) f32 {
+fn selectTilePickDepth(uv: vec2f) -> f32 {
   let texel = texelAt(uv, textureDimensions(depthTexture));
   let depth = textureLoad(depthTexture, texel, 0);
   let selected = selectPickDepth(uv, depth);
@@ -21,6 +21,18 @@ ${pickDepthShader}
     return depth;
   }
   return selected;
+}
+
+@fragment fn pickTileDepth(@location(0) uv: vec2f) -> @location(0) f32 {
+  return selectTilePickDepth(uv);
+}
+`;
+const pickTileDepthPixelShader = /* wgsl */ `
+${pickTileDepthShader}
+@group(0) @binding(3) var<uniform> pixelUv: vec4f;
+
+@fragment fn pickTileDepthPixel() -> @location(0) f32 {
+  return selectTilePickDepth(pixelUv.xy);
 }
 `;
 const stencilViews = new WeakMap();
@@ -47,12 +59,21 @@ function PickDepth() {
     pixelFormat: PixelFormat.RED,
   });
 
+  this._deferredDepth = undefined;
+  this._deferredGlobeDepth = undefined;
+  this._pixelFramebuffer = undefined;
+  this._pixelCommand = undefined;
   this._textureToCopy = undefined;
   this._copyDepthCommands = [];
   this._copyDepthCommand = undefined;
 }
 
 Object.defineProperties(PickDepth.prototype, {
+  hasDepth: {
+    get: function () {
+      return defined(this._deferredDepth) || defined(this.framebuffer);
+    },
+  },
   framebuffer: {
     get: function () {
       return this._framebuffer.framebuffer;
@@ -104,9 +125,65 @@ PickDepth.prototype.update = function (
   depthTexture,
   resolveTileDepth = false,
 ) {
+  this._deferredDepth = undefined;
+  this._deferredGlobeDepth = undefined;
   updateFramebuffers(this, context, depthTexture);
   updateCopyCommands(this, context, depthTexture, resolveTileDepth);
 };
+
+// For a single normal-render frustum these attachments stay valid until the
+// next render. Resolve only the requested pixel when depth picking is used.
+PickDepth.prototype.deferTileDepth = function (
+  depthTexture,
+  globeDepthTexture,
+) {
+  this._deferredDepth = depthTexture;
+  this._deferredGlobeDepth = globeDepthTexture;
+};
+
+function readDeferredTileDepth(pickDepth, context, x, y) {
+  const depth = pickDepth._deferredDepth;
+  if (pickDepth._pixelCommand === undefined) {
+    pickDepth._pixelFramebuffer = new FramebufferManager({
+      pixelDatatype: PixelDatatype.FLOAT,
+      pixelFormat: PixelFormat.RED,
+    });
+    pickDepth._pixelFramebuffer.update(context, 1, 1);
+    const uv = new Float32Array(4);
+    pickDepth._pixelCommand = context.createViewportQuadCommand(
+      pickTileDepthPixelShader,
+      {
+        fragmentShaderEntryPoint: "pickTileDepthPixel",
+        bindingKey: "pickTileDepthPixel",
+        framebuffer: pickDepth._pixelFramebuffer.framebuffer,
+        renderState: RenderState.fromCache(),
+        textureBindings: ["depth", "globe", "stencil"],
+        uniformBinding: (uniforms) => uniforms.uv(),
+        uniformMap: {
+          depth: () => pickDepth._deferredDepth,
+          globe: () => pickDepth._deferredGlobeDepth,
+          stencil: () => getStencilView(pickDepth._deferredDepth),
+          uv: () => uv,
+        },
+        owner: pickDepth,
+      },
+    );
+  }
+  const command = pickDepth._pixelCommand;
+  const uv = command.uniformMap.uv();
+  uv[0] = (x + 0.5) / depth.width;
+  // The public pick coordinates have a lower-left origin.
+  uv[1] = 1 - (y + 0.5) / depth.height;
+
+  context.beginFrame();
+  try {
+    command.execute(context);
+    return context.readPixels({ framebuffer: command.framebuffer });
+  } catch (error) {
+    context.abortFrame();
+    throw error;
+  }
+}
 
 /**
  * Read the depth from the framebuffer at the given coordinate.
@@ -119,6 +196,11 @@ PickDepth.prototype.update = function (
  * @private
  */
 PickDepth.prototype.getDepth = async function (context, x, y) {
+  if (this._deferredDepth !== undefined) {
+    const pixels = await readDeferredTileDepth(this, context, x, y);
+    return pixels[0];
+  }
+
   // If this function is called before the framebuffer is created, the depth is undefined.
   if (!defined(this.framebuffer)) {
     return undefined;
@@ -145,6 +227,8 @@ PickDepth.prototype.isDestroyed = function () {
 
 PickDepth.prototype.destroy = function () {
   this._framebuffer.destroy();
+  this._pixelFramebuffer?.destroy();
+  this._pixelCommand?.shaderProgram.destroy();
   for (const command of this._copyDepthCommands) {
     command?.shaderProgram.destroy();
   }

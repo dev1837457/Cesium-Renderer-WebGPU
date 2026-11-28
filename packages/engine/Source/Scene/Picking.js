@@ -728,7 +728,7 @@ Picking.prototype.pickPositionWorldCoordinates = async function (
   const cameraHeight = camera.position.z;
   for (const [index, renderedFrustum] of frustumCommandsList.entries()) {
     const pickDepth = this.getPickDepth(scene, index);
-    if (pickDepth.framebuffer === undefined) {
+    if (!pickDepth.hasDepth) {
       continue;
     }
     if (scene.mode === SceneMode.SCENE2D) {

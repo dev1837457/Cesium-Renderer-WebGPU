@@ -3151,14 +3151,29 @@ function executeCommands(scene, passState) {
       scene.useDepthPicking &&
       (useGlobeDepthFramebuffer || renderTranslucentDepthForPick)
     ) {
-      copyPickDepth(
-        scene,
-        index,
-        globeDepth,
-        context,
-        passState,
-        resolveTileDepthAtPick,
-      );
+      if (
+        resolveTileDepthAtPick &&
+        numFrustums === 1 &&
+        scene.mode === SceneMode.SCENE3D &&
+        !scene._environmentState.useWebVR &&
+        !defined(scene._environmentState.originalFramebuffer)
+      ) {
+        scene._picking
+          .getPickDepth(scene, index)
+          .deferTileDepth(
+            globeDepth.depthStencilTexture,
+            uniformState.globeDepthTexture,
+          );
+      } else {
+        copyPickDepth(
+          scene,
+          index,
+          globeDepth,
+          context,
+          passState,
+          resolveTileDepthAtPick,
+        );
+      }
     }
 
     if (picking || !usePostProcessSelected) {

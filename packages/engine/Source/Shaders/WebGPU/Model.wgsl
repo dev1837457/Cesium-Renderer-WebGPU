@@ -11,31 +11,15 @@ struct Uniforms {
   depth: vec4f,
   modelColor: vec4f,
   colorOptions: vec4f,
-  uvTransforms: array<mat4x4f, 5>,
   projection: mat4x4f,
   outlineColor: vec4f,
   vertexColor: vec4f,
   pointParameters: vec4f,
   pointViewport: vec4f,
-  clippingPlanesMatrix: mat4x4f,
-  clippingEdgeStyle: vec4f,
-  clippingParameters: vec4f,
-  iblReference: mat4x4f,
-  iblFactors: vec4f,
-  iblCoefficients: array<vec4f, 9>,
-  geodeticEyeToEnu: mat4x4f,
-  geodeticEye: vec4f,
-  clippingUvTransform: vec4f,
-  geodeticCurvature: vec4f,
-  featureOptions: vec4u,
-  featureTransform: mat4x4f,
-  metadataTransform: mat4x4f,
-  vectorOptions: vec4f,
-  vectorProjection: vec4f,
-  vectorUvTransform: vec4f,
   imageryOptions: vec4f,
   silhouetteOptions: vec4f,
   silhouetteColor: vec4f,
+  MODEL_OPTIONAL_UNIFORMS
   MODEL_IMAGERY_UNIFORMS
   MODEL_INVERSE_VIEW_UNIFORM
   renderOptions: vec4f, // tileset time, gamma, HDR, model color enabled
@@ -270,11 +254,7 @@ fn fragmentColorOutput(input: VertexOutput, facing: bool) -> FragmentOutput {
   }
   let alpha = select(base.a, 1.0, uniforms.colorOptions.w != 0.0);
   var shaded = vec4f(color, alpha * uniforms.modelColor.a * featureStyle.a);
-  let eyeScale = select(-input.positionEC.z, 1.0, uniforms.projection[3].w == 1.0);
-  let pixelSize = max(uniforms.clippingParameters.z, uniforms.clippingParameters.w) * eyeScale;
-  if clipDistance > 0.0 && clipDistance < pixelSize * uniforms.clippingEdgeStyle.a {
-    shaded = vec4f(uniforms.clippingEdgeStyle.rgb, 1.0);
-  }
+  COMPOSITE_CLIPPING_EDGE
   PLANAR_FILL_BACKGROUND
   COMPOSITE_EDGES
   SHADE_DRAPED_VECTORS

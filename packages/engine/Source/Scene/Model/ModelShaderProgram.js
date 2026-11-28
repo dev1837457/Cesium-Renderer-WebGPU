@@ -38,7 +38,7 @@ import VertexAttributeSemantic from "../VertexAttributeSemantic.js";
 const normalScratch = new Matrix4();
 const uvTransformScratch = new Matrix4();
 const white = Object.freeze(new Cartesian4(1, 1, 1, 1));
-const modelUniformFloats = 364;
+const modelUniformFloats = 128;
 const imageryUniformFloats = 28;
 const planarFillIdBinding = 41;
 const planarFillFeatureBinding = 42;
@@ -115,29 +115,33 @@ function getInstanceTransforms(declare, resources) {
     return {
       positions,
       normal: "NORMAL",
+      usesModelViewProjection: position2D === undefined,
+      usesModelView: position2D === undefined,
       usesProjectedMatrix: position2D !== undefined,
     };
   }
 
   const legacy = resources.uniformMap.u_instance_nodeTransform !== undefined;
-  const modelView = legacy
-    ? "uniforms.instancedModelView * instance * uniforms.instanceNodeTransform"
-    : "uniforms.modelView * instance";
+  // Apply the instancing transforms directly to vectors. A full matrix
+  // product for each vertex repeats work that only its position and normal use.
+  const position = legacy
+    ? "uniforms.instancedModelView * (instance * (uniforms.instanceNodeTransform * position))"
+    : "uniforms.modelView * (instance * position)";
   const positions = [
     `let instance = ${primary};`,
-    `let instanceModelView = ${modelView};`,
     projected === undefined
-      ? "let eye = instanceModelView * position;"
-      : `let eye = uniforms.instancedModelView2D * ${projected} * position;`,
+      ? `let eye = ${position};`
+      : `let eye = uniforms.instancedModelView2D * (${projected} * position);`,
     "let positionEC = eye.xyz;",
     "var clip = uniforms.projection * eye;",
   ];
   const normal = legacy
-    ? "(instanceModelView * vec4f(NORMAL, 0.0)).xyz"
-    : "(uniforms.normal * instance * vec4f(NORMAL, 0.0)).xyz";
+    ? "(uniforms.instancedModelView * (instance * (uniforms.instanceNodeTransform * vec4f(NORMAL, 0.0)))).xyz"
+    : "(uniforms.normal * (instance * vec4f(NORMAL, 0.0))).xyz";
   return {
     positions: positions.join("\n  "),
     normal,
+    usesModelView: !legacy && projected === undefined,
     usesLegacyMatrices: legacy,
     usesProjectedMatrix: projected !== undefined,
   };
@@ -639,7 +643,7 @@ function shaderForModel(resources, limits) {
     );
     const uv = `${name}Uv`;
     const sample = `textureSample(${name}Image, ${name}Sampler, vec2f(${uv}.x, 1.0 - ${uv}.y))`;
-    const source = `let ${uv} = (uniforms.uvTransforms[${index}] * vec4f(input.${coordinate}, 1.0, 0.0)).xy;\n${texture.source(sample, uv)}`;
+    const source = `let ${uv} = (uniforms.uvTransforms[${activeTextures.length}] * vec4f(input.${coordinate}, 1.0, 0.0)).xy;\n${texture.source(sample, uv)}`;
     if (index === 0) {
       baseColorSource = source;
     } else {
@@ -783,8 +787,64 @@ function shaderForModel(resources, limits) {
   const hasFog = resources.uniformMap.u_isInFog !== undefined;
   const usesInverseView =
     hasFog || custom?.usesWorldPosition || pointStyle?.usesWorldPosition;
+  const optionalUniforms = [];
+  let imageryOffset = modelUniformFloats;
+  function addUniforms(fields, size) {
+    const offset = imageryOffset;
+    optionalUniforms.push(fields);
+    imageryOffset += size;
+    return offset;
+  }
+  const uniformOffsets = {
+    uv:
+      activeTextures.length === 0
+        ? undefined
+        : addUniforms(
+            `uvTransforms: array<mat4x4f, ${activeTextures.length}>,`,
+            16 * activeTextures.length,
+          ),
+    clipping: hasClippingPlanes
+      ? addUniforms(
+          "clippingPlanesMatrix: mat4x4f, clippingEdgeStyle: vec4f, clippingParameters: vec4f,",
+          24,
+        )
+      : undefined,
+    ibl: hasImageBasedLighting
+      ? addUniforms(
+          "iblReference: mat4x4f, iblFactors: vec4f, iblCoefficients: array<vec4f, 9>,",
+          56,
+        )
+      : undefined,
+    geodetic:
+      hasClippingPolygons || drapedVectors !== undefined
+        ? addUniforms(
+            "geodeticEyeToEnu: mat4x4f, geodeticEye: vec4f, clippingUvTransform: vec4f, geodeticCurvature: vec4f,",
+            28,
+          )
+        : undefined,
+    feature:
+      modelFeature === undefined
+        ? undefined
+        : addUniforms("featureOptions: vec4u,", 4),
+    featureTransform:
+      modelFeature?.uniform === undefined
+        ? undefined
+        : addUniforms("featureTransform: mat4x4f,", 16),
+    metadata:
+      metadataCoordinates.size === 0
+        ? undefined
+        : addUniforms("metadataTransform: mat4x4f,", 16),
+    vectors:
+      drapedVectors === undefined
+        ? undefined
+        : addUniforms(
+            "vectorOptions: vec4f, vectorProjection: vec4f, vectorUvTransform: vec4f,",
+            12,
+          ),
+  };
   const source =
     `${imageryLayer}\n${modelMicrofacet}\n${atmosphereCommon}\n${modelSource}`
+      .replace("MODEL_OPTIONAL_UNIFORMS", optionalUniforms.join("\n  "))
       .replace(
         "MODEL_IMAGERY_UNIFORMS",
         imagery.length === 0
@@ -1052,6 +1112,16 @@ function shaderForModel(resources, limits) {
           : "return 0.0;",
       )
       .replace(
+        "COMPOSITE_CLIPPING_EDGE",
+        hasClippingPlanes
+          ? `let eyeScale = select(-input.positionEC.z, 1.0, uniforms.projection[3].w == 1.0);
+  let pixelSize = max(uniforms.clippingParameters.z, uniforms.clippingParameters.w) * eyeScale;
+  if clipDistance > 0.0 && clipDistance < pixelSize * uniforms.clippingEdgeStyle.a {
+    shaded = vec4f(uniforms.clippingEdgeStyle.rgb, 1.0);
+  }`
+          : "",
+      )
+      .replace(
         "COMPOSITE_OUTLINE",
         outline === undefined
           ? ""
@@ -1087,6 +1157,12 @@ function shaderForModel(resources, limits) {
   return {
     source,
     hasNormal: normal !== undefined,
+    uniformOffsets,
+    imageryOffset,
+    usesModelViewProjection: transforms.usesModelViewProjection,
+    usesModelView: transforms.usesModelView,
+    usesNormalMatrix:
+      !transforms.usesLegacyMatrices && (normal !== undefined || needsTangent),
     usedLocations,
     hasEdges,
     hasOutline: outline !== undefined,
@@ -1122,7 +1198,7 @@ function bindStorageBuffer(context, entries, binding, typedArray) {
   });
 }
 
-function bindImageBasedLighting(context, model, values, entries) {
+function bindImageBasedLighting(context, model, values, offset, entries) {
   const state = context.uniformState;
   const lighting = model.imageBasedLighting;
   const manager = model.environmentMapManager;
@@ -1147,23 +1223,23 @@ function bindImageBasedLighting(context, model, values, entries) {
       normalScratch,
     ),
     values,
-    220,
+    offset,
   );
-  values[236] = factor.x;
-  values[237] = factor.y;
-  values[238] =
+  values[offset + 16] = factor.x;
+  values[offset + 17] = factor.y;
+  values[offset + 18] =
     (customMap?.texture === undefined
       ? undefined
       : customMap.maximumMipmapLevel) ??
     (dynamicMap === undefined ? undefined : manager.maximumMipmapLevel - 1) ??
     state.specularEnvironmentMapsMaximumLOD ??
     0;
-  values[239] = specularMap === undefined ? 0 : 1;
+  values[offset + 19] = specularMap === undefined ? 0 : 1;
   for (let index = 0; index < 9; index++) {
     Cartesian3.pack(
       coefficients?.[index] ?? Cartesian3.ZERO,
       values,
-      240 + index * 4,
+      offset + 20 + index * 4,
     );
   }
 
@@ -1180,6 +1256,11 @@ function bindImageBasedLighting(context, model, values, entries) {
 function createBindings(options, frameState) {
   const {
     hasNormal,
+    uniformOffsets,
+    imageryOffset,
+    usesModelViewProjection,
+    usesModelView,
+    usesNormalMatrix,
     hasEdges,
     hasOutline,
     activeTextures,
@@ -1205,7 +1286,7 @@ function createBindings(options, frameState) {
     lit,
   } = options;
   const inverseViewOffset =
-    modelUniformFloats + imageryUniformFloats * imagery.length;
+    imageryOffset + imageryUniformFloats * imagery.length;
   const renderOptionsOffset = inverseViewOffset + (usesInverseView ? 16 : 0);
   const fogOffset = renderOptionsOffset + 4;
   const planarFillOffset = fogOffset + (hasFog ? 24 : 0);
@@ -1218,20 +1299,26 @@ function createBindings(options, frameState) {
   return function bindModel(command, context, nearestSamplers) {
     const state = context.uniformState;
     const uniforms = command.uniformMap;
-    Matrix4.pack(state.modelViewProjection, values, 0);
-    Matrix4.pack(state.modelView, values, 16);
+    if (usesModelViewProjection) {
+      Matrix4.pack(state.modelViewProjection, values, 0);
+    }
+    if (usesModelView) {
+      Matrix4.pack(state.modelView, values, 16);
+    }
     if (usesInverseView) {
       Matrix4.pack(state.inverseView, values, inverseViewOffset);
     }
-    Matrix4.pack(
-      Matrix4.fromRotationTranslation(
-        state.normal,
-        Cartesian3.ZERO,
-        normalScratch,
-      ),
-      values,
-      32,
-    );
+    if (usesNormalMatrix) {
+      Matrix4.pack(
+        Matrix4.fromRotationTranslation(
+          state.normal,
+          Cartesian3.ZERO,
+          normalScratch,
+        ),
+        values,
+        32,
+      );
+    }
     Cartesian4.pack(
       uniforms.u_diffuseFactor?.() ??
         material?.specularGlossiness?.diffuseFactor ??
@@ -1284,7 +1371,7 @@ function createBindings(options, frameState) {
       (custom?.hasFragment && command.pass === Pass.TRANSLUCENT)
         ? 0
         : 1;
-    Matrix4.pack(state.projection, values, 164);
+    Matrix4.pack(state.projection, values, 84);
     if (usesLegacyMatrices) {
       Matrix4.pack(
         uniforms.u_instance_modifiedModelView?.() ?? Matrix4.IDENTITY,
@@ -1316,7 +1403,9 @@ function createBindings(options, frameState) {
       !coverageOnly &&
       frameState.atmosphere !== undefined &&
       uniforms.u_isInFog();
-    values[fogOffset] = inFog ? 1.0 : 0.0;
+    if (hasFog) {
+      values[fogOffset] = inFog ? 1.0 : 0.0;
+    }
     if (inFog) {
       values[fogOffset + 1] = state.fogDensity;
       values[fogOffset + 2] = state.fogVisualDensityScalar;
@@ -1373,8 +1462,8 @@ function createBindings(options, frameState) {
         );
       }
     }
-    for (const texture of activeTextures) {
-      const { index, uniform } = texture;
+    for (let slot = 0; slot < activeTextures.length; slot++) {
+      const { index, uniform } = activeTextures[slot];
       if (coverageOnly && index !== 0 && !custom?.hasFragment) {
         continue;
       }
@@ -1386,7 +1475,7 @@ function createBindings(options, frameState) {
           uvTransformScratch,
         ),
         values,
-        84 + index * 16,
+        uniformOffsets.uv + slot * 16,
       );
       const image = uniforms[uniform]();
       entries.push(
@@ -1419,39 +1508,45 @@ function createBindings(options, frameState) {
       const color = uniforms.model_showOutline()
         ? uniforms.model_outlineColor()
         : Color.TRANSPARENT;
-      Color.pack(color, values, 180);
+      Color.pack(color, values, 100);
     }
     if (hasImageBasedLighting && !coverageOnly) {
-      bindImageBasedLighting(context, command.owner, values, entries);
+      bindImageBasedLighting(
+        context,
+        command.owner,
+        values,
+        uniformOffsets.ibl,
+        entries,
+      );
     }
     if (constantColor === undefined) {
-      values.fill(1.0, 184, 188);
+      values.fill(1.0, 104, 108);
     } else if (
       Array.isArray(constantColor) ||
       ArrayBuffer.isView(constantColor)
     ) {
-      values.set(constantColor, 184);
+      values.set(constantColor, 104);
       if (constantColor.length === 3) {
-        values[187] = 1.0;
+        values[107] = 1.0;
       }
     } else {
-      values[184] = constantColor.x;
-      values[185] = constantColor.y;
-      values[186] = constantColor.z;
-      values[187] = constantColor.w ?? 1.0;
+      values[104] = constantColor.x;
+      values[105] = constantColor.y;
+      values[106] = constantColor.z;
+      values[107] = constantColor.w ?? 1.0;
     }
     if (pointCloudQuads) {
       const shading = command.owner.pointCloudShading;
       const parameters =
         uniforms.model_pointCloudParameters?.() ?? Cartesian4.ZERO;
-      Cartesian4.pack(parameters, values, 188);
-      values[190] = Math.min(parameters.z, 1e20);
-      values[191] = uniforms.u_pointDiameter?.() ?? 1;
+      Cartesian4.pack(parameters, values, 108);
+      values[110] = Math.min(parameters.z, 1e20);
+      values[111] = uniforms.u_pointDiameter?.() ?? 1;
       values[renderOptionsOffset] = parameters.w;
-      values[192] = 1.0 / state.viewport.width;
-      values[193] = 1.0 / state.viewport.height;
-      values[194] = shading?.backFaceCulling && hasNormal ? 1.0 : 0.0;
-      values[195] = shading?.attenuation ? 1.0 : 0.0;
+      values[112] = 1.0 / state.viewport.width;
+      values[113] = 1.0 / state.viewport.height;
+      values[114] = shading?.backFaceCulling && hasNormal ? 1.0 : 0.0;
+      values[115] = shading?.attenuation ? 1.0 : 0.0;
     }
     if (hasMorphs) {
       const weights = new Float32Array(uniforms.u_morphWeights());
@@ -1467,14 +1562,24 @@ function createBindings(options, frameState) {
     }
     if (hasClippingPlanes) {
       const clippingPlanes = command.owner.clippingPlanes;
-      Matrix4.pack(uniforms.model_clippingPlanesMatrix(), values, 196);
-      Color.pack(uniforms.model_clippingPlanesEdgeStyle(), values, 212);
-      values[216] = clippingPlanes.length;
-      values[217] = clippingPlanes.unionClippingRegions ? 1.0 : 0.0;
-      values[218] =
+      Matrix4.pack(
+        uniforms.model_clippingPlanesMatrix(),
+        values,
+        uniformOffsets.clipping,
+      );
+      Color.pack(
+        uniforms.model_clippingPlanesEdgeStyle(),
+        values,
+        uniformOffsets.clipping + 16,
+      );
+      values[uniformOffsets.clipping + 20] = clippingPlanes.length;
+      values[uniformOffsets.clipping + 21] = clippingPlanes.unionClippingRegions
+        ? 1.0
+        : 0.0;
+      values[uniformOffsets.clipping + 22] =
         (2.0 * state.pixelRatio) /
         (Math.abs(state.projection[0]) * context.drawingBufferWidth);
-      values[219] =
+      values[uniformOffsets.clipping + 23] =
         (2.0 * state.pixelRatio) /
         (Math.abs(state.projection[5]) * context.drawingBufferHeight);
       entries.push({
@@ -1490,15 +1595,34 @@ function createBindings(options, frameState) {
           normalScratch,
         ),
         values,
-        276,
+        uniformOffsets.geodetic,
       );
-      Cartesian3.pack(state.eyeCartographic, values, 292);
-      Cartesian2.pack(state.eyeEllipsoidCurvature, values, 300);
+      Cartesian3.pack(
+        state.eyeCartographic,
+        values,
+        uniformOffsets.geodetic + 16,
+      );
+      Cartesian2.pack(
+        state.eyeEllipsoidCurvature,
+        values,
+        uniformOffsets.geodetic + 24,
+      );
     }
     if (hasClippingPolygons) {
-      values[295] = command.owner.clippingPolygons.inverse ? 1.0 : 0.0;
-      Cartesian2.pack(uniforms.u_clippingCameraUv(), values, 296);
-      Cartesian2.pack(uniforms.u_clippingRectangleInverseSize(), values, 298);
+      values[uniformOffsets.geodetic + 19] = command.owner.clippingPolygons
+        .inverse
+        ? 1.0
+        : 0.0;
+      Cartesian2.pack(
+        uniforms.u_clippingCameraUv(),
+        values,
+        uniformOffsets.geodetic + 20,
+      );
+      Cartesian2.pack(
+        uniforms.u_clippingRectangleInverseSize(),
+        values,
+        uniformOffsets.geodetic + 22,
+      );
       entries.push(
         { binding: 23, resource: uniforms.u_clippingEdgeTexture().view },
         {
@@ -1512,10 +1636,13 @@ function createBindings(options, frameState) {
       );
     }
     if (modelFeature !== undefined) {
-      unsignedValues[304] = uniforms.model_featuresLength();
-      unsignedValues[305] = uniforms.model_nullFeatureId?.() ?? 0xffffffff;
-      unsignedValues[306] = command.pass === Pass.TRANSLUCENT ? 1 : 0;
-      unsignedValues[307] = uniforms.model_commandTranslucent?.() ? 1 : 0;
+      unsignedValues[uniformOffsets.feature] = uniforms.model_featuresLength();
+      unsignedValues[uniformOffsets.feature + 1] =
+        uniforms.model_nullFeatureId?.() ?? 0xffffffff;
+      unsignedValues[uniformOffsets.feature + 2] =
+        command.pass === Pass.TRANSLUCENT ? 1 : 0;
+      unsignedValues[uniformOffsets.feature + 3] =
+        uniforms.model_commandTranslucent?.() ? 1 : 0;
       const style = uniforms.model_batchTexture() ?? context.defaultTexture;
       entries.push({ binding: 26, resource: style.view });
       if (entryPoint === "pick" || entryPoint === "snap") {
@@ -1531,7 +1658,7 @@ function createBindings(options, frameState) {
             uvTransformScratch,
           ),
           values,
-          308,
+          uniformOffsets.featureTransform,
         );
         const ids = uniforms[uniform]();
         entries.push(
@@ -1549,7 +1676,7 @@ function createBindings(options, frameState) {
           uvTransformScratch,
         ),
         values,
-        324,
+        uniformOffsets.metadata,
       );
       const texture = reader.texture ?? context.defaultTexture;
       entries.push(
@@ -1558,22 +1685,35 @@ function createBindings(options, frameState) {
       );
     }
     if (drapedVectors !== undefined) {
-      Cartesian2.pack(uniforms.u_vectorCameraUv(), values, 348);
-      Cartesian2.pack(uniforms.u_vectorRectangleInverseSize(), values, 350);
+      Cartesian2.pack(
+        uniforms.u_vectorCameraUv(),
+        values,
+        uniformOffsets.vectors + 8,
+      );
+      Cartesian2.pack(
+        uniforms.u_vectorRectangleInverseSize(),
+        values,
+        uniformOffsets.vectors + 10,
+      );
       const pick = entryPoint === "pick" || entryPoint === "snap";
       if (!coverageOnly || pick) {
         if (drapedVectors.hasPolylines) {
           const viewport = state.viewport;
           const projection = state.projection;
-          Cartesian2.pack(uniforms.u_vectorMetersPerUv(), values, 340);
-          values[344] =
+          Cartesian2.pack(
+            uniforms.u_vectorMetersPerUv(),
+            values,
+            uniformOffsets.vectors,
+          );
+          values[uniformOffsets.vectors + 4] =
             2.0 *
             state.pixelRatio *
             Math.max(
               1.0 / (Math.abs(projection[0]) * viewport.width),
               1.0 / (Math.abs(projection[5]) * viewport.height),
             );
-          values[345] = projection[15] === 0.0 ? 1.0 : 0.0;
+          values[uniformOffsets.vectors + 5] =
+            projection[15] === 0.0 ? 1.0 : 0.0;
         }
         for (const entry of drapedVectors.entries) {
           if (!entry.pickOnly || pick) {
@@ -1585,20 +1725,20 @@ function createBindings(options, frameState) {
         }
       }
     }
-    values[352] = state.splitPosition;
+    values[116] = state.splitPosition;
     const silhouettePass = uniforms.model_silhouettePass?.() ?? false;
-    values[356] = silhouettePass
+    values[120] = silhouettePass
       ? (uniforms.model_silhouetteSize() * state.pixelRatio) /
         state.viewport.width
       : 0.0;
-    values[357] = Number(silhouettePass);
+    values[121] = Number(silhouettePass);
     if (silhouettePass) {
-      Color.pack(uniforms.model_silhouetteColor(), values, 360);
+      Color.pack(uniforms.model_silhouetteColor(), values, 124);
     }
     for (let i = 0; i < imagery.length; i++) {
       const { input, binding } = imagery[i];
       const { texture, imageryLayer: layer } = input;
-      const offset = modelUniformFloats + i * imageryUniformFloats;
+      const offset = imageryOffset + i * imageryUniformFloats;
       Cartesian4.pack(input.textureTranslationAndScale, values, offset);
       Cartesian4.pack(input.textureCoordinateRectangle, values, offset + 4);
       values.set(
