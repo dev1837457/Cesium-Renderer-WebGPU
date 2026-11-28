@@ -375,19 +375,17 @@ FeatureDetection.supportsWebAssembly = function () {
 };
 
 /**
- * Detects whether the current browser supports a WebGL2 rendering context for the specified scene.
+ * Reports whether the scene uses a WebGL2 rendering context.
  *
  * @param {Scene} scene the Cesium scene specifying the rendering context
- * @returns {boolean} true if the browser supports a WebGL2 rendering context, false if not.
- *
- * @see {@link https://developer.mozilla.org/en-US/docs/Web/API/WebGL2RenderingContext|WebGL2RenderingContext}
+ * @returns {boolean} false for a WebGPU scene.
  */
 FeatureDetection.supportsWebgl2 = function (scene) {
   //>>includeStart('debug', pragmas.debug);
   Check.defined("scene", scene);
   //>>includeEnd('debug');
 
-  return scene.context.webgl2;
+  return false;
 };
 
 /**

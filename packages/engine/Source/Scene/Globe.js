@@ -17,12 +17,7 @@ import {
 import buildModuleUrl from "../Core/buildModuleUrl.js";
 import EllipsoidTerrainProvider from "../Core/EllipsoidTerrainProvider.js";
 import Resource from "../Core/Resource.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import Texture from "../Renderer/Texture.js";
-import GlobeFS from "../Shaders/GlobeFS.js";
-import GlobeVS from "../Shaders/GlobeVS.js";
-import AtmosphereCommon from "../Shaders/AtmosphereCommon.js";
-import GroundAtmosphere from "../Shaders/GroundAtmosphere.js";
 import GlobeSurfaceShaderSet from "./GlobeSurfaceShaderSet.js";
 import GlobeSurfaceTileProvider from "./GlobeSurfaceTileProvider.js";
 import GlobeTranslucency from "./GlobeTranslucency.js";
@@ -81,8 +76,6 @@ function Globe(ellipsoid) {
   );
 
   this._translucency = new GlobeTranslucency();
-
-  makeShadersDirty(this);
 
   /**
    * Determines if the globe will be shown.
@@ -528,9 +521,6 @@ Object.defineProperties(Globe.prototype, {
           this._vectorProvider.tilingScheme = value.tilingScheme;
         }
         this._terrainProviderChanged.raiseEvent(value);
-        if (defined(this._material)) {
-          makeShadersDirty(this);
-        }
       }
     },
   },
@@ -582,7 +572,7 @@ Object.defineProperties(Globe.prototype, {
     set: function (material) {
       if (this._material !== material) {
         this._material = material;
-        makeShadersDirty(this);
+        this._surfaceShaderSet.material = material;
       }
     },
   },
@@ -656,39 +646,6 @@ Object.defineProperties(Globe.prototype, {
     },
   },
 });
-
-function makeShadersDirty(globe) {
-  const defines = [];
-
-  const requireNormals =
-    defined(globe._material) &&
-    (defined(globe._material.shaderSource.match(/slope/)) ||
-      defined(globe._material.shaderSource.match("normalEC")));
-
-  const fragmentSources = [AtmosphereCommon, GroundAtmosphere];
-  if (
-    defined(globe._material) &&
-    (!requireNormals || globe._terrainProvider.hasVertexNormals)
-  ) {
-    fragmentSources.push(globe._material.shaderSource);
-    defines.push("APPLY_MATERIAL");
-    globe._surface._tileProvider.materialUniformMap = globe._material._uniforms;
-  } else {
-    globe._surface._tileProvider.materialUniformMap = undefined;
-  }
-  fragmentSources.push(GlobeFS);
-
-  globe._surfaceShaderSet.baseVertexShaderSource = new ShaderSource({
-    sources: [AtmosphereCommon, GroundAtmosphere, GlobeVS],
-    defines: defines,
-  });
-
-  globe._surfaceShaderSet.baseFragmentShaderSource = new ShaderSource({
-    sources: fragmentSources,
-    defines: defines,
-  });
-  globe._surfaceShaderSet.material = globe._material;
-}
 
 function createComparePickTileFunction(rayOrigin) {
   return function (a, b) {

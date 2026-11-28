@@ -7,7 +7,11 @@ import {
   RenderbufferFormat,
   Texture,
 } from "../../index.js";
-import createContext from "../../../../Specs/createContext.js";
+import { createWebGPUContext } from "../../../../Specs/createContext.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUPixels,
+} from "../../../../Specs/webgpu.js";
 
 describe(
   "Renderer/FramebufferManager",
@@ -15,12 +19,12 @@ describe(
     let context;
     let fbm;
 
-    beforeAll(function () {
-      context = createContext();
+    beforeAll(async function () {
+      context = await createWebGPUContext();
     });
 
     afterAll(function () {
-      context.destroyForSpecs();
+      context?.destroyForSpecs();
     });
 
     afterEach(function () {
@@ -294,19 +298,11 @@ describe(
         depth: true,
         supportsDepthTexture: true,
       });
-      // Disable extensions
-      const depthTexture = context._depthTexture;
-      context._depthTexture = false;
-      const webgl2 = context._webgl2;
-      context._webgl2 = false;
+      spyOnProperty(context, "depthTexture", "get").and.returnValue(false);
 
       fbm.update(context, 1, 1);
       expect(fbm.getDepthTexture()).toBeUndefined();
       expect(fbm.getDepthRenderbuffer()).toBeDefined();
-
-      // Re-enable extensions
-      context._depthTexture = depthTexture;
-      context._webgl2 = webgl2;
     });
 
     it("doesn't create multisample resources if msaa is unsupported", function () {
@@ -314,15 +310,10 @@ describe(
         depth: true,
         supportsDepthTexture: true,
       });
-      // Disable extensions
-      const webgl2 = context._webgl2;
-      context._webgl2 = false;
+      spyOnProperty(context, "msaa", "get").and.returnValue(false);
 
       fbm.update(context, 1, 1, 4);
       expect(fbm._multisampleFramebuffer).toBeUndefined();
-
-      // Re-enable extensions
-      context._webgl2 = webgl2;
     });
 
     it("destroys attachments and framebuffer", function () {
@@ -372,6 +363,7 @@ describe(
         context: context,
         width: 1,
         height: 1,
+        format: RenderbufferFormat.DEPTH_COMPONENT16,
       });
       fbm.setDepthRenderbuffer(depthRenderbuffer);
 
@@ -402,20 +394,16 @@ describe(
     });
 
     it("destroys resources after numSamples changes", function () {
-      if (!context.webgl2) {
-        return;
-      }
-
       fbm = new FramebufferManager();
       spyOn(FramebufferManager.prototype, "destroy").and.callThrough();
       fbm.update(context, 1, 1);
-      fbm.update(context, 1, 1, 2);
+      fbm.update(context, 1, 1, 4);
       expect(FramebufferManager.prototype.destroy.calls.count()).toEqual(2);
     });
 
     it("destroys resources after pixel datatype changes", function () {
       fbm = new FramebufferManager({
-        pixelDatatype: PixelDatatype.UNSIGNED_INT,
+        pixelDatatype: PixelDatatype.FLOAT,
       });
       spyOn(FramebufferManager.prototype, "destroy").and.callThrough();
       fbm.update(context, 1, 1);
@@ -450,65 +438,48 @@ describe(
       expect(FramebufferManager.prototype.destroy.calls.count()).toEqual(1);
     });
 
-    it("executes clear command", function () {
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+    it("executes clear command", async function () {
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+        }),
+        [0, 0, 0, 255],
+      );
 
       fbm = new FramebufferManager();
       fbm.update(context, 1, 1);
-
-      const clearCommand = new ClearCommand({
-        color: new Color(1.0, 0.0, 0.0, 1.0),
-      });
-      fbm.clear(context, clearCommand);
-
-      const fs =
-        "uniform sampler2D u_texture; void main() { out_FragColor = texture(u_texture, vec2(0.0)); }";
-      const uniformMap = {
-        u_texture: function () {
-          return fbm.getColorTexture();
+      const clearCommand = new ClearCommand({ color: Color.RED });
+      const pixels = await readWebGPUPixels(
+        context,
+        () => {
+          fbm.clear(context, clearCommand);
         },
-      };
-
-      expect({
-        context: context,
-        fragmentShader: fs,
-        uniformMap: uniformMap,
-      }).contextToRender([255, 0, 0, 255]);
+        { framebuffer: fbm.framebuffer },
+      );
+      expectWebGPUPixels(pixels, [255, 0, 0, 255]);
     });
 
-    it("preserves clear command framebuffer after clear()", function () {
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
+    it("preserves clear command framebuffer after clear()", async function () {
       fbm = new FramebufferManager();
       fbm.update(context, 1, 1);
-
-      const fb = new Framebuffer({
-        context: context,
+      const framebuffer = new Framebuffer({
+        context,
+        colorTextures: [new Texture({ context, width: 1, height: 1 })],
       });
-      const clearCommand = new ClearCommand({
-        color: new Color(1.0, 0.0, 0.0, 1.0),
-        framebuffer: fb,
-      });
-
-      fbm.clear(context, clearCommand);
-      expect(clearCommand.framebuffer).toBe(fb);
-
-      const fs =
-        "uniform sampler2D u_texture; void main() { out_FragColor = texture(u_texture, vec2(0.0)); }";
-      const uniformMap = {
-        u_texture: function () {
-          return fbm.getColorTexture();
-        },
-      };
-
-      expect({
-        context: context,
-        fragmentShader: fs,
-        uniformMap: uniformMap,
-      }).contextToRender([255, 0, 0, 255]);
-      fb.destroy();
+      const clearCommand = new ClearCommand({ color: Color.RED, framebuffer });
+      try {
+        const pixels = await readWebGPUPixels(
+          context,
+          () => {
+            fbm.clear(context, clearCommand);
+          },
+          { framebuffer: fbm.framebuffer },
+        );
+        expect(clearCommand.framebuffer).toBe(framebuffer);
+        expectWebGPUPixels(pixels, [255, 0, 0, 255]);
+      } finally {
+        framebuffer.destroy();
+      }
     });
 
     it("returns framebuffer status", function () {

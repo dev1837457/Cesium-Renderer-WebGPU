@@ -98,21 +98,14 @@ PlanarFillIdFramebuffer.prototype.update = function (context, viewport, hdr) {
   const width = viewport.width;
   const height = viewport.height;
 
-  // Feature IDs are integers, so a 32-bit float channel provides plenty of range
-  // for feature IDs. A single RED channel (R32F) is used since only one value is
-  // stored per pixel. Rendering to R32F requires EXT_color_buffer_float, which is
-  // available in WebGL2 on all browsers CesiumJS supports; the UNSIGNED_BYTE fallback
-  // below only exists for stubbed WebGL contexts possibly used in tests.
-  const pixelDatatype = context.colorBufferFloat
-    ? PixelDatatype.FLOAT
-    : PixelDatatype.UNSIGNED_BYTE;
-
+  // One floating-point channel stores the feature ID plus one.
+  // Zero identifies untouched pixels.
   const changed = this._framebufferManager.update(
     context,
     width,
     height,
     1, // no MSAA
-    pixelDatatype,
+    PixelDatatype.FLOAT,
     PixelFormat.RED,
   );
 

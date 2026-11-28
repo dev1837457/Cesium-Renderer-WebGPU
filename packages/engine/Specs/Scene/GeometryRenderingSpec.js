@@ -1,4 +1,5 @@
 import {
+  HeadingPitchRange,
   ArcType,
   BoundingSphere,
   BoxGeometry,
@@ -80,7 +81,7 @@ describe(
       primitive = primitive && !primitive.isDestroyed() && primitive.destroy();
     });
 
-    function render3D(instance, afterView, appearance) {
+    async function render3D(instance, afterView, appearance) {
       if (!defined(appearance)) {
         appearance = new PerInstanceColorAppearance({
           flat: true,
@@ -98,17 +99,17 @@ describe(
       scene.camera.update(scene.mode);
       scene.camera.viewBoundingSphere(geometry.boundingSphereWC);
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(primitive);
       if (typeof afterView === "function") {
         afterView();
       }
 
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     }
 
-    function renderCV(instance, afterView, appearance) {
+    async function renderCV(instance, afterView, appearance) {
       if (!defined(appearance)) {
         appearance = new PerInstanceColorAppearance({
           flat: true,
@@ -126,16 +127,16 @@ describe(
       scene.camera.update(scene.mode);
       scene.camera.viewBoundingSphere(geometry.boundingSphereWC);
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(primitive);
       if (typeof afterView === "function") {
         afterView();
       }
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     }
 
-    function render2D(instance, appearance) {
+    async function render2D(instance, appearance) {
       if (!defined(appearance)) {
         appearance = new PerInstanceColorAppearance({
           flat: true,
@@ -153,13 +154,13 @@ describe(
       scene.camera.update(scene.mode);
       scene.camera.viewBoundingSphere(geometry.boundingSphereWC);
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(primitive);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     }
 
-    function pickGeometry(instance, afterView, appearance) {
+    async function pickGeometry(instance, afterView, appearance) {
       if (!defined(appearance)) {
         appearance = new PerInstanceColorAppearance({
           flat: true,
@@ -182,13 +183,15 @@ describe(
         afterView();
       }
 
-      expect(scene).toPickAndCall(function (result) {
-        expect(result.primitive).toEqual(primitive);
-        expect(result.id).toEqual(instance.id);
-      });
+      await expectAsync(Promise.resolve(scene)).toPickAndCall(
+        function (result) {
+          expect(result.primitive).toEqual(primitive);
+          expect(result.id).toEqual(instance.id);
+        },
+      );
     }
 
-    function renderAsync(instance, afterView, appearance) {
+    async function renderAsync(instance, afterView, appearance) {
       if (!defined(appearance)) {
         appearance = new PerInstanceColorAppearance({
           flat: true,
@@ -205,7 +208,7 @@ describe(
       scene.camera.update(scene.mode);
       scene.camera.viewBoundingSphere(geometry.boundingSphereWC);
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(primitive);
       if (typeof afterView === "function") {
@@ -216,8 +219,8 @@ describe(
       return pollToPromise(function () {
         scene.renderForSpecs();
         return primitive.ready;
-      }).then(function () {
-        expect(scene).notToRender([0, 0, 0, 255]);
+      }).then(async function () {
+        await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
       });
     }
 
@@ -250,24 +253,24 @@ describe(
           );
         });
 
-        it("3D", function () {
-          render3D(instance);
+        it("3D", async function () {
+          await render3D(instance);
         });
 
-        it("Columbus view", function () {
-          renderCV(instance);
+        it("Columbus view", async function () {
+          await renderCV(instance);
         });
 
-        it("2D", function () {
-          render2D(instance);
+        it("2D", async function () {
+          await render2D(instance);
         });
 
-        it("pick", function () {
-          pickGeometry(instance);
+        it("pick", async function () {
+          await pickGeometry(instance);
         });
 
-        it("async", function () {
-          return renderAsync(instance);
+        it("async", async function () {
+          return await renderAsync(instance);
         });
       },
       "WebGL",
@@ -301,24 +304,24 @@ describe(
           );
         });
 
-        it("3D", function () {
-          render3D(instance);
+        it("3D", async function () {
+          await render3D(instance);
         });
 
-        it("Columbus view", function () {
-          renderCV(instance);
+        it("Columbus view", async function () {
+          await renderCV(instance);
         });
 
-        it("2D", function () {
-          render2D(instance);
+        it("2D", async function () {
+          await render2D(instance);
         });
 
-        it("pick", function () {
-          pickGeometry(instance);
+        it("pick", async function () {
+          await pickGeometry(instance);
         });
 
-        it("async", function () {
-          return renderAsync(instance);
+        it("async", async function () {
+          return await renderAsync(instance);
         });
       },
       "WebGL",
@@ -348,24 +351,24 @@ describe(
           );
         });
 
-        it("3D", function () {
-          render3D(instance);
+        it("3D", async function () {
+          await render3D(instance);
         });
 
-        it("Columbus view", function () {
-          renderCV(instance);
+        it("Columbus view", async function () {
+          await renderCV(instance);
         });
 
-        it("2D", function () {
-          render2D(instance);
+        it("2D", async function () {
+          await render2D(instance);
         });
 
-        it("pick", function () {
-          pickGeometry(instance);
+        it("pick", async function () {
+          await pickGeometry(instance);
         });
 
-        it("async", function () {
-          return renderAsync(instance);
+        it("async", async function () {
+          return await renderAsync(instance);
         });
       },
       "WebGL",
@@ -399,24 +402,24 @@ describe(
         );
       });
 
-      it("3D", function () {
-        render3D(instance);
+      it("3D", async function () {
+        await render3D(instance);
       });
 
-      it("Columbus view", function () {
-        renderCV(instance);
+      it("Columbus view", async function () {
+        await renderCV(instance);
       });
 
-      it("2D", function () {
-        render2D(instance);
+      it("2D", async function () {
+        await render2D(instance);
       });
 
-      it("pick", function () {
-        pickGeometry(instance);
+      it("pick", async function () {
+        await pickGeometry(instance);
       });
 
-      it("async", function () {
-        return renderAsync(instance);
+      it("async", async function () {
+        return await renderAsync(instance);
       });
     });
 
@@ -460,24 +463,24 @@ describe(
           );
         });
 
-        it("3D", function () {
-          render3D(instance);
+        it("3D", async function () {
+          await render3D(instance);
         });
 
-        it("Columbus view", function () {
-          renderCV(instance);
+        it("Columbus view", async function () {
+          await renderCV(instance);
         });
 
-        it("2D", function () {
-          render2D(instance);
+        it("2D", async function () {
+          await render2D(instance);
         });
 
-        it("pick", function () {
-          pickGeometry(instance);
+        it("pick", async function () {
+          await pickGeometry(instance);
         });
 
-        it("async", function () {
-          return renderAsync(instance);
+        it("async", async function () {
+          return await renderAsync(instance);
         });
       },
       "WebGL",
@@ -508,27 +511,27 @@ describe(
           );
         });
 
-        it("3D", function () {
-          render3D(instance);
+        it("3D", async function () {
+          await render3D(instance);
         });
 
-        it("Columbus view", function () {
-          renderCV(instance);
+        it("Columbus view", async function () {
+          await renderCV(instance);
         });
 
-        it("2D", function () {
-          render2D(instance);
+        it("2D", async function () {
+          await render2D(instance);
         });
 
-        it("pick", function () {
-          pickGeometry(instance);
+        it("pick", async function () {
+          await pickGeometry(instance);
         });
 
-        it("async", function () {
-          return renderAsync(instance);
+        it("async", async function () {
+          return await renderAsync(instance);
         });
 
-        it("rotated", function () {
+        it("rotated", async function () {
           const rotated = new GeometryInstance({
             geometry: new EllipseGeometry({
               vertexFormat: PerInstanceColorAppearance.FLAT_VERTEX_FORMAT,
@@ -548,10 +551,10 @@ describe(
             geometry.boundingSphere,
             instance.modelMatrix,
           );
-          render3D(rotated);
+          await render3D(rotated);
         });
 
-        it("at height", function () {
+        it("at height", async function () {
           const atHeight = new GeometryInstance({
             geometry: new EllipseGeometry({
               vertexFormat: PerInstanceColorAppearance.FLAT_VERTEX_FORMAT,
@@ -571,7 +574,7 @@ describe(
             geometry.boundingSphere,
             instance.modelMatrix,
           );
-          render3D(atHeight);
+          await render3D(atHeight);
         });
       },
       "WebGL",
@@ -608,27 +611,27 @@ describe(
           );
         });
 
-        it("3D", function () {
-          render3D(instance);
+        it("3D", async function () {
+          await render3D(instance);
         });
 
-        it("Columbus view", function () {
-          renderCV(instance);
+        it("Columbus view", async function () {
+          await renderCV(instance);
         });
 
-        it("2D", function () {
-          render2D(instance);
+        it("2D", async function () {
+          await render2D(instance);
         });
 
-        it("pick", function () {
-          pickGeometry(instance);
+        it("pick", async function () {
+          await pickGeometry(instance);
         });
 
-        it("async", function () {
-          return renderAsync(instance);
+        it("async", async function () {
+          return await renderAsync(instance);
         });
 
-        it("renders bottom", function () {
+        it("renders bottom", async function () {
           function afterView() {
             const height = (extrudedHeight - geometryHeight) * 0.5;
             const transform = Matrix4.multiplyByTranslation(
@@ -644,10 +647,10 @@ describe(
             );
             scene.camera.rotateDown(CesiumMath.PI);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
 
-        it("renders wall", function () {
+        it("renders wall", async function () {
           function afterView() {
             const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
               geometry.boundingSphere.center,
@@ -658,7 +661,7 @@ describe(
             );
             scene.camera.rotateDown(CesiumMath.PI_OVER_TWO);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
       },
       "WebGL",
@@ -693,24 +696,24 @@ describe(
           );
         });
 
-        it("3D", function () {
-          render3D(instance);
+        it("3D", async function () {
+          await render3D(instance);
         });
 
-        it("Columbus view", function () {
-          renderCV(instance);
+        it("Columbus view", async function () {
+          await renderCV(instance);
         });
 
-        it("2D", function () {
-          render2D(instance);
+        it("2D", async function () {
+          await render2D(instance);
         });
 
-        it("pick", function () {
-          pickGeometry(instance);
+        it("pick", async function () {
+          await pickGeometry(instance);
         });
 
-        it("async", function () {
-          return renderAsync(instance);
+        it("async", async function () {
+          return await renderAsync(instance);
         });
       },
       "WebGL",
@@ -745,24 +748,24 @@ describe(
           );
         });
 
-        it("3D", function () {
-          render3D(instance);
+        it("3D", async function () {
+          await render3D(instance);
         });
 
-        it("Columbus view", function () {
-          renderCV(instance);
+        it("Columbus view", async function () {
+          await renderCV(instance);
         });
 
-        it("2D", function () {
-          render2D(instance);
+        it("2D", async function () {
+          await render2D(instance);
         });
 
-        it("pick", function () {
-          pickGeometry(instance);
+        it("pick", async function () {
+          await pickGeometry(instance);
         });
 
-        it("async", function () {
-          return renderAsync(instance);
+        it("async", async function () {
+          return await renderAsync(instance);
         });
       },
       "WebGL",
@@ -793,27 +796,27 @@ describe(
           );
         });
 
-        it("3D", function () {
-          render3D(instance);
+        it("3D", async function () {
+          await render3D(instance);
         });
 
-        it("Columbus view", function () {
-          renderCV(instance);
+        it("Columbus view", async function () {
+          await renderCV(instance);
         });
 
-        it("2D", function () {
-          render2D(instance);
+        it("2D", async function () {
+          await render2D(instance);
         });
 
-        it("pick", function () {
-          pickGeometry(instance);
+        it("pick", async function () {
+          await pickGeometry(instance);
         });
 
-        it("async", function () {
-          return renderAsync(instance);
+        it("async", async function () {
+          return await renderAsync(instance);
         });
 
-        it("rotated geometry", function () {
+        it("rotated geometry", async function () {
           const rotated = new GeometryInstance({
             geometry: new RectangleGeometry({
               vertexFormat: PerInstanceColorAppearance.FLAT_VERTEX_FORMAT,
@@ -830,10 +833,10 @@ describe(
             geometry.boundingSphere,
             instance.modelMatrix,
           );
-          render3D(rotated);
+          await render3D(rotated);
         });
 
-        it("rotated texture", function () {
+        it("rotated texture", async function () {
           const rotated = new GeometryInstance({
             geometry: new RectangleGeometry({
               vertexFormat: EllipsoidSurfaceAppearance.VERTEX_FORMAT,
@@ -850,10 +853,10 @@ describe(
             geometry.boundingSphere,
             instance.modelMatrix,
           );
-          render3D(rotated, undefined, appearance);
+          await render3D(rotated, undefined, appearance);
         });
 
-        it("at height", function () {
+        it("at height", async function () {
           const atHeight = new GeometryInstance({
             geometry: new RectangleGeometry({
               vertexFormat: PerInstanceColorAppearance.FLAT_VERTEX_FORMAT,
@@ -870,7 +873,7 @@ describe(
             geometry.boundingSphere,
             instance.modelMatrix,
           );
-          render3D(atHeight);
+          await render3D(atHeight);
         });
       },
       "WebGL",
@@ -907,27 +910,27 @@ describe(
           );
         });
 
-        it("3D", function () {
-          render3D(instance);
+        it("3D", async function () {
+          await render3D(instance);
         });
 
-        it("Columbus view", function () {
-          renderCV(instance);
+        it("Columbus view", async function () {
+          await renderCV(instance);
         });
 
-        it("2D", function () {
-          render2D(instance);
+        it("2D", async function () {
+          await render2D(instance);
         });
 
-        it("pick", function () {
-          pickGeometry(instance);
+        it("pick", async function () {
+          await pickGeometry(instance);
         });
 
-        it("async", function () {
-          return renderAsync(instance);
+        it("async", async function () {
+          return await renderAsync(instance);
         });
 
-        it("renders bottom", function () {
+        it("renders bottom", async function () {
           function afterView() {
             const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
               geometry.boundingSphereWC.center,
@@ -938,10 +941,10 @@ describe(
             );
             scene.camera.rotateDown(CesiumMath.PI);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
 
-        it("renders north wall", function () {
+        it("renders north wall", async function () {
           function afterView() {
             const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
               geometry.boundingSphereWC.center,
@@ -952,10 +955,10 @@ describe(
             );
             scene.camera.rotateDown(-CesiumMath.PI_OVER_TWO);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
 
-        it("renders south wall", function () {
+        it("renders south wall", async function () {
           function afterView() {
             const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
               geometry.boundingSphereWC.center,
@@ -966,10 +969,10 @@ describe(
             );
             scene.camera.rotateDown(CesiumMath.PI_OVER_TWO);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
 
-        it("renders west wall", function () {
+        it("renders west wall", async function () {
           function afterView() {
             const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
               geometry.boundingSphereWC.center,
@@ -980,10 +983,10 @@ describe(
             );
             scene.camera.rotateRight(-CesiumMath.PI_OVER_TWO);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
 
-        it("renders east wall", function () {
+        it("renders east wall", async function () {
           function afterView() {
             const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
               geometry.boundingSphereWC.center,
@@ -994,7 +997,7 @@ describe(
             );
             scene.camera.rotateRight(CesiumMath.PI_OVER_TWO);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
       },
       "WebGL",
@@ -1025,27 +1028,27 @@ describe(
           );
         });
 
-        it("3D", function () {
-          render3D(instance);
+        it("3D", async function () {
+          await render3D(instance);
         });
 
-        it("Columbus view", function () {
-          renderCV(instance);
+        it("Columbus view", async function () {
+          await renderCV(instance);
         });
 
-        it("2D", function () {
-          render2D(instance);
+        it("2D", async function () {
+          await render2D(instance);
         });
 
-        it("pick", function () {
-          pickGeometry(instance);
+        it("pick", async function () {
+          await pickGeometry(instance);
         });
 
-        it("async", function () {
-          return renderAsync(instance);
+        it("async", async function () {
+          return await renderAsync(instance);
         });
 
-        it("at height", function () {
+        it("at height", async function () {
           const atHeight = new GeometryInstance({
             geometry: PolygonGeometry.fromPositions({
               vertexFormat: PerInstanceColorAppearance.FLAT_VERTEX_FORMAT,
@@ -1065,10 +1068,10 @@ describe(
             geometry.boundingSphere,
             atHeight.modelMatrix,
           );
-          render3D(atHeight);
+          await render3D(atHeight);
         });
 
-        it("hierarchy", function () {
+        it("hierarchy", async function () {
           const hierarchy = new GeometryInstance({
             geometry: new PolygonGeometry({
               vertexFormat: PerInstanceColorAppearance.FLAT_VERTEX_FORMAT,
@@ -1102,7 +1105,7 @@ describe(
             geometry.boundingSphere,
             hierarchy.modelMatrix,
           );
-          render3D(hierarchy);
+          await render3D(hierarchy);
         });
       },
       "WebGL",
@@ -1141,27 +1144,27 @@ describe(
           );
         });
 
-        it("3D", function () {
-          render3D(instance);
+        it("3D", async function () {
+          await render3D(instance);
         });
 
-        it("Columbus view", function () {
-          renderCV(instance);
+        it("Columbus view", async function () {
+          await renderCV(instance);
         });
 
-        it("2D", function () {
-          render2D(instance);
+        it("2D", async function () {
+          await render2D(instance);
         });
 
-        it("pick", function () {
-          pickGeometry(instance);
+        it("pick", async function () {
+          await pickGeometry(instance);
         });
 
-        it("async", function () {
-          return renderAsync(instance);
+        it("async", async function () {
+          return await renderAsync(instance);
         });
 
-        it("renders bottom", function () {
+        it("renders bottom", async function () {
           function afterView() {
             const height = (extrudedHeight - geometryHeight) * 0.5;
             const transform = Matrix4.multiplyByTranslation(
@@ -1177,10 +1180,10 @@ describe(
             );
             scene.camera.rotateDown(CesiumMath.PI);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
 
-        it("renders wall 1", function () {
+        it("renders wall 1", async function () {
           function afterView() {
             const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
               geometry.boundingSphere.center,
@@ -1191,10 +1194,10 @@ describe(
             );
             scene.camera.rotateUp(CesiumMath.PI_OVER_TWO);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
 
-        it("renders wall 2", function () {
+        it("renders wall 2", async function () {
           function afterView() {
             const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
               geometry.boundingSphere.center,
@@ -1205,10 +1208,10 @@ describe(
             );
             scene.camera.rotateDown(-CesiumMath.PI_OVER_TWO);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
 
-        it("renders wall 3", function () {
+        it("renders wall 3", async function () {
           function afterView() {
             const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
               geometry.boundingSphere.center,
@@ -1219,10 +1222,10 @@ describe(
             );
             scene.camera.rotateRight(-CesiumMath.PI_OVER_TWO);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
 
-        it("renders wall 4", function () {
+        it("renders wall 4", async function () {
           function afterView() {
             const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
               geometry.boundingSphere.center,
@@ -1233,10 +1236,10 @@ describe(
             );
             scene.camera.rotateRight(CesiumMath.PI_OVER_TWO);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
 
-        it("renders with correct winding order in southern hemisphere", function () {
+        it("renders with correct winding order in southern hemisphere", async function () {
           const instance = new GeometryInstance({
             geometry: PolygonGeometry.fromPositions({
               vertexFormat: PerInstanceColorAppearance.VERTEX_FORMAT,
@@ -1270,7 +1273,7 @@ describe(
             scene.camera.rotateDown(-CesiumMath.PI_OVER_TWO);
             scene.camera.moveForward(geometry.boundingSphereWC.radius * 0.75);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
       },
       "WebGL",
@@ -1310,43 +1313,31 @@ describe(
           );
 
           afterView3D = function () {
-            const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
-              geometry.boundingSphereWC.center,
+            scene.camera.lookAt(
+              Cartesian3.fromDegrees(0.005, 0.0, height * 0.5),
+              new HeadingPitchRange(0.0, 0.0, 5000.0),
             );
-            scene.camera.lookAtTransform(
-              transform,
-              new Cartesian3(0.0, 0.0, geometry.boundingSphereWC.radius),
-            );
-            scene.camera.rotateDown(-CesiumMath.PI_OVER_TWO);
           };
 
-          afterViewCV = function () {
-            const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
-              geometry.boundingSphereWC.center,
-            );
-            Matrix4.clone(transform, scene.camera._transform);
-            scene.camera.rotateDown(-CesiumMath.PI_OVER_TWO);
-            scene.camera.zoomIn(geometry.boundingSphereWC.radius);
-            Matrix4.clone(Matrix4.IDENTITY, scene.camera._transform);
-          };
+          afterViewCV = afterView3D;
         });
 
-        it("3D", function () {
-          render3D(instance, afterView3D);
+        it("3D", async function () {
+          await render3D(instance, afterView3D);
         });
 
-        it("Columbus view", function () {
-          renderCV(instance, afterViewCV);
+        it("Columbus view", async function () {
+          await renderCV(instance, afterViewCV);
         });
 
         // walls do not render in 2D
 
-        it("pick", function () {
-          pickGeometry(instance, afterView3D);
+        it("pick", async function () {
+          await pickGeometry(instance, afterView3D);
         });
 
-        it("async", function () {
-          return renderAsync(instance, afterView3D);
+        it("async", async function () {
+          return await renderAsync(instance, afterView3D);
         });
       },
       "WebGL",
@@ -1381,27 +1372,27 @@ describe(
           );
         });
 
-        it("3D", function () {
-          render3D(instance);
+        it("3D", async function () {
+          await render3D(instance);
         });
 
-        it("Columbus view", function () {
-          renderCV(instance);
+        it("Columbus view", async function () {
+          await renderCV(instance);
         });
 
-        it("2D", function () {
-          render2D(instance);
+        it("2D", async function () {
+          await render2D(instance);
         });
 
-        it("pick", function () {
-          pickGeometry(instance);
+        it("pick", async function () {
+          await pickGeometry(instance);
         });
 
-        it("async", function () {
-          return renderAsync(instance);
+        it("async", async function () {
+          return await renderAsync(instance);
         });
 
-        it("at height", function () {
+        it("at height", async function () {
           const atHeight = new GeometryInstance({
             geometry: new CorridorGeometry({
               vertexFormat: PerInstanceColorAppearance.FLAT_VERTEX_FORMAT,
@@ -1420,7 +1411,7 @@ describe(
             geometry.boundingSphere,
             atHeight.modelMatrix,
           );
-          render3D(atHeight);
+          await render3D(atHeight);
         });
       },
       "WebGL",
@@ -1460,27 +1451,27 @@ describe(
           );
         });
 
-        it("3D", function () {
-          render3D(instance);
+        it("3D", async function () {
+          await render3D(instance);
         });
 
-        it("Columbus view", function () {
-          renderCV(instance);
+        it("Columbus view", async function () {
+          await renderCV(instance);
         });
 
-        it("2D", function () {
-          render2D(instance);
+        it("2D", async function () {
+          await render2D(instance);
         });
 
-        it("pick", function () {
-          pickGeometry(instance);
+        it("pick", async function () {
+          await pickGeometry(instance);
         });
 
-        it("async", function () {
-          return renderAsync(instance);
+        it("async", async function () {
+          return await renderAsync(instance);
         });
 
-        it("renders bottom", function () {
+        it("renders bottom", async function () {
           function afterView() {
             const height = (extrudedHeight - geometryHeight) * 0.5;
             const transform = Matrix4.multiplyByTranslation(
@@ -1496,10 +1487,10 @@ describe(
             );
             scene.camera.rotateDown(CesiumMath.PI);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
 
-        it("renders north wall", function () {
+        it("renders north wall", async function () {
           function afterView() {
             const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
               geometry.boundingSphereWC.center,
@@ -1510,10 +1501,10 @@ describe(
             );
             scene.camera.rotateDown(-CesiumMath.PI_OVER_TWO);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
 
-        it("renders south wall", function () {
+        it("renders south wall", async function () {
           function afterView() {
             const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
               geometry.boundingSphereWC.center,
@@ -1524,10 +1515,10 @@ describe(
             );
             scene.camera.rotateDown(CesiumMath.PI_OVER_TWO);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
 
-        it("renders west wall", function () {
+        it("renders west wall", async function () {
           function afterView() {
             const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
               geometry.boundingSphereWC.center,
@@ -1538,10 +1529,10 @@ describe(
             );
             scene.camera.rotateRight(-CesiumMath.PI_OVER_TWO);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
 
-        it("renders east wall", function () {
+        it("renders east wall", async function () {
           function afterView() {
             const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
               geometry.boundingSphereWC.center,
@@ -1552,7 +1543,7 @@ describe(
             );
             scene.camera.rotateRight(CesiumMath.PI_OVER_TWO);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
       },
       "WebGL",
@@ -1595,27 +1586,27 @@ describe(
           );
         });
 
-        it("3D", function () {
-          render3D(instance);
+        it("3D", async function () {
+          await render3D(instance);
         });
 
-        it("Columbus view", function () {
-          renderCV(instance);
+        it("Columbus view", async function () {
+          await renderCV(instance);
         });
 
-        it("2D", function () {
-          render2D(instance);
+        it("2D", async function () {
+          await render2D(instance);
         });
 
-        it("pick", function () {
-          pickGeometry(instance);
+        it("pick", async function () {
+          await pickGeometry(instance);
         });
 
-        it("async", function () {
-          return renderAsync(instance);
+        it("async", async function () {
+          return await renderAsync(instance);
         });
 
-        it("renders bottom", function () {
+        it("renders bottom", async function () {
           function afterView() {
             const height = geometryHeight * 0.5;
             const transform = Matrix4.multiplyByTranslation(
@@ -1631,10 +1622,10 @@ describe(
             );
             scene.camera.rotateDown(CesiumMath.PI);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
 
-        it("renders north wall", function () {
+        it("renders north wall", async function () {
           function afterView() {
             const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
               geometry.boundingSphereWC.center,
@@ -1645,10 +1636,10 @@ describe(
             );
             scene.camera.rotateDown(-CesiumMath.PI_OVER_TWO);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
 
-        it("renders south wall", function () {
+        it("renders south wall", async function () {
           function afterView() {
             const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
               geometry.boundingSphereWC.center,
@@ -1659,10 +1650,10 @@ describe(
             );
             scene.camera.rotateDown(CesiumMath.PI_OVER_TWO);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
 
-        it("renders west wall", function () {
+        it("renders west wall", async function () {
           function afterView() {
             const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
               geometry.boundingSphereWC.center,
@@ -1673,10 +1664,10 @@ describe(
             );
             scene.camera.rotateRight(-CesiumMath.PI_OVER_TWO);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
 
-        it("renders east wall", function () {
+        it("renders east wall", async function () {
           function afterView() {
             const transform = FixedFrameTransforms.eastNorthUpToFixedFrame(
               geometry.boundingSphereWC.center,
@@ -1687,7 +1678,7 @@ describe(
             );
             scene.camera.rotateRight(CesiumMath.PI_OVER_TWO);
           }
-          render3D(instance, afterView);
+          await render3D(instance, afterView);
         });
       },
       "WebGL",
@@ -1714,27 +1705,27 @@ describe(
           );
         });
 
-        it("3D", function () {
-          render3D(instance);
+        it("3D", async function () {
+          await render3D(instance);
         });
 
-        it("Columbus view", function () {
-          renderCV(instance);
+        it("Columbus view", async function () {
+          await renderCV(instance);
         });
 
-        it("2D", function () {
-          render2D(instance);
+        it("2D", async function () {
+          await render2D(instance);
         });
 
-        it("pick", function () {
-          pickGeometry(instance);
+        it("pick", async function () {
+          await pickGeometry(instance);
         });
 
-        it("async", function () {
-          return renderAsync(instance);
+        it("async", async function () {
+          return await renderAsync(instance);
         });
 
-        it("per segment colors", function () {
+        it("per segment colors", async function () {
           instance = new GeometryInstance({
             geometry: new SimplePolylineGeometry({
               positions: Cartesian3.fromDegreesArray([0.0, 0.0, 5.0, 0.0]),
@@ -1750,10 +1741,10 @@ describe(
             geometry.boundingSphere,
             instance.modelMatrix,
           );
-          render3D(instance);
+          await render3D(instance);
         });
 
-        it("per vertex colors", function () {
+        it("per vertex colors", async function () {
           instance = new GeometryInstance({
             geometry: new SimplePolylineGeometry({
               positions: Cartesian3.fromDegreesArray([0.0, 0.0, 5.0, 0.0]),
@@ -1770,7 +1761,7 @@ describe(
             geometry.boundingSphere,
             instance.modelMatrix,
           );
-          render3D(instance);
+          await render3D(instance);
         });
       },
       "WebGL",
@@ -1804,27 +1795,27 @@ describe(
           );
         });
 
-        it("3D", function () {
-          render3D(instance, undefined, appearance);
+        it("3D", async function () {
+          await render3D(instance, undefined, appearance);
         });
 
-        it("Columbus view", function () {
-          renderCV(instance, undefined, appearance);
+        it("Columbus view", async function () {
+          await renderCV(instance, undefined, appearance);
         });
 
-        it("2D", function () {
-          render2D(instance, appearance);
+        it("2D", async function () {
+          await render2D(instance, appearance);
         });
 
-        it("pick", function () {
-          pickGeometry(instance, undefined, appearance);
+        it("pick", async function () {
+          await pickGeometry(instance, undefined, appearance);
         });
 
-        it("async", function () {
-          return renderAsync(instance, undefined, appearance);
+        it("async", async function () {
+          return await renderAsync(instance, undefined, appearance);
         });
 
-        it("per segment colors", function () {
+        it("per segment colors", async function () {
           instance = new GeometryInstance({
             geometry: new PolylineGeometry({
               positions: Cartesian3.fromDegreesArray([0.0, 0.0, 5.0, 0.0]),
@@ -1842,10 +1833,10 @@ describe(
             geometry.boundingSphere,
             instance.modelMatrix,
           );
-          render3D(instance, undefined, appearance);
+          await render3D(instance, undefined, appearance);
         });
 
-        it("per vertex colors", function () {
+        it("per vertex colors", async function () {
           instance = new GeometryInstance({
             geometry: new PolylineGeometry({
               positions: Cartesian3.fromDegreesArray([0.0, 0.0, 5.0, 0.0]),
@@ -1864,7 +1855,7 @@ describe(
             geometry.boundingSphere,
             instance.modelMatrix,
           );
-          render3D(instance, undefined, appearance);
+          await render3D(instance, undefined, appearance);
         });
       },
       "WebGL",
@@ -1913,20 +1904,20 @@ describe(
             );
           });
 
-          it("3D", function () {
-            render3D(instance);
+          it("3D", async function () {
+            await render3D(instance);
           });
 
-          it("Columbus view", function () {
-            renderCV(instance);
+          it("Columbus view", async function () {
+            await renderCV(instance);
           });
 
-          it("2D", function () {
-            render2D(instance);
+          it("2D", async function () {
+            await render2D(instance);
           });
 
-          it("pick", function () {
-            pickGeometry(instance);
+          it("pick", async function () {
+            await pickGeometry(instance);
           });
         },
         "WebGL",
@@ -1974,20 +1965,20 @@ describe(
             );
           });
 
-          it("3D", function () {
-            render3D(instance);
+          it("3D", async function () {
+            await render3D(instance);
           });
 
-          it("Columbus view", function () {
-            renderCV(instance);
+          it("Columbus view", async function () {
+            await renderCV(instance);
           });
 
-          it("2D", function () {
-            render2D(instance);
+          it("2D", async function () {
+            await render2D(instance);
           });
 
-          it("pick", function () {
-            pickGeometry(instance);
+          it("pick", async function () {
+            await pickGeometry(instance);
           });
         },
         "WebGL",
@@ -2035,20 +2026,20 @@ describe(
             );
           });
 
-          it("3D", function () {
-            render3D(instance);
+          it("3D", async function () {
+            await render3D(instance);
           });
 
-          it("Columbus view", function () {
-            renderCV(instance);
+          it("Columbus view", async function () {
+            await renderCV(instance);
           });
 
-          it("2D", function () {
-            render2D(instance);
+          it("2D", async function () {
+            await render2D(instance);
           });
 
-          it("pick", function () {
-            pickGeometry(instance);
+          it("pick", async function () {
+            await pickGeometry(instance);
           });
         },
         "WebGL",

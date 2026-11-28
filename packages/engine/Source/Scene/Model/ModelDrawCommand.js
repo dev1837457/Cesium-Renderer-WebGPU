@@ -669,6 +669,20 @@ ModelDrawCommand.prototype.pushEdgeCommands = function (frameState, result) {
     return result;
   }
 
+  const edgeGeometry = this._primitiveRenderResources.edgeGeometry;
+  function setEdgePass(derived, pass) {
+    const shaderProgram =
+      pass === Pass.CESIUM_3D_TILE_EDGES
+        ? edgeGeometry.mrtShaderProgram
+        : edgeGeometry.shaderProgram;
+    derived.command.pass = pass;
+    derived.command.shaderProgram = shaderProgram;
+    if (defined(derived.derivedCommand2D)) {
+      derived.derivedCommand2D.command.pass = pass;
+      derived.derivedCommand2D.command.shaderProgram = shaderProgram;
+    }
+  }
+
   const mode = this._model.edgeDisplayMode;
   const passes = frameState.passes;
   const use2D = shouldUse2DCommands(this, frameState);
@@ -678,11 +692,7 @@ ModelDrawCommand.prototype.pushEdgeCommands = function (frameState, result) {
     // snap framebuffer, regardless of display mode -- snapping works even
     // when edges are visually suppressed (SURFACES_ONLY).
     const edgeCommand = this._edgeSnapCommand;
-    edgeCommand.command.pass = Pass.CESIUM_3D_TILE_EDGES_DIRECT;
-    if (defined(edgeCommand.derivedCommand2D)) {
-      edgeCommand.derivedCommand2D.command.pass =
-        Pass.CESIUM_3D_TILE_EDGES_DIRECT;
-    }
+    setEdgePass(edgeCommand, Pass.CESIUM_3D_TILE_EDGES_DIRECT);
     pushCommand(result, edgeCommand, use2D);
     return result;
   }
@@ -695,11 +705,7 @@ ModelDrawCommand.prototype.pushEdgeCommands = function (frameState, result) {
       return result;
     }
     const edgeCommand = this._edgeCommand;
-    edgeCommand.command.pass = Pass.CESIUM_3D_TILE_EDGES_DIRECT;
-    if (defined(edgeCommand.derivedCommand2D)) {
-      edgeCommand.derivedCommand2D.command.pass =
-        Pass.CESIUM_3D_TILE_EDGES_DIRECT;
-    }
+    setEdgePass(edgeCommand, Pass.CESIUM_3D_TILE_EDGES_DIRECT);
     pushCommand(result, edgeCommand, use2D);
     return result;
   }
@@ -722,10 +728,7 @@ ModelDrawCommand.prototype.pushEdgeCommands = function (frameState, result) {
     frameState.edgeVisibilityRequested = true;
   }
 
-  this._edgeCommand.command.pass = edgePass;
-  if (defined(this._edgeCommand.derivedCommand2D)) {
-    this._edgeCommand.derivedCommand2D.command.pass = edgePass;
-  }
+  setEdgePass(this._edgeCommand, edgePass);
 
   pushCommand(result, this._edgeCommand, use2D);
 
@@ -918,6 +921,7 @@ function deriveSilhouetteColorCommand(command, model) {
 
   silhouetteColorCommand.renderState = RenderState.fromCache(renderState);
   silhouetteColorCommand.uniformMap = uniformMap;
+  silhouetteColorCommand.pickId = undefined;
   silhouetteColorCommand.castShadows = false;
   silhouetteColorCommand.receiveShadows = false;
 
@@ -943,6 +947,10 @@ function deriveEdgeCommand(command, renderResources, lineWidth) {
   if (defined(edgeGeometry.shaderProgram)) {
     edgeCommand.shaderProgram = edgeGeometry.shaderProgram;
   }
+
+  const renderState = RenderState.getState(command.renderState);
+  renderState.cull.enabled = false;
+  edgeCommand.renderState = RenderState.fromCache(renderState);
 
   // Set pass for edge rendering (use the pass specified in edgeGeometry)
   edgeCommand.pass = edgeGeometry.pass;

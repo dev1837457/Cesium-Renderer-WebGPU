@@ -321,9 +321,6 @@ describe(
         return;
       }
 
-      const gl = scene.context._gl;
-      spyOn(gl, "compressedTexImage2D").and.callThrough();
-
       const textureLoader = new GltfTextureLoader({
         resourceCache: ResourceCache,
         gltf: gltfKtx2,
@@ -340,16 +337,13 @@ describe(
 
       expect(textureLoader.texture.width).toBe(4);
       expect(textureLoader.texture.height).toBe(4);
-      expect(gl.compressedTexImage2D.calls.count()).toEqual(1);
+      expect(textureLoader.texture.gpuTexture.mipLevelCount).toBe(1);
     });
 
     it("loads KTX2/Basis texture with mipmap", async function () {
       if (!scene.context.supportsBasis) {
         return;
       }
-
-      const gl = scene.context._gl;
-      spyOn(gl, "compressedTexImage2D").and.callThrough();
 
       const textureLoader = new GltfTextureLoader({
         resourceCache: ResourceCache,
@@ -367,7 +361,7 @@ describe(
 
       expect(textureLoader.texture.width).toBe(4);
       expect(textureLoader.texture.height).toBe(4);
-      expect(gl.compressedTexImage2D.calls.count()).toEqual(3);
+      expect(textureLoader.texture.gpuTexture.mipLevelCount).toBe(3);
     });
 
     it("loads KTX2/Basis texture with incompatible mipmap sampler", async function () {
@@ -433,7 +427,7 @@ describe(
       expect(generateMipmap).toHaveBeenCalled();
     });
 
-    it("generates power-of-two texture if sampler requires it", async function () {
+    it("generates mipmaps for a non-power-of-two texture", async function () {
       spyOn(Resource.prototype, "fetchImage").and.returnValue(
         Promise.resolve(imageNpot),
       );
@@ -441,28 +435,7 @@ describe(
       const textureLoader = new GltfTextureLoader({
         resourceCache: ResourceCache,
         gltf: gltf,
-        textureInfo: gltf.materials[0].occlusionTexture, // This texture has a sampler that require power-of-two texture
-        gltfResource: gltfResource,
-        baseResource: gltfResource,
-        supportedImageFormats: new SupportedImageFormats(),
-      });
-
-      await textureLoader.load();
-      await waitForLoaderProcess(textureLoader, scene);
-
-      expect(textureLoader.texture.width).toBe(4);
-      expect(textureLoader.texture.height).toBe(2);
-    });
-
-    it("does not generate power-of-two texture if sampler does not require it", async function () {
-      spyOn(Resource.prototype, "fetchImage").and.returnValue(
-        Promise.resolve(imageNpot),
-      );
-
-      const textureLoader = new GltfTextureLoader({
-        resourceCache: ResourceCache,
-        gltf: gltf,
-        textureInfo: gltf.materials[0].normalTexture, // This texture has a sampler that does not require power-of-two texture
+        textureInfo: gltf.materials[0].occlusionTexture,
         gltfResource: gltfResource,
         baseResource: gltfResource,
         supportedImageFormats: new SupportedImageFormats(),
@@ -473,6 +446,29 @@ describe(
 
       expect(textureLoader.texture.width).toBe(3);
       expect(textureLoader.texture.height).toBe(2);
+      expect(textureLoader.texture.gpuTexture.mipLevelCount).toBe(2);
+    });
+
+    it("keeps a non-power-of-two texture with a non-mipmapped sampler", async function () {
+      spyOn(Resource.prototype, "fetchImage").and.returnValue(
+        Promise.resolve(imageNpot),
+      );
+
+      const textureLoader = new GltfTextureLoader({
+        resourceCache: ResourceCache,
+        gltf: gltf,
+        textureInfo: gltf.materials[0].normalTexture,
+        gltfResource: gltfResource,
+        baseResource: gltfResource,
+        supportedImageFormats: new SupportedImageFormats(),
+      });
+
+      await textureLoader.load();
+      await waitForLoaderProcess(textureLoader, scene);
+
+      expect(textureLoader.texture.width).toBe(3);
+      expect(textureLoader.texture.height).toBe(2);
+      expect(textureLoader.texture.gpuTexture.mipLevelCount).toBe(1);
     });
 
     it("destroys texture loader", async function () {

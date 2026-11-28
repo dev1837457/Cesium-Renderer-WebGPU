@@ -65,26 +65,26 @@ describe(
       expect(a.closed).toEqual(false);
     });
 
-    it("renders", function () {
+    it("renders", async function () {
       primitive.appearance = new PerInstanceColorAppearance();
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(primitive);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
-    it("renders flat", function () {
+    it("renders flat", async function () {
       primitive.appearance = new PerInstanceColorAppearance({
         flat: true,
         translucent: false,
         closed: true,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(primitive);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
   },
   "WebGL",

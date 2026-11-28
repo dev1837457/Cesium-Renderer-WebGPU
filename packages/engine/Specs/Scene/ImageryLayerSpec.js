@@ -5,6 +5,7 @@ import {
   RequestScheduler,
   Resource,
   ComputeEngine,
+  Framebuffer,
   TextureMagnificationFilter,
   TextureMinificationFilter,
   ArcGisMapServerImageryProvider,
@@ -22,7 +23,11 @@ import {
   UrlTemplateImageryProvider,
   WebMapServiceImageryProvider,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUPixels,
+} from "../../../../Specs/webgpu.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 
 describe(
@@ -31,14 +36,14 @@ describe(
     let scene;
     let computeEngine;
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
       computeEngine = new ComputeEngine(scene.context);
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
-      computeEngine.destroy();
+      scene?.destroyForSpecs();
+      computeEngine?.destroy();
     });
 
     afterEach(function () {
@@ -47,7 +52,9 @@ describe(
       Resource._Implementations.loadWithXhr =
         Resource._DefaultImplementations.loadWithXhr;
 
-      scene.frameState.commandList.length = 0;
+      if (scene !== undefined) {
+        scene.frameState.commandList.length = 0;
+      }
     });
 
     function CustomDiscardPolicy() {
@@ -248,38 +255,56 @@ describe(
 
       const imagery = new Imagery(layer, 0, 0, 0);
       imagery.addReference();
-      layer._requestImagery(imagery);
-      RequestScheduler.update();
-
-      return pollToPromise(function () {
-        return imagery.state === ImageryState.RECEIVED;
-      }).then(function () {
+      try {
+        layer._requestImagery(imagery);
+        RequestScheduler.update();
+        await pollToPromise(() => imagery.state === ImageryState.RECEIVED);
         layer._createTexture(scene.context, imagery);
+        await pollToPromise(
+          () => imagery.state === ImageryState.TEXTURE_LOADED,
+        );
 
-        return pollToPromise(function () {
-          return imagery.state === ImageryState.TEXTURE_LOADED;
-        }).then(function () {
-          const textureBeforeReprojection = imagery.textureWebMercator;
-          layer._reprojectTexture(scene.frameState, imagery, true);
-          layer.queueReprojectionCommands(scene.frameState);
-          scene.frameState.commandList[0].execute(computeEngine);
+        const textureBeforeReprojection = imagery.textureWebMercator;
+        layer._reprojectTexture(scene.frameState, imagery, true);
+        layer.queueReprojectionCommands(scene.frameState);
+        let framebuffer;
+        try {
+          // Capture the resulting texture after executing the original command.
+          const pixels = await readWebGPUPixels(
+            scene.context,
+            () => {
+              scene.frameState.commandList[0].execute(computeEngine);
+              framebuffer = new Framebuffer({
+                colorTextures: [imagery.texture],
+                destroyAttachments: false,
+              });
+            },
+            {
+              get framebuffer() {
+                return framebuffer;
+              },
+              x: 8,
+              y: 8,
+              width: 1,
+              height: 1,
+            },
+          );
+          expectWebGPUPixels(pixels, [255, 0, 0, 255]);
+        } finally {
+          framebuffer?.destroy();
+        }
 
-          return pollToPromise(function () {
-            return imagery.state === ImageryState.READY;
-          }).then(function () {
-            expect(imagery.texture).toBeDefined();
-            expect(imagery.texture.sampler).toBeDefined();
-            expect(imagery.texture.sampler.minificationFilter).toEqual(
-              TextureMinificationFilter.LINEAR_MIPMAP_LINEAR,
-            );
-            expect(imagery.texture.sampler.magnificationFilter).toEqual(
-              TextureMinificationFilter.LINEAR,
-            );
-            expect(textureBeforeReprojection).not.toEqual(imagery.texture);
-            imagery.releaseReference();
-          });
-        });
-      });
+        expect(imagery.state).toBe(ImageryState.READY);
+        expect(imagery.texture.sampler.minificationFilter).toBe(
+          TextureMinificationFilter.LINEAR_MIPMAP_LINEAR,
+        );
+        expect(imagery.texture.sampler.magnificationFilter).toBe(
+          TextureMagnificationFilter.LINEAR,
+        );
+        expect(imagery.texture).not.toBe(textureBeforeReprojection);
+      } finally {
+        imagery.releaseReference();
+      }
     });
 
     it("does not reproject web mercator images when not necessary", async function () {
@@ -343,7 +368,9 @@ describe(
 
             layer._reprojectTexture(scene.frameState, imagery, true);
             layer.queueReprojectionCommands(scene.frameState);
+            scene.context.beginFrame();
             scene.frameState.commandList[0].execute(computeEngine);
+            scene.context.endFrame();
 
             return pollToPromise(function () {
               return imagery.state === ImageryState.READY;

@@ -1,4 +1,4 @@
-import { Cartesian3, Matrix4, clone } from "@cesium/core";
+import { Cartesian2, Cartesian3, Matrix4, clone } from "@cesium/core";
 import {
   Cesium3DTilesVoxelProvider,
   CustomShader,
@@ -7,7 +7,11 @@ import {
   VoxelEllipsoidShape,
   VoxelPrimitive,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  readWebGPUScenePixels,
+  withWebGPUValidation,
+} from "../../../../Specs/webgpu.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 
 describe(
@@ -17,7 +21,7 @@ describe(
     let provider;
 
     beforeEach(async function () {
-      scene = createScene();
+      scene = await createWebGPUScene();
 
       const camera = scene.camera;
       camera.position = Cartesian3.fromElements(-10, -10, -10);
@@ -30,7 +34,7 @@ describe(
     });
 
     afterEach(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     it("constructs a primitive", function () {
@@ -70,6 +74,55 @@ describe(
         return primitive._traversal._initialTilesLoaded;
       });
       expect(spyUpdate.calls.count()).toEqual(1);
+    });
+
+    it("renders and picks a voxel from the procedural provider", async function () {
+      const primitive = scene.primitives.add(new VoxelPrimitive());
+      await withWebGPUValidation(scene.context, async () => {
+        await pollToPromise(() => {
+          scene.renderForSpecs();
+          return primitive._drawCommand !== undefined;
+        });
+      });
+      const rgba = await readWebGPUScenePixels(scene);
+      expect(rgba[0]).toBeGreaterThan(0);
+      const picked = await scene.pickAsync(Cartesian2.ZERO);
+      expect(picked?.primitive).toBe(primitive);
+      expect(await scene.pickVoxel(Cartesian2.ZERO)).toBeDefined();
+    });
+
+    it("renders and picks cylindrical voxels", async function () {
+      const provider = await Cesium3DTilesVoxelProvider.fromUrl(
+        "./Data/Cesium3DTiles/Voxel/VoxelCylinder3DTiles/tileset.json",
+      );
+      const primitive = scene.primitives.add(new VoxelPrimitive({ provider }));
+      await withWebGPUValidation(scene.context, async () => {
+        await pollToPromise(() => {
+          scene.renderForSpecs();
+          return primitive._drawCommand !== undefined;
+        });
+      });
+      expect(await readWebGPUScenePixels(scene)).not.toEqual(
+        new Uint8Array([0, 0, 0, 255]),
+      );
+      expect(await scene.pickVoxel(Cartesian2.ZERO)).toBeDefined();
+    });
+
+    it("renders and picks ellipsoid voxels", async function () {
+      scene.camera.setView({
+        destination: Cartesian3.fromRadians(0.5, 0.5, 1000000.0),
+      });
+      const primitive = scene.primitives.add(new VoxelPrimitive({ provider }));
+      await withWebGPUValidation(scene.context, async () => {
+        await pollToPromise(() => {
+          scene.renderForSpecs();
+          return primitive._drawCommand !== undefined;
+        });
+      });
+      expect(await readWebGPUScenePixels(scene)).not.toEqual(
+        new Uint8Array([0, 0, 0, 255]),
+      );
+      expect(await scene.pickVoxel(Cartesian2.ZERO)).toBeDefined();
     });
 
     it("initial tiles loaded and all tiles loaded events are raised", async function () {
@@ -401,10 +454,10 @@ describe(
         defaultShader.fragmentShaderText,
       );
       const modifiedShader = new CustomShader({
-        fragmentShaderText: `void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+        fragmentShaderText: `fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
 {
-    material.diffuse = vec3(1.0, 1.0, 0.0);
-    material.alpha = 0.8;
+    (*material).diffuse = vec3f(1.0, 1.0, 0.0);
+    (*material).alpha = 0.8;
 }`,
       });
       primitive.customShader = modifiedShader;

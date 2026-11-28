@@ -1,1139 +1,583 @@
+import MipmapHint from "./MipmapHint.js";
+import Sampler from "./Sampler.js";
 import {
   Cartesian2,
-  Check,
   Color,
   DeveloperError,
-  Frozen,
-  Math as CesiumMath,
   PixelDatatype,
   PixelFormat,
   createGuid,
-  defined,
-  destroyObject,
 } from "@cesium/core";
-import ContextLimits from "./ContextLimits.js";
-import MipmapHint from "./MipmapHint.js";
-import Sampler from "./Sampler.js";
-import TextureMagnificationFilter from "./TextureMagnificationFilter.js";
-import TextureMinificationFilter from "./TextureMinificationFilter.js";
 
-/**
- * @typedef {object} Texture.ConstructorOptions
- *
- * @property {Context} context
- * @property {object} [source] The source for texel values to be loaded into the texture. A {@link ImageData}, {@link HTMLImageElement}, {@link HTMLCanvasElement},
- *                        {@link HTMLVideoElement}, {@link OffscreenCanvas}, or {@link ImageBitmap},
- *                        or an object with width, height, and arrayBufferView properties.
- * @property {PixelFormat} [pixelFormat=PixelFormat.RGBA] The format of each pixel, i.e., the number of components it has and what they represent.
- * @property {PixelDatatype} [pixelDatatype=PixelDatatype.UNSIGNED_BYTE] The data type of each pixel.
- * @property {boolean} [flipY=true] If true, the source values will be read as if the y-axis is inverted (y=0 at the top).
- * @property {boolean} [skipColorSpaceConversion=false] If true, color space conversions will be skipped when reading the texel values.
- * @property {Sampler} [sampler] Information about how to sample the texture.
- * @property {number} [width] The pixel width of the texture. If not supplied, must be available from the source.
- * @property {number} [height] The pixel height of the texture. If not supplied, must be available from the source.
- * @property {boolean} [preMultiplyAlpha] If true, the alpha channel will be multiplied into the other channels.
- * @property {string} [id] A unique identifier for the texture. If this is not given, then a GUID will be created.
- *
- * @private
- */
+const sampleTypes = new WeakMap();
 
-/**
- * A wrapper for a {@link https://developer.mozilla.org/en-US/docs/Web/API/WebGLTexture|WebGLTexture}
- * to abstract away the verbose GL calls associated with setting up a texture.
- *
- * @alias Texture
- * @constructor
- *
- * @param {Texture.ConstructorOptions} options
- * @private
- */
-function Texture(options) {
-  options = options ?? Frozen.EMPTY_OBJECT;
+const integerFormatChannels = {
+  [PixelFormat.RED_INTEGER]: "r",
+  [PixelFormat.RG_INTEGER]: "rg",
+  [PixelFormat.RGB_INTEGER]: "rgba",
+  [PixelFormat.RGBA_INTEGER]: "rgba",
+};
 
-  //>>includeStart('debug', pragmas.debug);
-  Check.defined("options.context", options.context);
-  //>>includeEnd('debug');
+const integerFormatTypes = {
+  [PixelDatatype.UNSIGNED_BYTE]: "8uint",
+  [PixelDatatype.UNSIGNED_SHORT]: "16uint",
+  [PixelDatatype.UNSIGNED_INT]: "32uint",
+};
 
-  const {
-    context,
-    source,
-    pixelFormat = PixelFormat.RGBA,
-    pixelDatatype = PixelDatatype.UNSIGNED_BYTE,
-    flipY = true,
-    skipColorSpaceConversion = false,
-    sampler = new Sampler(),
-  } = options;
+const compressedFormats = {
+  [PixelFormat.RGB_DXT1]: ["bc1-rgba-unorm", "texture-compression-bc", 8],
+  [PixelFormat.RGBA_DXT1]: ["bc1-rgba-unorm", "texture-compression-bc", 8],
+  [PixelFormat.RGBA_DXT3]: ["bc2-rgba-unorm", "texture-compression-bc", 16],
+  [PixelFormat.RGBA_DXT5]: ["bc3-rgba-unorm", "texture-compression-bc", 16],
+  [PixelFormat.RGBA_BC7]: ["bc7-rgba-unorm", "texture-compression-bc", 16],
+  [PixelFormat.RGB_ETC1]: ["etc2-rgb8unorm", "texture-compression-etc2", 8],
+  [PixelFormat.RGB8_ETC2]: ["etc2-rgb8unorm", "texture-compression-etc2", 8],
+  [PixelFormat.RGBA8_ETC2_EAC]: [
+    "etc2-rgba8unorm",
+    "texture-compression-etc2",
+    16,
+  ],
+  [PixelFormat.RGBA_ASTC]: ["astc-4x4-unorm", "texture-compression-astc", 16],
+};
 
-  let { width, height } = options;
-  if (defined(source)) {
-    // Make sure we are using the element's intrinsic width and height where available
-    if (!defined(width)) {
-      width = source.videoWidth ?? source.naturalWidth ?? source.width;
-    }
-    if (!defined(height)) {
-      height = source.videoHeight ?? source.naturalHeight ?? source.height;
+const legacyChannelCounts = {
+  [PixelFormat.ALPHA]: 1,
+  [PixelFormat.LUMINANCE]: 1,
+  [PixelFormat.LUMINANCE_ALPHA]: 2,
+};
+
+export function getTextureFormat(pixelFormat, pixelDatatype) {
+  const compressed = compressedFormats[pixelFormat];
+  if (compressed !== undefined) {
+    return compressed[0];
+  }
+  const integerChannels = integerFormatChannels[pixelFormat];
+  const integerType = integerFormatTypes[pixelDatatype];
+  if (integerChannels !== undefined && integerType !== undefined) {
+    return integerChannels + integerType;
+  }
+  if (pixelFormat === PixelFormat.RED || pixelFormat === PixelFormat.RG) {
+    const prefix = pixelFormat === PixelFormat.RED ? "r" : "rg";
+    switch (pixelDatatype) {
+      case PixelDatatype.UNSIGNED_BYTE:
+        return `${prefix}8unorm`;
+      case PixelDatatype.HALF_FLOAT:
+        return `${prefix}16float`;
+      case PixelDatatype.FLOAT:
+        return `${prefix}32float`;
     }
   }
-
-  // Use premultiplied alpha for opaque textures should perform better on Chrome:
-  // http://media.tojicode.com/webglCamp4/#20
-  const preMultiplyAlpha =
-    options.preMultiplyAlpha ||
-    pixelFormat === PixelFormat.RGB ||
-    pixelFormat === PixelFormat.LUMINANCE;
-
-  const internalFormat = PixelFormat.toInternalFormat(
-    pixelFormat,
-    pixelDatatype,
-    context.webgl2,
-  );
-
-  const isCompressed = PixelFormat.isCompressedFormat(internalFormat);
-
-  //>>includeStart('debug', pragmas.debug);
-  if (!defined(width) || !defined(height)) {
-    throw new DeveloperError(
-      "options requires a source field to create an initialized texture or width and height fields to create a blank texture.",
-    );
+  if (pixelFormat === PixelFormat.RGBA || pixelFormat === PixelFormat.RGB) {
+    switch (pixelDatatype) {
+      case PixelDatatype.UNSIGNED_BYTE:
+        return "rgba8unorm";
+      case PixelDatatype.HALF_FLOAT:
+        return "rgba16float";
+      case PixelDatatype.FLOAT:
+        return "rgba32float";
+    }
   }
-
-  Check.typeOf.number.greaterThan("width", width, 0);
-
-  if (width > ContextLimits.maximumTextureSize) {
-    throw new DeveloperError(
-      `Width must be less than or equal to the maximum texture size (${ContextLimits.maximumTextureSize}).  Check maximumTextureSize.`,
-    );
-  }
-
-  Check.typeOf.number.greaterThan("height", height, 0);
-
-  if (height > ContextLimits.maximumTextureSize) {
-    throw new DeveloperError(
-      `Height must be less than or equal to the maximum texture size (${ContextLimits.maximumTextureSize}).  Check maximumTextureSize.`,
-    );
-  }
-
-  if (!PixelFormat.validate(pixelFormat)) {
-    throw new DeveloperError("Invalid options.pixelFormat.");
-  }
-
-  if (!isCompressed && !PixelDatatype.validate(pixelDatatype)) {
-    throw new DeveloperError("Invalid options.pixelDatatype.");
-  }
-
   if (
-    pixelFormat === PixelFormat.DEPTH_COMPONENT &&
-    pixelDatatype !== PixelDatatype.UNSIGNED_SHORT &&
-    pixelDatatype !== PixelDatatype.UNSIGNED_INT
+    legacyChannelCounts[pixelFormat] !== undefined &&
+    pixelDatatype === PixelDatatype.UNSIGNED_BYTE
   ) {
-    throw new DeveloperError(
-      "When options.pixelFormat is DEPTH_COMPONENT, options.pixelDatatype must be UNSIGNED_SHORT or UNSIGNED_INT.",
-    );
+    return "rgba8unorm";
   }
-
+  if (pixelFormat === PixelFormat.DEPTH_COMPONENT) {
+    if (pixelDatatype === PixelDatatype.UNSIGNED_SHORT) {
+      return "depth16unorm";
+    }
+    if (pixelDatatype === PixelDatatype.UNSIGNED_INT) {
+      return "depth32float";
+    }
+  }
   if (
     pixelFormat === PixelFormat.DEPTH_STENCIL &&
-    pixelDatatype !== PixelDatatype.UNSIGNED_INT_24_8
+    pixelDatatype === PixelDatatype.UNSIGNED_INT_24_8
   ) {
-    throw new DeveloperError(
-      "When options.pixelFormat is DEPTH_STENCIL, options.pixelDatatype must be UNSIGNED_INT_24_8.",
-    );
+    return "depth24plus-stencil8";
   }
+  throw new DeveloperError(
+    "Pixel format and datatype do not have a WebGPU mapping.",
+  );
+}
 
-  if (pixelDatatype === PixelDatatype.FLOAT && !context.floatingPointTexture) {
-    throw new DeveloperError(
-      "When options.pixelDatatype is FLOAT, this WebGL implementation must support the OES_texture_float extension.  Check context.floatingPointTexture.",
-    );
-  }
+export const bytesPerPixel = {
+  r8unorm: 1,
+  rg8unorm: 2,
+  r16float: 2,
+  rg16float: 4,
+  r32float: 4,
+  rg32float: 8,
+  rgba8unorm: 4,
+  bgra8unorm: 4,
+  rgba16float: 8,
+  rgba32float: 16,
+  r8uint: 1,
+  rg8uint: 2,
+  rgba8uint: 4,
+  r16uint: 2,
+  rg16uint: 4,
+  rgba16uint: 8,
+  r32uint: 4,
+  rg32uint: 8,
+  rgba32uint: 16,
+  rgba32sint: 16,
+};
 
-  if (
-    pixelDatatype === PixelDatatype.HALF_FLOAT &&
-    !context.halfFloatingPointTexture
-  ) {
-    throw new DeveloperError(
-      "When options.pixelDatatype is HALF_FLOAT, this WebGL implementation must support the OES_texture_half_float extension. Check context.halfFloatingPointTexture.",
-    );
-  }
-
-  if (PixelFormat.isDepthFormat(pixelFormat)) {
-    if (defined(source)) {
+/**
+ * A WebGPU texture and its default view.
+ * @private
+ */
+class Texture {
+  constructor(options = {}) {
+    const { context, source } = options;
+    if (context?.device === undefined) {
       throw new DeveloperError(
-        "When options.pixelFormat is DEPTH_COMPONENT or DEPTH_STENCIL, source cannot be provided.",
+        "A WebGPU context is required to create a texture.",
       );
     }
-
-    if (!context.depthTexture) {
-      throw new DeveloperError(
-        "When options.pixelFormat is DEPTH_COMPONENT or DEPTH_STENCIL, this WebGL implementation must support WEBGL_depth_texture.  Check context.depthTexture.",
-      );
-    }
-  }
-
-  if (isCompressed) {
-    if (!defined(source) || !defined(source.arrayBufferView)) {
-      throw new DeveloperError(
-        "When options.pixelFormat is compressed, options.source.arrayBufferView must be defined.",
-      );
-    }
-
-    if (PixelFormat.isDXTFormat(internalFormat) && !context.s3tc) {
-      throw new DeveloperError(
-        "When options.pixelFormat is S3TC compressed, this WebGL implementation must support the WEBGL_compressed_texture_s3tc extension. Check context.s3tc.",
-      );
-    } else if (PixelFormat.isPVRTCFormat(internalFormat) && !context.pvrtc) {
-      throw new DeveloperError(
-        "When options.pixelFormat is PVRTC compressed, this WebGL implementation must support the WEBGL_compressed_texture_pvrtc extension. Check context.pvrtc.",
-      );
-    } else if (PixelFormat.isASTCFormat(internalFormat) && !context.astc) {
-      throw new DeveloperError(
-        "When options.pixelFormat is ASTC compressed, this WebGL implementation must support the WEBGL_compressed_texture_astc extension. Check context.astc.",
-      );
-    } else if (PixelFormat.isETC2Format(internalFormat) && !context.etc) {
-      throw new DeveloperError(
-        "When options.pixelFormat is ETC2 compressed, this WebGL implementation must support the WEBGL_compressed_texture_etc extension. Check context.etc.",
-      );
-    } else if (PixelFormat.isETC1Format(internalFormat) && !context.etc1) {
-      throw new DeveloperError(
-        "When options.pixelFormat is ETC1 compressed, this WebGL implementation must support the WEBGL_compressed_texture_etc1 extension. Check context.etc1.",
-      );
-    } else if (PixelFormat.isBC7Format(internalFormat) && !context.bc7) {
-      throw new DeveloperError(
-        "When options.pixelFormat is BC7 compressed, this WebGL implementation must support the EXT_texture_compression_bptc extension. Check context.bc7.",
-      );
-    }
-
+    this._device = context.device;
+    this._id = options.id ?? createGuid();
+    this.width =
+      options.width ??
+      source?.videoWidth ??
+      source?.naturalWidth ??
+      source?.width;
+    this.height =
+      options.height ??
+      source?.videoHeight ??
+      source?.naturalHeight ??
+      source?.height;
+    this.dimensions = new Cartesian2(this.width, this.height);
+    this.pixelFormat = options.pixelFormat ?? PixelFormat.RGBA;
+    this.pixelDatatype = options.pixelDatatype ?? PixelDatatype.UNSIGNED_BYTE;
+    this.format =
+      options.format ?? getTextureFormat(this.pixelFormat, this.pixelDatatype);
+    this.sampleCount = options.sampleCount ?? 1;
+    this.sampler = options.sampler ?? Sampler.DEFAULT;
+    this.flipY = options.flipY ?? true;
+    this.preMultiplyAlpha = options.preMultiplyAlpha ?? false;
     if (
-      PixelFormat.compressedTextureSizeInBytes(
-        internalFormat,
+      !Number.isSafeInteger(this.width) ||
+      this.width <= 0 ||
+      !Number.isSafeInteger(this.height) ||
+      this.height <= 0
+    ) {
+      throw new DeveloperError("Texture dimensions must be positive integers.");
+    }
+
+    const maxDimension = this._device.limits.maxTextureDimension2D;
+    if (this.width > maxDimension || this.height > maxDimension) {
+      throw new DeveloperError(
+        "Texture dimensions exceed the WebGPU device limit.",
+      );
+    }
+
+    if (source !== undefined && this.format.startsWith("depth")) {
+      throw new DeveloperError(
+        "Depth textures cannot be created with an upload source.",
+      );
+    }
+
+    this._compressed = compressedFormats[this.pixelFormat];
+    let usage;
+    if (this._compressed !== undefined) {
+      if (source?.arrayBufferView === undefined) {
+        throw new DeveloperError(
+          "Compressed textures require an array buffer source.",
+        );
+      }
+      const [, feature] = this._compressed;
+      if (!this._device.features.has(feature)) {
+        throw new DeveloperError(
+          "The WebGPU device does not support this compressed texture format.",
+        );
+      }
+      if (
+        this.width % 4 !== 0 ||
+        this.height % 4 !== 0 ||
+        this.sampleCount !== 1
+      ) {
+        throw new DeveloperError(
+          "Compressed textures require whole 4×4 blocks and a single sample.",
+        );
+      }
+      usage =
+        options.usage ??
+        GPUTextureUsage.TEXTURE_BINDING |
+          GPUTextureUsage.COPY_DST |
+          GPUTextureUsage.COPY_SRC;
+    } else {
+      usage =
+        options.usage ??
+        GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT;
+      if (this.sampleCount === 1 && !this.format.startsWith("depth")) {
+        usage |= GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST;
+      }
+    }
+    this._context = context;
+    this.layers = options.layers ?? 1;
+    this._generatedMipLevelCount =
+      options.mipLevelCount ??
+      (this._compressed === undefined &&
+      this.sampleCount === 1 &&
+      bytesPerPixel[this.format] !== undefined &&
+      !this.format.endsWith("uint") &&
+      !this.format.endsWith("sint")
+        ? Math.floor(Math.log2(Math.max(this.width, this.height))) + 1
+        : 1);
+    this._textureDescriptor = {
+      size: [this.width, this.height, this.layers],
+      format: this.format,
+      sampleCount: this.sampleCount,
+      usage,
+    };
+    this._viewDescriptor = { dimension: options.viewDimension };
+    if (this.format.startsWith("depth") && this.format.includes("stencil")) {
+      this._viewDescriptor.aspect = "depth-only";
+    }
+    this._allocateTexture(
+      options.mipLevelCount ?? 1 + (source?.mipLevels?.length ?? 0),
+    );
+
+    if (source !== undefined) {
+      try {
+        this.copyFrom({ source });
+        for (const [index, arrayBufferView] of (
+          source.mipLevels ?? []
+        ).entries()) {
+          this.copyFrom({ source: { arrayBufferView }, mipLevel: index + 1 });
+        }
+      } catch (error) {
+        this.gpuTexture.destroy();
+        this.gpuTexture = undefined;
+        throw error;
+      }
+    }
+  }
+
+  static create(options) {
+    return new Texture(options);
+  }
+
+  static fromFramebuffer(options = {}) {
+    const { context } = options;
+    if (context === undefined) {
+      throw new DeveloperError(
+        "A WebGPU context is required to copy the framebuffer.",
+      );
+    }
+    const {
+      framebuffer,
+      framebufferXOffset = 0,
+      framebufferYOffset = 0,
+      pixelFormat = PixelFormat.RGB,
+      width = framebuffer?.width ?? context.drawingBufferWidth,
+      height = framebuffer?.height ?? context.drawingBufferHeight,
+    } = options;
+    if (pixelFormat !== PixelFormat.RGB && pixelFormat !== PixelFormat.RGBA) {
+      throw new DeveloperError(
+        "Framebuffer copy requires an RGB or RGBA texture.",
+      );
+    }
+    const texture = new Texture({ context, width, height, pixelFormat });
+    try {
+      texture.copyFromFramebuffer(
+        0,
+        0,
+        framebufferXOffset,
+        framebufferYOffset,
         width,
         height,
-      ) !== source.arrayBufferView.byteLength
+        framebuffer,
+      );
+      return texture;
+    } catch (error) {
+      texture.destroy();
+      throw error;
+    }
+  }
+
+  get id() {
+    return this._id;
+  }
+
+  static getSampleType(view) {
+    return sampleTypes.get(view);
+  }
+
+  _allocateTexture(mipLevelCount) {
+    this.mipLevelCount = mipLevelCount;
+    this.gpuTexture = this._device.createTexture({
+      ...this._textureDescriptor,
+      mipLevelCount,
+    });
+    this.view = this.gpuTexture.createView(this._viewDescriptor);
+    if (
+      /^(r|rg|rgba)32float$/.test(this.format) &&
+      !this._device.features.has("float32-filterable")
+    ) {
+      sampleTypes.set(this.view, "unfilterable-float");
+    }
+    this.attachmentView =
+      this.layers === 1 && this._compressed === undefined
+        ? this.gpuTexture.createView({ mipLevelCount: 1 })
+        : undefined;
+  }
+
+  _expandMipLevels(mipLevelCount) {
+    if (this.mipLevelCount >= mipLevelCount) {
+      return;
+    }
+    const context = this._context;
+    const baseTexture = this.gpuTexture;
+    this._allocateTexture(mipLevelCount);
+    context.copyTexture(
+      { texture: baseTexture },
+      { texture: this.gpuTexture },
+      [this.width, this.height, this.layers],
+    );
+    context.destroyAfterFrame(baseTexture);
+  }
+
+  get sizeInBytes() {
+    const pixelSize =
+      bytesPerPixel[this.format] ?? (this.format === "depth16unorm" ? 2 : 4);
+    let total = 0;
+    for (let level = 0; level < this.mipLevelCount; level++) {
+      const width = Math.max(1, this.width >> level);
+      const height = Math.max(1, this.height >> level);
+      const levelSize =
+        this._compressed === undefined
+          ? width * height * pixelSize
+          : PixelFormat.compressedTextureSizeInBytes(
+              this.pixelFormat,
+              width,
+              height,
+            );
+      total += levelSize * this.layers * this.sampleCount;
+    }
+    return total;
+  }
+
+  get gpuSampler() {
+    const formatRequiresFeature = /^(r|rg|rgba)32float$/.test(this.format);
+    const sampler =
+      formatRequiresFeature && !this._device.features.has("float32-filterable")
+        ? Sampler.NEAREST
+        : this.sampler;
+    return sampler.getGpuSampler(this._device);
+  }
+
+  copyFrom({ source, xOffset = 0, yOffset = 0, layer = 0, mipLevel = 0 } = {}) {
+    if (source === undefined || source === null) {
+      throw new DeveloperError("A texture upload source is required.");
+    }
+    if (this.format.startsWith("depth")) {
+      throw new DeveloperError("Depth textures cannot be written by copyFrom.");
+    }
+    const mipWidth = Math.max(1, this.width >> mipLevel);
+    const mipHeight = Math.max(1, this.height >> mipLevel);
+    const width =
+      source.videoWidth ??
+      source.naturalWidth ??
+      source.width ??
+      (source.arrayBufferView === undefined ? undefined : mipWidth);
+    const height =
+      source.videoHeight ??
+      source.naturalHeight ??
+      source.height ??
+      (source.arrayBufferView === undefined ? undefined : mipHeight);
+    if (
+      ![xOffset, yOffset, width, height, layer, mipLevel].every(
+        Number.isSafeInteger,
+      ) ||
+      xOffset < 0 ||
+      yOffset < 0 ||
+      width < 1 ||
+      height < 1 ||
+      xOffset + width > mipWidth ||
+      yOffset + height > mipHeight ||
+      layer < 0 ||
+      layer >= this.layers ||
+      mipLevel < 0 ||
+      mipLevel >= this.mipLevelCount
     ) {
       throw new DeveloperError(
-        "The byte length of the array buffer is invalid for the compressed texture with the given width and height.",
+        "Texture upload is outside the target subresource.",
       );
     }
-  }
-  //>>includeEnd('debug');
-
-  const gl = context._gl;
-
-  const sizeInBytes = isCompressed
-    ? PixelFormat.compressedTextureSizeInBytes(pixelFormat, width, height)
-    : PixelFormat.textureSizeInBytes(pixelFormat, pixelDatatype, width, height);
-
-  this._id = options.id ?? createGuid();
-  this._context = context;
-  this._textureFilterAnisotropic = context._textureFilterAnisotropic;
-  this._textureTarget = gl.TEXTURE_2D;
-  this._texture = gl.createTexture();
-  this._internalFormat = internalFormat;
-  this._pixelFormat = pixelFormat;
-  this._pixelDatatype = pixelDatatype;
-  this._width = width;
-  this._height = height;
-  this._dimensions = new Cartesian2(width, height);
-  this._hasMipmap = false;
-  this._sizeInBytes = sizeInBytes;
-  this._preMultiplyAlpha = preMultiplyAlpha;
-  this._flipY = flipY;
-  this._initialized = false;
-  this._sampler = undefined;
-
-  this._sampler = sampler;
-  setupSampler(this, sampler);
-
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(this._textureTarget, this._texture);
-
-  if (defined(source)) {
-    if (skipColorSpaceConversion) {
-      gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-    } else {
-      gl.pixelStorei(
-        gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,
-        gl.BROWSER_DEFAULT_WEBGL,
-      );
-    }
-    if (defined(source.arrayBufferView)) {
-      const isCompressed = PixelFormat.isCompressedFormat(internalFormat);
-      if (isCompressed) {
-        loadCompressedBufferSource(this, source);
-      } else {
-        loadBufferSource(this, source);
+    const destination = {
+      texture: this.gpuTexture,
+      origin: [xOffset, mipHeight - yOffset - height, layer],
+      mipLevel,
+    };
+    if (this._compressed !== undefined) {
+      const blockSize = this._compressed[2];
+      const blocksWide = Math.ceil(width / 4);
+      const blocksHigh = Math.ceil(height / 4);
+      const bytesPerRow = blocksWide * blockSize;
+      if (
+        xOffset !== 0 ||
+        yOffset !== 0 ||
+        width !== mipWidth ||
+        height !== mipHeight ||
+        source.arrayBufferView?.byteLength !== bytesPerRow * blocksHigh
+      ) {
+        throw new DeveloperError(
+          "Compressed texture uploads must cover a complete mip level.",
+        );
       }
-    } else if (defined(source.framebuffer)) {
-      loadFramebufferSource(this, source);
-    } else {
-      loadImageSource(this, source);
-    }
-    this._initialized = true;
-  } else {
-    loadNull(this);
-  }
-
-  gl.bindTexture(this._textureTarget, null);
-}
-
-/**
- * Load compressed texel data from a buffer into a texture.
- *
- * @param {Texture} texture The texture to which texel values will be loaded.
- * @param {object} source The source for texel values to be loaded into the texture.
- *
- * @private
- */
-function loadCompressedBufferSource(texture, source) {
-  const context = texture._context;
-  const gl = context._gl;
-  const textureTarget = texture._textureTarget;
-  const internalFormat = texture._internalFormat;
-
-  const { width, height } = texture;
-
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-
-  gl.compressedTexImage2D(
-    textureTarget,
-    0,
-    internalFormat,
-    width,
-    height,
-    0,
-    source.arrayBufferView,
-  );
-
-  if (defined(source.mipLevels)) {
-    let mipWidth = width;
-    let mipHeight = height;
-    for (let i = 0; i < source.mipLevels.length; ++i) {
-      mipWidth = nextMipSize(mipWidth);
-      mipHeight = nextMipSize(mipHeight);
-      gl.compressedTexImage2D(
-        textureTarget,
-        i + 1,
-        internalFormat,
-        mipWidth,
-        mipHeight,
-        0,
-        source.mipLevels[i],
-      );
-    }
-  }
-}
-
-/**
- * Load texel data from a buffer into a texture.
- *
- * @param {Texture} texture The texture to which texel values will be loaded.
- * @param {object} source The source for texel values to be loaded into the texture.
- *
- * @private
- */
-function loadBufferSource(texture, source) {
-  const context = texture._context;
-  const gl = context._gl;
-  const textureTarget = texture._textureTarget;
-  const internalFormat = texture._internalFormat;
-
-  const { width, height, pixelFormat, pixelDatatype, flipY } = texture;
-
-  const unpackAlignment = PixelFormat.alignmentInBytes(
-    pixelFormat,
-    pixelDatatype,
-    width,
-  );
-
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, unpackAlignment);
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-
-  let { arrayBufferView } = source;
-  if (flipY) {
-    arrayBufferView = PixelFormat.flipY(
-      arrayBufferView,
-      pixelFormat,
-      pixelDatatype,
-      width,
-      height,
-    );
-  }
-  gl.texImage2D(
-    textureTarget,
-    0,
-    internalFormat,
-    width,
-    height,
-    0,
-    pixelFormat,
-    PixelDatatype.toWebGLConstant(pixelDatatype, context.webgl2),
-    arrayBufferView,
-  );
-
-  if (defined(source.mipLevels)) {
-    let mipWidth = width;
-    let mipHeight = height;
-    for (let i = 0; i < source.mipLevels.length; ++i) {
-      mipWidth = nextMipSize(mipWidth);
-      mipHeight = nextMipSize(mipHeight);
-      gl.texImage2D(
-        textureTarget,
-        i + 1,
-        internalFormat,
-        mipWidth,
-        mipHeight,
-        0,
-        pixelFormat,
-        PixelDatatype.toWebGLConstant(pixelDatatype, context.webgl2),
-        source.mipLevels[i],
-      );
-    }
-  }
-}
-
-/**
- * Load texel data from a buffer into part of a texture
- *
- * @param {Texture} texture The texture to which texel values will be loaded.
- * @param {TypedArray} arrayBufferView The texel values to be loaded into the texture.
- * @param {number} xOffset The texel x coordinate of the lower left corner of the subregion of the texture to be updated.
- * @param {number} yOffset The texel y coordinate of the lower left corner of the subregion of the texture to be updated.
- * @param {number} width The width of the source data, in pixels.
- * @param {number} height The height of the source data, in pixels.
- *
- * @private
- */
-function loadPartialBufferSource(
-  texture,
-  arrayBufferView,
-  xOffset,
-  yOffset,
-  width,
-  height,
-) {
-  const context = texture._context;
-  const gl = context._gl;
-
-  const { pixelFormat, pixelDatatype } = texture;
-
-  const unpackAlignment = PixelFormat.alignmentInBytes(
-    pixelFormat,
-    pixelDatatype,
-    width,
-  );
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, unpackAlignment);
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-
-  if (texture.flipY) {
-    arrayBufferView = PixelFormat.flipY(
-      arrayBufferView,
-      pixelFormat,
-      pixelDatatype,
-      width,
-      height,
-    );
-  }
-  gl.texSubImage2D(
-    texture._textureTarget,
-    0,
-    xOffset,
-    yOffset,
-    width,
-    height,
-    pixelFormat,
-    PixelDatatype.toWebGLConstant(pixelDatatype, context.webgl2),
-    arrayBufferView,
-  );
-}
-
-/**
- * Load texel data from a framebuffer into a texture.
- *
- * @param {Texture} texture The texture to which texel values will be loaded.
- * @param {object} source The source for texel values to be loaded into the texture.
- *
- * @private
- */
-function loadFramebufferSource(texture, source) {
-  const context = texture._context;
-  const gl = context._gl;
-
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-
-  if (source.framebuffer !== context.defaultFramebuffer) {
-    source.framebuffer._bind();
-  }
-
-  gl.copyTexImage2D(
-    texture._textureTarget,
-    0,
-    texture._internalFormat,
-    source.xOffset,
-    source.yOffset,
-    texture.width,
-    texture.height,
-    0,
-  );
-
-  if (source.framebuffer !== context.defaultFramebuffer) {
-    source.framebuffer._unBind();
-  }
-}
-
-/**
- * Load texel data from an Image into a texture.
- *
- * @param {Texture} texture The texture to which texel values will be loaded.
- * @param {ImageData|HTMLImageElement|HTMLCanvasElement|HTMLVideoElement|OffscreenCanvas|ImageBitmap} source The source for texel values to be loaded into the texture.
- *
- * @private
- */
-function loadImageSource(texture, source) {
-  const context = texture._context;
-  const gl = context._gl;
-
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, texture.preMultiplyAlpha);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, texture.flipY);
-
-  gl.texImage2D(
-    texture._textureTarget,
-    0,
-    texture._internalFormat,
-    texture.pixelFormat,
-    PixelDatatype.toWebGLConstant(texture.pixelDatatype, context.webgl2),
-    source,
-  );
-}
-
-/**
- * Load texel data from an Image into part of a texture
- *
- * @param {Texture} texture The texture to which texel values will be loaded.
- * @param {ImageData|HTMLImageElement|HTMLCanvasElement|HTMLVideoElement} source The source for texel values to be loaded into the texture.
- * @param {number} xOffset The texel x coordinate of the lower left corner of the subregion of the texture to be updated.
- * @param {number} yOffset The texel y coordinate of the lower left corner of the subregion of the texture to be updated.
- *
- * @private
- */
-function loadPartialImageSource(texture, source, xOffset, yOffset) {
-  const context = texture._context;
-  const gl = context._gl;
-
-  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, texture.preMultiplyAlpha);
-  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, texture.flipY);
-
-  gl.texSubImage2D(
-    texture._textureTarget,
-    0,
-    xOffset,
-    yOffset,
-    texture.pixelFormat,
-    PixelDatatype.toWebGLConstant(texture.pixelDatatype, context.webgl2),
-    source,
-  );
-}
-
-/**
- * Compute a dimension of the image for the next mip level.
- *
- * @param {number} currentSize The size of the current mip level.
- * @returns {number} The size of the next mip level.
- *
- * @private
- */
-function nextMipSize(currentSize) {
-  const nextSize = Math.floor(currentSize / 2) | 0;
-  return Math.max(nextSize, 1);
-}
-
-/**
- * Allocate a texture in GPU memory, without providing any image data.
- *
- * @param {Texture} texture The texture to be initialized with null values.
- *
- * @private
- */
-function loadNull(texture) {
-  const context = texture._context;
-
-  context._gl.texImage2D(
-    texture._textureTarget,
-    0,
-    texture._internalFormat,
-    texture._width,
-    texture._height,
-    0,
-    texture._pixelFormat,
-    PixelDatatype.toWebGLConstant(texture._pixelDatatype, context.webgl2),
-    null,
-  );
-}
-
-/**
- * This function is identical to using the Texture constructor except that it can be
- * replaced with a mock/spy in tests.
- * @ignore
- */
-Texture.create = function (options) {
-  return new Texture(options);
-};
-
-/**
- * Creates a texture, and copies a subimage of the framebuffer to it.  When called without arguments,
- * the texture is the same width and height as the framebuffer and contains its contents.
- *
- * @param {object} options Object with the following properties:
- * @param {Context} options.context The context in which the Texture gets created.
- * @param {PixelFormat} [options.pixelFormat=PixelFormat.RGB] The texture's internal pixel format.
- * @param {number} [options.framebufferXOffset=0] An offset in the x direction in the framebuffer where copying begins from.
- * @param {number} [options.framebufferYOffset=0] An offset in the y direction in the framebuffer where copying begins from.
- * @param {number} [options.width=canvas.clientWidth] The width of the texture in texels.
- * @param {number} [options.height=canvas.clientHeight] The height of the texture in texels.
- * @param {Framebuffer} [options.framebuffer=defaultFramebuffer] The framebuffer from which to create the texture.  If this
- *        parameter is not specified, the default framebuffer is used.
- * @returns {Texture} A texture with contents from the framebuffer.
- *
- * @exception {DeveloperError} Invalid pixelFormat.
- * @exception {DeveloperError} pixelFormat cannot be DEPTH_COMPONENT, DEPTH_STENCIL or a compressed format.
- * @exception {DeveloperError} framebufferXOffset must be greater than or equal to zero.
- * @exception {DeveloperError} framebufferYOffset must be greater than or equal to zero.
- * @exception {DeveloperError} framebufferXOffset + width must be less than or equal to canvas.clientWidth.
- * @exception {DeveloperError} framebufferYOffset + height must be less than or equal to canvas.clientHeight.
- *
- *
- * @example
- * // Create a texture with the contents of the framebuffer.
- * const t = Texture.fromFramebuffer({
- *     context : context
- * });
- *
- * @see Sampler
- *
- * @private
- */
-Texture.fromFramebuffer = function (options) {
-  options = options ?? Frozen.EMPTY_OBJECT;
-
-  //>>includeStart('debug', pragmas.debug);
-  Check.defined("options.context", options.context);
-  //>>includeEnd('debug');
-
-  const context = options.context;
-  const {
-    pixelFormat = PixelFormat.RGB,
-    framebufferXOffset = 0,
-    framebufferYOffset = 0,
-    width = context.drawingBufferWidth,
-    height = context.drawingBufferHeight,
-    framebuffer,
-  } = options;
-
-  //>>includeStart('debug', pragmas.debug);
-  if (!PixelFormat.validate(pixelFormat)) {
-    throw new DeveloperError("Invalid pixelFormat.");
-  }
-  if (
-    PixelFormat.isDepthFormat(pixelFormat) ||
-    PixelFormat.isCompressedFormat(pixelFormat)
-  ) {
-    throw new DeveloperError(
-      "pixelFormat cannot be DEPTH_COMPONENT, DEPTH_STENCIL or a compressed format.",
-    );
-  }
-  Check.defined("options.context", context);
-  Check.typeOf.number.greaterThanOrEquals(
-    "framebufferXOffset",
-    framebufferXOffset,
-    0,
-  );
-  Check.typeOf.number.greaterThanOrEquals(
-    "framebufferYOffset",
-    framebufferYOffset,
-    0,
-  );
-  if (framebufferXOffset + width > context.drawingBufferWidth) {
-    throw new DeveloperError(
-      "framebufferXOffset + width must be less than or equal to drawingBufferWidth",
-    );
-  }
-  if (framebufferYOffset + height > context.drawingBufferHeight) {
-    throw new DeveloperError(
-      "framebufferYOffset + height must be less than or equal to drawingBufferHeight.",
-    );
-  }
-  //>>includeEnd('debug');
-
-  const texture = new Texture({
-    context: context,
-    width: width,
-    height: height,
-    pixelFormat: pixelFormat,
-    source: {
-      framebuffer: defined(framebuffer)
-        ? framebuffer
-        : context.defaultFramebuffer,
-      xOffset: framebufferXOffset,
-      yOffset: framebufferYOffset,
-      width: width,
-      height: height,
-    },
-  });
-
-  return texture;
-};
-
-Object.defineProperties(Texture.prototype, {
-  /**
-   * A unique id for the texture
-   * @memberof Texture.prototype
-   * @type {string}
-   * @readonly
-   * @private
-   */
-  id: {
-    get: function () {
-      return this._id;
-    },
-  },
-  /**
-   * The sampler to use when sampling this texture.
-   * Create a sampler by calling {@link Sampler}.  If this
-   * parameter is not specified, a default sampler is used.  The default sampler clamps texture
-   * coordinates in both directions, uses linear filtering for both magnification and minification,
-   * and uses a maximum anisotropy of 1.0.
-   * @memberof Texture.prototype
-   * @type {Sampler}
-   * @private
-   */
-  sampler: {
-    get: function () {
-      return this._sampler;
-    },
-    set: function (sampler) {
-      setupSampler(this, sampler);
-      this._sampler = sampler;
-    },
-  },
-  pixelFormat: {
-    get: function () {
-      return this._pixelFormat;
-    },
-  },
-  pixelDatatype: {
-    get: function () {
-      return this._pixelDatatype;
-    },
-  },
-  dimensions: {
-    get: function () {
-      return this._dimensions;
-    },
-  },
-  preMultiplyAlpha: {
-    get: function () {
-      return this._preMultiplyAlpha;
-    },
-  },
-  flipY: {
-    get: function () {
-      return this._flipY;
-    },
-  },
-  width: {
-    get: function () {
-      return this._width;
-    },
-  },
-  height: {
-    get: function () {
-      return this._height;
-    },
-  },
-  sizeInBytes: {
-    get: function () {
-      if (this._hasMipmap) {
-        return Math.floor((this._sizeInBytes * 4) / 3);
-      }
-      return this._sizeInBytes;
-    },
-  },
-  _target: {
-    get: function () {
-      return this._textureTarget;
-    },
-  },
-});
-
-/**
- * Set up a sampler for use with a texture
- * @param {Texture} texture The texture to be sampled by this sampler
- * @param {Sampler} sampler Information about how to sample the texture
- * @private
- */
-function setupSampler(texture, sampler) {
-  let { minificationFilter, magnificationFilter } = sampler;
-
-  const mipmap = [
-    TextureMinificationFilter.NEAREST_MIPMAP_NEAREST,
-    TextureMinificationFilter.NEAREST_MIPMAP_LINEAR,
-    TextureMinificationFilter.LINEAR_MIPMAP_NEAREST,
-    TextureMinificationFilter.LINEAR_MIPMAP_LINEAR,
-  ].includes(minificationFilter);
-
-  const context = texture._context;
-  const pixelFormat = texture._pixelFormat;
-  const pixelDatatype = texture._pixelDatatype;
-
-  // float textures only support nearest filtering unless the linear extensions are supported
-  if (
-    (pixelDatatype === PixelDatatype.FLOAT && !context.textureFloatLinear) ||
-    (pixelDatatype === PixelDatatype.HALF_FLOAT &&
-      !context.textureHalfFloatLinear)
-  ) {
-    // override the sampler's settings
-    minificationFilter = mipmap
-      ? TextureMinificationFilter.NEAREST_MIPMAP_NEAREST
-      : TextureMinificationFilter.NEAREST;
-    magnificationFilter = TextureMagnificationFilter.NEAREST;
-  }
-
-  // WebGL 2 depth texture only support nearest filtering. See section 3.8.13 OpenGL ES 3 spec
-  if (context.webgl2) {
-    if (PixelFormat.isDepthFormat(pixelFormat)) {
-      minificationFilter = TextureMinificationFilter.NEAREST;
-      magnificationFilter = TextureMagnificationFilter.NEAREST;
-    }
-  }
-
-  const gl = context._gl;
-  const target = texture._textureTarget;
-
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(target, texture._texture);
-  gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, minificationFilter);
-  gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, magnificationFilter);
-  gl.texParameteri(target, gl.TEXTURE_WRAP_S, sampler.wrapS);
-  gl.texParameteri(target, gl.TEXTURE_WRAP_T, sampler.wrapT);
-  if (defined(texture._textureFilterAnisotropic)) {
-    gl.texParameteri(
-      target,
-      texture._textureFilterAnisotropic.TEXTURE_MAX_ANISOTROPY_EXT,
-      sampler.maximumAnisotropy,
-    );
-  }
-  gl.bindTexture(target, null);
-}
-
-/**
- * Copy new image data into this texture, from a source {@link ImageData}, {@link HTMLImageElement}, {@link HTMLCanvasElement}, or {@link HTMLVideoElement}.
- * or an object with width, height, and arrayBufferView properties.
- * @param {object} options Object with the following properties:
- * @param {object} options.source The source {@link ImageData}, {@link HTMLImageElement}, {@link HTMLCanvasElement}, {@link HTMLVideoElement},
- *                        {@link OffscreenCanvas}, or {@link ImageBitmap},
- *                        or an object with width, height, and arrayBufferView properties.
- * @param {number} [options.xOffset=0] The offset in the x direction within the texture to copy into.
- * @param {number} [options.yOffset=0] The offset in the y direction within the texture to copy into.
- * @param {boolean} [options.skipColorSpaceConversion=false] If true, any custom gamma or color profiles in the texture will be ignored.
- *
- * @exception {DeveloperError} Cannot call copyFrom when the texture pixel format is DEPTH_COMPONENT or DEPTH_STENCIL.
- * @exception {DeveloperError} Cannot call copyFrom with a compressed texture pixel format.
- * @exception {DeveloperError} xOffset must be greater than or equal to zero.
- * @exception {DeveloperError} yOffset must be greater than or equal to zero.
- * @exception {DeveloperError} xOffset + source.width must be less than or equal to width.
- * @exception {DeveloperError} yOffset + source.height must be less than or equal to height.
- * @exception {DeveloperError} This texture was destroyed, i.e., destroy() was called.
- * @private
- * @example
- * texture.copyFrom({
- *  source: {
- *   width : 1,
- *   height : 1,
- *   arrayBufferView : new Uint8Array([255, 0, 0, 255])
- *  }
- * });
- */
-Texture.prototype.copyFrom = function (options) {
-  //>>includeStart('debug', pragmas.debug);
-  Check.defined("options", options);
-  //>>includeEnd('debug');
-
-  const {
-    xOffset = 0,
-    yOffset = 0,
-    source,
-    skipColorSpaceConversion = false,
-  } = options;
-
-  //>>includeStart('debug', pragmas.debug);
-  Check.defined("options.source", source);
-  if (PixelFormat.isDepthFormat(this._pixelFormat)) {
-    throw new DeveloperError(
-      "Cannot call copyFrom when the texture pixel format is DEPTH_COMPONENT or DEPTH_STENCIL.",
-    );
-  }
-  if (PixelFormat.isCompressedFormat(this._pixelFormat)) {
-    throw new DeveloperError(
-      "Cannot call copyFrom with a compressed texture pixel format.",
-    );
-  }
-  Check.typeOf.number.greaterThanOrEquals("xOffset", xOffset, 0);
-  Check.typeOf.number.greaterThanOrEquals("yOffset", yOffset, 0);
-  Check.typeOf.number.lessThanOrEquals(
-    "xOffset + options.source.width",
-    xOffset + source.width,
-    this._width,
-  );
-  Check.typeOf.number.lessThanOrEquals(
-    "yOffset + options.source.height",
-    yOffset + source.height,
-    this._height,
-  );
-  //>>includeEnd('debug');
-
-  const context = this._context;
-  const gl = context._gl;
-  const target = this._textureTarget;
-
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(target, this._texture);
-
-  let { width, height } = source;
-
-  // Make sure we are using the element's intrinsic width and height where available
-  if (defined(source.videoWidth) && defined(source.videoHeight)) {
-    width = source.videoWidth;
-    height = source.videoHeight;
-  } else if (defined(source.naturalWidth) && defined(source.naturalHeight)) {
-    width = source.naturalWidth;
-    height = source.naturalHeight;
-  }
-
-  if (skipColorSpaceConversion) {
-    gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE);
-  } else {
-    gl.pixelStorei(
-      gl.UNPACK_COLORSPACE_CONVERSION_WEBGL,
-      gl.BROWSER_DEFAULT_WEBGL,
-    );
-  }
-
-  let uploaded = false;
-  if (!this._initialized) {
-    if (
-      xOffset === 0 &&
-      yOffset === 0 &&
-      width === this._width &&
-      height === this._height
-    ) {
-      // initialize the entire texture
-      if (defined(source.arrayBufferView)) {
-        loadBufferSource(this, source);
-      } else {
-        loadImageSource(this, source);
-      }
-      uploaded = true;
-    } else {
-      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      loadNull(this);
-    }
-    this._initialized = true;
-  }
-
-  if (!uploaded) {
-    if (defined(source.arrayBufferView)) {
-      loadPartialBufferSource(
-        this,
+      this._device.queue.writeTexture(
+        destination,
         source.arrayBufferView,
-        xOffset,
-        yOffset,
-        width,
-        height,
+        { bytesPerRow },
+        [blocksWide * 4, blocksHigh * 4],
       );
-    } else {
-      loadPartialImageSource(this, source, xOffset, yOffset);
+      return;
     }
-  }
+    if (source.arrayBufferView === undefined) {
+      this._device.queue.copyExternalImageToTexture(
+        { source, flipY: !this.flipY },
+        { ...destination, premultipliedAlpha: this.preMultiplyAlpha },
+        [width, height],
+      );
+      return;
+    }
 
-  gl.bindTexture(target, null);
-};
-
-/**
- * @param {number} [xOffset=0] The offset in the x direction within the texture to copy into.
- * @param {number} [yOffset=0] The offset in the y direction within the texture to copy into.
- * @param {number} [framebufferXOffset=0] optional
- * @param {number} [framebufferYOffset=0] optional
- * @param {number} [width=width] optional
- * @param {number} [height=height] optional
- * @private
- * @exception {DeveloperError} Cannot call copyFromFramebuffer when the texture pixel format is DEPTH_COMPONENT or DEPTH_STENCIL.
- * @exception {DeveloperError} Cannot call copyFromFramebuffer when the texture pixel data type is FLOAT.
- * @exception {DeveloperError} Cannot call copyFromFramebuffer when the texture pixel data type is HALF_FLOAT.
- * @exception {DeveloperError} Cannot call copyFrom with a compressed texture pixel format.
- * @exception {DeveloperError} This texture was destroyed, i.e., destroy() was called.
- * @exception {DeveloperError} xOffset must be greater than or equal to zero.
- * @exception {DeveloperError} yOffset must be greater than or equal to zero.
- * @exception {DeveloperError} framebufferXOffset must be greater than or equal to zero.
- * @exception {DeveloperError} framebufferYOffset must be greater than or equal to zero.
- * @exception {DeveloperError} xOffset + width must be less than or equal to width.
- * @exception {DeveloperError} yOffset + height must be less than or equal to height.
- */
-Texture.prototype.copyFromFramebuffer = function (
-  xOffset,
-  yOffset,
-  framebufferXOffset,
-  framebufferYOffset,
-  width,
-  height,
-) {
-  xOffset = xOffset ?? 0;
-  yOffset = yOffset ?? 0;
-  framebufferXOffset = framebufferXOffset ?? 0;
-  framebufferYOffset = framebufferYOffset ?? 0;
-  width = width ?? this._width;
-  height = height ?? this._height;
-
-  //>>includeStart('debug', pragmas.debug);
-  if (PixelFormat.isDepthFormat(this._pixelFormat)) {
-    throw new DeveloperError(
-      "Cannot call copyFromFramebuffer when the texture pixel format is DEPTH_COMPONENT or DEPTH_STENCIL.",
+    const expandRgb =
+      this.pixelFormat === PixelFormat.RGB ||
+      this.pixelFormat === PixelFormat.RGB_INTEGER;
+    const legacyChannels = legacyChannelCounts[this.pixelFormat];
+    const components = legacyChannels ?? (expandRgb ? 3 : 4);
+    const stride = (width * bytesPerPixel[this.format] * components) / 4;
+    if (
+      !stride ||
+      width <= 0 ||
+      height <= 0 ||
+      source.arrayBufferView.byteLength < stride * height
+    ) {
+      throw new DeveloperError(
+        "Texture source does not contain enough data for its dimensions and format.",
+      );
+    }
+    let bytes = new Uint8Array(
+      source.arrayBufferView.buffer,
+      source.arrayBufferView.byteOffset,
+      stride * height,
+    );
+    if (!this.flipY) {
+      const flipped = new Uint8Array(bytes.length);
+      for (let row = 0; row < height; row++) {
+        flipped.set(
+          bytes.subarray(row * stride, (row + 1) * stride),
+          (height - row - 1) * stride,
+        );
+      }
+      bytes = flipped;
+    }
+    if (expandRgb) {
+      const alpha =
+        this.pixelDatatype === PixelDatatype.FLOAT
+          ? [0, 0, 128, 63]
+          : this.pixelDatatype === PixelDatatype.HALF_FLOAT
+            ? [0, 60]
+            : this.pixelFormat === PixelFormat.RGB_INTEGER
+              ? [1, 0, 0, 0].slice(0, bytesPerPixel[this.format] / 4)
+              : [255];
+      const count = width * height;
+      const rgba = new Uint8Array(count * alpha.length * 4);
+      for (let i = 0; i < count; i++) {
+        const offset = i * alpha.length;
+        rgba.set(
+          bytes.subarray(offset * 3, (offset + alpha.length) * 3),
+          offset * 4,
+        );
+        rgba.set(alpha, offset * 4 + alpha.length * 3);
+      }
+      bytes = rgba;
+    }
+    if (legacyChannels !== undefined) {
+      const count = width * height;
+      const rgba = new Uint8Array(count * 4);
+      const alphaOnly = this.pixelFormat === PixelFormat.ALPHA;
+      for (let i = 0; i < count; i++) {
+        const value = bytes[i * legacyChannels];
+        const luminance = alphaOnly ? 0 : value;
+        const alpha = alphaOnly
+          ? value
+          : legacyChannels === 2
+            ? bytes[i * 2 + 1]
+            : 255;
+        const offset = i * 4;
+        rgba[offset] = luminance;
+        rgba[offset + 1] = luminance;
+        rgba[offset + 2] = luminance;
+        rgba[offset + 3] = alpha;
+      }
+      bytes = rgba;
+    }
+    this._device.queue.writeTexture(
+      destination,
+      bytes,
+      {
+        bytesPerRow: width * bytesPerPixel[this.format],
+      },
+      [width, height],
     );
   }
-  if (this._pixelDatatype === PixelDatatype.FLOAT) {
-    throw new DeveloperError(
-      "Cannot call copyFromFramebuffer when the texture pixel data type is FLOAT.",
-    );
-  }
-  if (this._pixelDatatype === PixelDatatype.HALF_FLOAT) {
-    throw new DeveloperError(
-      "Cannot call copyFromFramebuffer when the texture pixel data type is HALF_FLOAT.",
-    );
-  }
-  if (PixelFormat.isCompressedFormat(this._pixelFormat)) {
-    throw new DeveloperError(
-      "Cannot call copyFrom with a compressed texture pixel format.",
-    );
-  }
 
-  Check.typeOf.number.greaterThanOrEquals("xOffset", xOffset, 0);
-  Check.typeOf.number.greaterThanOrEquals("yOffset", yOffset, 0);
-  Check.typeOf.number.greaterThanOrEquals(
-    "framebufferXOffset",
-    framebufferXOffset,
-    0,
-  );
-  Check.typeOf.number.greaterThanOrEquals(
-    "framebufferYOffset",
-    framebufferYOffset,
-    0,
-  );
-  Check.typeOf.number.lessThanOrEquals(
-    "xOffset + width",
-    xOffset + width,
-    this._width,
-  );
-  Check.typeOf.number.lessThanOrEquals(
-    "yOffset + height",
-    yOffset + height,
-    this._height,
-  );
-  //>>includeEnd('debug');
-
-  const gl = this._context._gl;
-  const target = this._textureTarget;
-
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(target, this._texture);
-  gl.copyTexSubImage2D(
-    target,
-    0,
+  copyFromFramebuffer(
     xOffset,
     yOffset,
     framebufferXOffset,
     framebufferYOffset,
     width,
     height,
-  );
-  gl.bindTexture(target, null);
-  this._initialized = true;
-};
-
-/**
- * @param {MipmapHint} [hint=MipmapHint.DONT_CARE] optional.
- * @private
- * @exception {DeveloperError} Cannot call generateMipmap when the texture pixel format is DEPTH_COMPONENT or DEPTH_STENCIL.
- * @exception {DeveloperError} Cannot call generateMipmap when the texture pixel format is a compressed format.
- * @exception {DeveloperError} hint is invalid.
- * @exception {DeveloperError} This texture's width must be a power of two to call generateMipmap() in a WebGL1 context.
- * @exception {DeveloperError} This texture's height must be a power of two to call generateMipmap() in a WebGL1 context.
- * @exception {DeveloperError} This texture was destroyed, i.e., destroy() was called.
- */
-Texture.prototype.generateMipmap = function (hint) {
-  hint = hint ?? MipmapHint.DONT_CARE;
-
-  //>>includeStart('debug', pragmas.debug);
-  if (PixelFormat.isDepthFormat(this._pixelFormat)) {
-    throw new DeveloperError(
-      "Cannot call generateMipmap when the texture pixel format is DEPTH_COMPONENT or DEPTH_STENCIL.",
+    framebuffer,
+  ) {
+    this._context.copyFramebufferToTexture(
+      this,
+      xOffset,
+      yOffset,
+      framebufferXOffset,
+      framebufferYOffset,
+      width,
+      height,
+      framebuffer,
     );
   }
-  if (PixelFormat.isCompressedFormat(this._pixelFormat)) {
-    throw new DeveloperError(
-      "Cannot call generateMipmap with a compressed pixel format.",
-    );
-  }
-  if (!this._context.webgl2) {
-    if (this._width > 1 && !CesiumMath.isPowerOfTwo(this._width)) {
+
+  generateMipmap(hint = MipmapHint.DONT_CARE) {
+    if (!MipmapHint.validate(hint)) {
+      throw new DeveloperError("An invalid mipmap hint was provided.");
+    }
+    if (this.format.startsWith("depth")) {
+      throw new DeveloperError("Depth textures cannot generate mipmaps.");
+    }
+    if (this._compressed !== undefined) {
       throw new DeveloperError(
-        "width must be a power of two to call generateMipmap() in a WebGL1 context.",
+        "Compressed textures require supplied mip levels.",
       );
     }
-    if (this._height > 1 && !CesiumMath.isPowerOfTwo(this._height)) {
-      throw new DeveloperError(
-        "height must be a power of two to call generateMipmap() in a WebGL1 context.",
-      );
+    this._expandMipLevels(this._generatedMipLevelCount);
+    this._context.generateMipmaps(this);
+  }
+
+  isDestroyed() {
+    return this._destroyed === true;
+  }
+
+  destroy() {
+    if (this._destroyed) {
+      throw new DeveloperError("This texture was destroyed.");
     }
+    this._destroyed = true;
+    this.gpuTexture.destroy();
+    this.gpuTexture = undefined;
   }
-  if (!MipmapHint.validate(hint)) {
-    throw new DeveloperError("hint is invalid.");
-  }
-  //>>includeEnd('debug');
+}
 
-  this._hasMipmap = true;
-
-  const gl = this._context._gl;
-  const target = this._textureTarget;
-
-  gl.hint(gl.GENERATE_MIPMAP_HINT, hint);
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(target, this._texture);
-  gl.generateMipmap(target);
-  gl.bindTexture(target, null);
-};
-
-Texture.prototype.isDestroyed = function () {
-  return false;
-};
-
-Texture.prototype.destroy = function () {
-  this._context._gl.deleteTexture(this._texture);
-  return destroyObject(this);
-};
-
-/**
- * The default color used as a placeholder texture while other textures are downloaded.
- * This can be changed globally to customize the placeholder appearance.
- *
- * @type {Color}
- * @default Color.WHITE
- */
 Texture.defaultColor = Color.WHITE;
-
 export default Texture;

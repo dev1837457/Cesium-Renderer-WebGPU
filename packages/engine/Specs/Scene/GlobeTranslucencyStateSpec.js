@@ -10,7 +10,6 @@ import {
   RenderState,
   SceneMode,
   ShaderProgram,
-  ShaderSource,
 } from "../../index.js";
 import createScene from "../../../../Specs/createScene.js";
 
@@ -41,21 +40,40 @@ function reset() {
 }
 
 function createShaderProgram(colorString) {
-  const vs = "void main() { gl_Position = vec4(0.0, 0.0, 0.0, 1.0); }";
-  const fs = `void main() { out_FragColor = vec4(${colorString}); }`;
-
-  const vertexShaderSource = new ShaderSource({
-    sources: [vs],
-  });
-
-  const fragmentShaderSource = new ShaderSource({
-    sources: [fs],
-  });
-
+  const vertexShaderSource = `
+    struct SurfaceVertex {
+      @builtin(position) position: vec4f,
+      @location(0) uv: vec2f,
+      @location(1) positionEC: vec3f,
+    }
+    @vertex fn main() -> SurfaceVertex {
+      return SurfaceVertex(vec4f(0.0, 0.0, 0.0, 1.0), vec2f(0.0), vec3f(0.0));
+    }`;
+  const fragmentShaderSource = `
+    struct SurfaceVertex {
+      @builtin(position) position: vec4f,
+      @location(0) uv: vec2f,
+      @location(1) positionEC: vec3f,
+    }
+    struct SurfaceFragment {
+      @location(0) color: vec4f,
+      @builtin(frag_depth) depth: f32,
+    }
+    fn insideRectangle(uv: vec2f, rectangle: vec4f) -> bool {
+      return all(uv >= rectangle.xy) && all(uv <= rectangle.zw);
+    }
+    fn fragmentColorOutput(input: SurfaceVertex, facing: bool) -> SurfaceFragment {
+      return SurfaceFragment(vec4f(${colorString}), input.position.z);
+    }
+    @fragment fn main(input: SurfaceVertex, @builtin(front_facing) facing: bool) -> SurfaceFragment {
+      return fragmentColorOutput(input, facing);
+    }`;
   return ShaderProgram.fromCache({
     context: scene.context,
     vertexShaderSource: vertexShaderSource,
     fragmentShaderSource: fragmentShaderSource,
+    getBindGroups: () => [],
+    bindingKey: "globe-translucency-spec",
   });
 }
 

@@ -412,24 +412,45 @@ SceneTransforms.drawingBufferToWorldCoordinates = function (
   depth,
   result,
 ) {
-  const context = scene.context;
-  const uniformState = context.uniformState;
+  const { uniformState } = scene.context;
+  return SceneTransforms.unprojectDrawingBufferCoordinates(
+    {
+      currentFrustum: uniformState.currentFrustum,
+      projectionFrustum: scene.camera.frustum,
+      inverseView: uniformState.inverseView,
+      inverseViewProjection: uniformState.inverseViewProjection,
+      viewport: scene.view.passState.viewport,
+      useLogDepth: scene.frameState.useLogDepth,
+      log2FarDepthFromNearPlusOne: uniformState.log2FarDepthFromNearPlusOne,
+    },
+    drawingBufferPosition,
+    depth,
+    result,
+  );
+};
 
-  const currentFrustum = uniformState.currentFrustum;
+/** @private */
+SceneTransforms.unprojectDrawingBufferCoordinates = function (
+  transform,
+  drawingBufferPosition,
+  depth,
+  result,
+) {
+  const { currentFrustum, viewport, useLogDepth, log2FarDepthFromNearPlusOne } =
+    transform;
   const near = currentFrustum.x;
   const far = currentFrustum.y;
 
-  if (scene.frameState.useLogDepth) {
+  if (useLogDepth) {
     // transforming logarithmic depth of form
     // log2(z + 1) / log2( far + 1);
     // to perspective form
     // (far - far * near / z) / (far - near)
-    const log2Depth = depth * uniformState.log2FarDepthFromNearPlusOne;
+    const log2Depth = depth * log2FarDepthFromNearPlusOne;
     const depthFromNear = Math.pow(2.0, log2Depth) - 1.0;
     depth = (far * (1.0 - near / (depthFromNear + near))) / (far - near);
   }
 
-  const viewport = scene.view.passState.viewport;
   const ndc = Cartesian4.clone(Cartesian4.UNIT_W, scratchNDC);
   ndc.x = ((drawingBufferPosition.x - viewport.x) / viewport.width) * 2.0 - 1.0;
   ndc.y =
@@ -438,7 +459,7 @@ SceneTransforms.drawingBufferToWorldCoordinates = function (
   ndc.w = 1.0;
 
   let worldCoords;
-  let frustum = scene.camera.frustum;
+  let frustum = transform.projectionFrustum;
   if (!defined(frustum.fovy)) {
     const offCenterFrustum = frustum.offCenterFrustum;
     if (defined(offCenterFrustum)) {
@@ -455,13 +476,13 @@ SceneTransforms.drawingBufferToWorldCoordinates = function (
     worldCoords.w = 1.0;
 
     worldCoords = Matrix4.multiplyByVector(
-      uniformState.inverseView,
+      transform.inverseView,
       worldCoords,
       worldCoords,
     );
   } else {
     worldCoords = Matrix4.multiplyByVector(
-      uniformState.inverseViewProjection,
+      transform.inverseViewProjection,
       ndc,
       scratchWorldCoords,
     );

@@ -180,7 +180,7 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("renders normal", function () {
+    it("renders normal", async function () {
       const vertexFormat = new VertexFormat({
         position: true,
         normal: true,
@@ -195,13 +195,13 @@ describe(
         compressVertices: false,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(primitive);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
-    it("renders bitangent", function () {
+    it("renders bitangent", async function () {
       const vertexFormat = new VertexFormat({
         position: true,
         normal: true,
@@ -217,13 +217,13 @@ describe(
         compressVertices: false,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(primitive);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
-    it("renders tangent", function () {
+    it("renders tangent", async function () {
       const vertexFormat = new VertexFormat({
         position: true,
         normal: true,
@@ -239,13 +239,13 @@ describe(
         compressVertices: false,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(primitive);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
-    it("renders st", function () {
+    it("renders st", async function () {
       const vertexFormat = new VertexFormat({
         position: true,
         st: true,
@@ -260,19 +260,19 @@ describe(
         compressVertices: false,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(primitive);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
-    it("renders float", function () {
+    it("renders float", async function () {
       const rectangleInstance = createInstance();
       rectangleInstance.attributes = {
         debug: new GeometryInstanceAttribute({
           componentDatatype: ComponentDatatype.FLOAT,
           componentsPerAttribute: 1,
-          value: [1.0],
+          value: [0.25],
         }),
       };
       primitive = new Primitive({
@@ -285,13 +285,13 @@ describe(
         asynchronous: false,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(primitive);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([64, 64, 64, 255]);
     });
 
-    it("renders vec2", function () {
+    it("renders vec2", async function () {
       const rectangleInstance = createInstance();
       rectangleInstance.attributes = {
         debug: new GeometryInstanceAttribute({
@@ -310,13 +310,13 @@ describe(
         asynchronous: false,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(primitive);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
-    it("renders vec3", function () {
+    it("renders vec3", async function () {
       const rectangleInstance = createInstance();
       rectangleInstance.attributes = {
         debug: new GeometryInstanceAttribute({
@@ -335,13 +335,13 @@ describe(
         asynchronous: false,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(primitive);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
-    it("renders vec4", function () {
+    it("renders vec4", async function () {
       const rectangleInstance = createInstance();
       rectangleInstance.attributes = {
         debug: new GeometryInstanceAttribute({
@@ -359,10 +359,10 @@ describe(
         }),
         asynchronous: false,
       });
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(primitive);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
   },
   "WebGL",

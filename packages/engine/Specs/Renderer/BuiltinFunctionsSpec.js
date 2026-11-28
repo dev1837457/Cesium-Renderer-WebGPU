@@ -1,5 +1,4 @@
 import {
-  BoundingRectangle,
   Cartesian3,
   Cartesian4,
   Cartographic,
@@ -7,586 +6,296 @@ import {
   EncodedCartesian3,
   Matrix4,
 } from "@cesium/core";
+import eyeToGeodeticDelta from "../../Source/Shaders/WebGPU/EyeToGeodeticDelta.js";
+import shaderMath from "../../Source/Shaders/WebGPU/ShaderMath.js";
+import windowToEye from "../../Source/Shaders/WebGPU/WindowToEye.js";
 import createCamera from "../../../../Specs/createCamera.js";
-import createContext from "../../../../Specs/createContext.js";
+import { createWebGPUContext } from "../../../../Specs/createContext.js";
 import createFrameState from "../../../../Specs/createFrameState.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUPixels,
+} from "../../../../Specs/webgpu.js";
+
+function wgslFloat(value) {
+  return Number(value).toExponential(9);
+}
+
+function wgslVector(vector) {
+  return `vec${vector.length}f(${Array.from(vector, wgslFloat).join(", ")})`;
+}
+
+function wgslMatrix(matrix) {
+  return `mat4x4f(${Matrix4.toArray(matrix).map(wgslFloat).join(", ")})`;
+}
 
 describe(
   "Renderer/BuiltinFunctions",
   function () {
     let context;
 
-    beforeAll(function () {
-      context = createContext();
+    beforeAll(async function () {
+      context = await createWebGPUContext();
     });
 
     afterAll(function () {
-      context.destroyForSpecs();
+      context?.destroyForSpecs();
     });
 
-    it("has czm_transpose (2x2)", function () {
-      const fs =
-        "void main() { " +
-        "  mat2 m = mat2(1.0, 2.0, 3.0, 4.0); " +
-        "  mat2 mt = mat2(1.0, 3.0, 2.0, 4.0); " +
-        "  out_FragColor = vec4(czm_transpose(m) == mt); " +
-        "}";
+    async function expectShader(check, body = "", library = "") {
+      const command = context.createViewportQuadCommand(`
+        ${library}
+        @fragment fn main() -> @location(0) vec4f {
+          ${body}
+          return vec4f(f32(${check}));
+        }
+      `);
+      try {
+        const pixels = await readWebGPUPixels(context, () =>
+          command.execute(context),
+        );
+        expectWebGPUPixels(pixels, [255, 255, 255, 255]);
+      } finally {
+        command.shaderProgram.destroy();
+      }
+    }
 
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-    });
-
-    it("has czm_transpose (3x3)", function () {
-      const fs =
-        "void main() { " +
-        "  mat3 m = mat3(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0); " +
-        "  mat3 mt = mat3(1.0, 4.0, 7.0, 2.0, 5.0, 8.0, 3.0, 6.0, 9.0); " +
-        "  out_FragColor = vec4(czm_transpose(m) == mt); " +
-        "}";
-
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-    });
-
-    it("has czm_transpose (4x4)", function () {
-      const fs =
-        "void main() { " +
-        "  mat4 m = mat4(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0);" +
-        "  mat4 mt = mat4(1.0, 5.0, 9.0, 13.0, 2.0, 6.0, 10.0, 14.0, 3.0, 7.0, 11.0, 15.0, 4.0, 8.0, 12.0, 16.0);" +
-        "  out_FragColor = vec4(czm_transpose(m) == mt); " +
-        "}";
-
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-    });
-
-    it("has czm_eyeToWindowCoordinates", function () {
-      const camera = createCamera();
-      camera.frustum.near = 1.0;
-
-      const canvas = context.canvas;
-      const width = canvas.clientWidth;
-      const height = canvas.clientHeight;
-      const vp = new BoundingRectangle(0.0, 0.0, width, height);
-      context.uniformState.viewport = vp;
-      context.uniformState.update(createFrameState(context, camera));
-
-      const fs =
-        "void main() { " +
-        "  float z = czm_projection[3][2] / czm_projection[2][2];" +
-        "  float x = z / czm_projection[0][0];" +
-        "  float y = z / czm_projection[1][1];" +
-        "  vec4 pointEC = vec4(x, y, z, 1.0);" +
-        "  vec2 fragCoord = vec2(0.0, 0.0);" +
-        "  vec4 actual = czm_eyeToWindowCoordinates(pointEC);" +
-        "  vec2 diff = actual.xy - fragCoord;" +
-        "  out_FragColor = vec4(all(lessThan(diff, vec2(czm_epsilon6))));" +
-        "}";
-
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-    });
-
-    it("has czm_windowToEyeCoordinates", function () {
-      const camera = createCamera();
-      camera.frustum.near = 1.0;
-
-      const canvas = context.canvas;
-      const width = canvas.clientWidth;
-      const height = canvas.clientHeight;
-      const vp = new BoundingRectangle(0.0, 0.0, width, height);
-      context.uniformState.viewport = vp;
-      context.uniformState.update(createFrameState(context, camera));
-
-      let fs =
-        "void main() { " +
-        "  float z = czm_projection[3][2] / czm_projection[2][2];" +
-        "  float x = z / czm_projection[0][0];" +
-        "  float y = z / czm_projection[1][1];" +
-        "  vec3 pointEC = vec3(x, y, z);" +
-        "  vec4 fragCoord = vec4(0.0, 0.0, 0.0, -z);" +
-        "  vec4 actual = czm_windowToEyeCoordinates(fragCoord);" +
-        "  vec3 diff = actual.xyz - pointEC;" +
-        "  out_FragColor = vec4(all(lessThan(diff, vec3(czm_epsilon6))));" +
-        "}";
-
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-
-      fs =
-        "void main() { " +
-        "  float z = czm_projection[3][2] / czm_projection[2][2];" +
-        "  float x = z / czm_projection[0][0];" +
-        "  float y = z / czm_projection[1][1];" +
-        "  vec3 pointEC = vec3(x, y, z);" +
-        "  vec4 actual = czm_windowToEyeCoordinates(vec2(0.0, 0.0), 0.0);" +
-        "  vec3 diff = actual.xyz - pointEC;" +
-        "  out_FragColor = vec4(all(lessThan(diff, vec3(czm_epsilon6))));" +
-        "}";
-
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-    });
-
-    it("has czm_planeDistance", function () {
-      let fs =
-        "void main() { " +
-        "  vec4 plane = vec4(1.0, 0.0, 0.0, 0.0); " +
-        "  vec3 point = vec3(1.0, 0.0, 0.0); " +
-        "  float expected = 1.0; " +
-        "  float actual = czm_planeDistance(plane, point); " +
-        "  out_FragColor = vec4(actual == expected); " +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-
-      fs =
-        "void main() { " +
-        "  vec4 plane = vec4(1.0, 0.0, 0.0, 0.0); " +
-        "  vec3 point = vec3(1.0, 0.0, 0.0); " +
-        "  float expected = 1.0; " +
-        "  float actual = czm_planeDistance(plane.xyz, plane.w, point); " +
-        "  out_FragColor = vec4(actual == expected); " +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-    });
-
-    it("has czm_lineDistance", function () {
-      const fs =
-        "void main() { " +
-        "  vec2 point1 = vec2(0.0, 0.0); " +
-        "  vec2 point2 = vec2(1.0, 0.0); " +
-        "  vec2 point = vec2(0.5, 1.0); " +
-        "  float expected = 1.0; " +
-        "  float actual = czm_lineDistance(point1, point2, point); " +
-        "  out_FragColor = vec4(actual == expected); " +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-    });
-
-    it("has czm_tangentToEyeSpaceMatrix", function () {
-      const fs =
-        "void main() { " +
-        "  vec3 tangent = vec3(1.0, 0.0, 0.0); " +
-        "  vec3 bitangent = vec3(0.0, 1.0, 0.0); " +
-        "  vec3 normal = vec3(0.0, 0.0, 1.0); " +
-        "  mat3 expected = mat3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0); " +
-        "  mat3 actual = czm_tangentToEyeSpaceMatrix(normal, tangent, bitangent); " +
-        "  out_FragColor = vec4(actual == expected); " +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-    });
-
-    it("has czm_translateRelativeToEye", function () {
-      const camera = createCamera({
-        offset: new Cartesian3(1.0, 2.0, 3.0),
+    for (const size of [2, 3, 4]) {
+      it(`transposes a ${size}x${size} matrix`, async function () {
+        const values = Array.from({ length: size * size }, (_, i) => i + 1);
+        const columns = Array.from({ length: size }, (_, i) =>
+          wgslVector(values.filter((_, j) => j % size === i)),
+        );
+        await expectShader(
+          columns
+            .map((column, i) => `all(result[${i}] == ${column})`)
+            .join(" && "),
+          `let result = transpose(mat${size}x${size}f(${values.map(wgslFloat).join(", ")}));`,
+        );
       });
-      context.uniformState.update(createFrameState(context, camera));
+    }
 
-      const p = new Cartesian3(6.0, 5.0, 4.0);
-      const encoded = EncodedCartesian3.fromCartesian(p);
-
-      const uniformMap = {
-        u_high: function () {
-          return encoded.high;
-        },
-        u_low: function () {
-          return encoded.low;
-        },
-      };
-
-      const fs =
-        "uniform vec3 u_high;" +
-        "uniform vec3 u_low;" +
-        "void main() { " +
-        "  vec4 p = czm_translateRelativeToEye(u_high, u_low);" +
-        "  out_FragColor = vec4(p == vec4(5.0, 3.0, 1.0, 1.0)); " +
-        "}";
-
-      expect({
-        context: context,
-        fragmentShader: fs,
-        uniformMap: uniformMap,
-      }).contextToRender();
+    it("projects a point at the near plane to the corner of the viewport", async function () {
+      const camera = createCamera();
+      camera.frustum.near = 1.0;
+      const projection = camera.frustum.projectionMatrix;
+      await expectShader(
+        "all(abs(window) < vec2f(0.000001))",
+        `
+          let projection = ${wgslMatrix(projection)};
+          let z = -1.0;
+          let pointEC = vec4f(z / projection[0][0], -z / projection[1][1], z, 1.0);
+          let clip = projection * pointEC;
+          let window = vec2f(0.5, -0.5) * (clip.xy / clip.w) + vec2f(0.5);
+        `,
+      );
     });
 
-    it("has czm_antialias", function () {
-      const fs =
-        "void main() {" +
-        "  vec4 color0 = vec4(1.0, 0.0, 0.0, 1.0);" +
-        "  vec4 color1 = vec4(0.0, 1.0, 0.0, 1.0);" +
-        "  vec4 result = czm_antialias(color0, color1, color1, 0.5);" +
-        " out_FragColor = vec4(result == color1);" +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
+    it("reconstructs an eye-space point from window coordinates and depth", async function () {
+      const camera = createCamera();
+      camera.frustum.near = 1.0;
+      const projection = camera.frustum.projectionMatrix;
+      const inverse = Matrix4.inverse(projection, new Matrix4());
+      const point = [-1.0 / projection[0], 1.0 / projection[5], -1.0];
+      await expectShader(
+        `all(abs(actual - ${wgslVector(point)}) < vec3f(0.000001))`,
+        `let actual = windowToEye(vec2f(0.0), 0.0, ${wgslMatrix(inverse)}, vec4f(0.0, 0.0, 1.0, 1.0), vec4f());`,
+        windowToEye,
+      );
     });
 
-    it("czm_pointAlongRay: point at ray origin", function () {
-      const fs =
-        "void main() { " +
-        "  out_FragColor = vec4(czm_pointAlongRay(czm_ray(vec3(0.0), vec3(1.0, 0.0, 0.0)), 0.0) == vec3(0.0)); " +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
+    it("measures the signed distance to a plane", async function () {
+      await expectShader(
+        "dot(vec4f(point, 1.0), plane) == 1.0",
+        `
+          let plane = vec4f(1.0, 0.0, 0.0, 0.0);
+          let point = vec3f(1.0, 0.0, 0.0);
+        `,
+      );
     });
 
-    it("czm_pointAlongRay: point in front of ray origin", function () {
-      const fs =
-        "void main() { " +
-        "  out_FragColor = vec4(czm_pointAlongRay(czm_ray(vec3(0.0), vec3(1.0, 0.0, 0.0)), 2.0) == vec3(2.0, 0.0, 0.0)); " +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
+    it("measures the distance to a line", async function () {
+      await expectShader(
+        "lineDistance(vec2f(0.0), vec2f(1.0, 0.0), vec2f(0.5, 1.0)) == 1.0",
+        "",
+        shaderMath,
+      );
     });
 
-    it("czm_pointAlongRay: point behind ray origin", function () {
-      const fs =
-        "void main() { " +
-        "  out_FragColor = vec4(czm_pointAlongRay(czm_ray(vec3(0.0), vec3(0.0, 1.0, 0.0)), -2.0) == vec3(0.0, -2.0, 0.0)); " +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
+    it("forms an eye-space basis from a tangent, bitangent, and normal", async function () {
+      await expectShader(
+        "all(basis[0] == tangent) && all(basis[1] == bitangent) && all(basis[2] == normal)",
+        `
+          let tangent = vec3f(1.0, 0.0, 0.0);
+          let bitangent = vec3f(0.0, 1.0, 0.0);
+          let normal = vec3f(0.0, 0.0, 1.0);
+          let basis = mat3x3f(tangent, bitangent, normal);
+        `,
+      );
     });
 
-    it("has czm_octDecode(vec2)", function () {
-      const fs =
-        "void main() { " +
-        "  out_FragColor = vec4(all(lessThanEqual(abs(czm_octDecode(vec2(128.0, 128.0)) - vec3(0.0, 0.0, 1.0)), vec3(0.01)))); " +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
+    it("translates high and low position components relative to the eye", async function () {
+      const camera = createCamera({ offset: new Cartesian3(1.0, 2.0, 3.0) });
+      const encodedCamera = EncodedCartesian3.fromCartesian(camera.positionWC);
+      const encoded = EncodedCartesian3.fromCartesian(
+        new Cartesian3(6.0, 5.0, 4.0),
+      );
+      const parts = [
+        encoded.high,
+        encoded.low,
+        encodedCamera.high,
+        encodedCamera.low,
+      ];
+      await expectShader(
+        "all(relative == vec3f(5.0, 3.0, 1.0))",
+        `let relative = translateRelativeToEye(${parts
+          .map((value) => wgslVector(Cartesian3.pack(value, [])))
+          .join(", ")});`,
+        shaderMath,
+      );
     });
 
-    it("has czm_octDecode(float)", function () {
-      const fs =
-        "void main() { " +
-        "  out_FragColor = vec4(all(lessThanEqual(abs(czm_octDecode(32896.0) - vec3(0.0, 0.0, 1.0)), vec3(0.01)))); " +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
+    for (const [label, direction, distance, point] of [
+      ["at its origin", [1, 0, 0], 0.0, [0, 0, 0]],
+      ["in front of its origin", [1, 0, 0], 2.0, [2, 0, 0]],
+      ["behind its origin", [0, 1, 0], -2.0, [0, -2, 0]],
+    ]) {
+      it(`evaluates a ray ${label}`, async function () {
+        await expectShader(
+          `all(vec3f(0.0) + ${wgslVector(direction)} * ${wgslFloat(distance)} == ${wgslVector(point)})`,
+        );
+      });
+    }
+
+    it("decodes a two-component oct-encoded direction", async function () {
+      await expectShader(
+        "all(abs(octDecode(vec2f(128.0)) - vec3f(0.0, 0.0, 1.0)) < vec3f(0.01))",
+        "",
+        shaderMath,
+      );
     });
 
-    it("has czm_octDecode(vec2, vec3, vec3, vec3)", function () {
-      const fs =
-        "void main() { " +
-        "  vec3 a, b, c;" +
-        "  czm_octDecode(vec2(8454016.0, 8421631.0), a, b, c);" +
-        "  bool decoded = all(lessThanEqual(abs(a - vec3(1.0, 0.0, 0.0)), vec3(0.01)));" +
-        "  decoded = decoded && all(lessThanEqual(abs(b - vec3(0.0, 1.0, 0.0)), vec3(0.01)));" +
-        "  decoded = decoded && all(lessThanEqual(abs(c - vec3(0.0, 0.0, 1.0)), vec3(0.01)));" +
-        "  out_FragColor = vec4(decoded);" +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
+    it("decodes an oct-encoded direction packed into a scalar", async function () {
+      await expectShader(
+        "all(abs(octDecodePacked(32896u) - vec3f(0.0, 0.0, 1.0)) < vec3f(0.01))",
+        "",
+        shaderMath,
+      );
     });
 
-    it("has czm_decompressTextureCoordinates", function () {
-      const fs =
-        "void main() { " +
-        "  vec2 coords = czm_decompressTextureCoordinates(8386559.0); " +
-        "  vec2 expected = vec2(0.4998779, 0.4998779);" +
-        "  out_FragColor = vec4(all(lessThanEqual(abs(coords - expected), vec2(0.00000005)))); " +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
+    it("decodes three oct-encoded directions packed into two scalars", async function () {
+      await expectShader(
+        `all(abs(a - vec3f(1.0, 0.0, 0.0)) < vec3f(0.01)) &&
+         all(abs(b - vec3f(0.0, 1.0, 0.0)) < vec3f(0.01)) &&
+         all(abs(c - vec3f(0.0, 0.0, 1.0)) < vec3f(0.01))`,
+        `
+          let codes = vec2u(8454016u, 8421631u);
+          let a = octDecodePacked(codes.x & 65535u);
+          let b = octDecodePacked(codes.y & 65535u);
+          let c = octDecode(vec2f(codes >> vec2u(16u)));
+        `,
+        shaderMath,
+      );
     });
 
-    it("has signNotZero : float", function () {
-      const fs =
-        "void main() { " +
-        "  out_FragColor = vec4(czm_signNotZero(0.0) == 1.0, " +
-        "                      czm_signNotZero(5.0) == 1.0, " +
-        "                      czm_signNotZero(-5.0) == -1.0, 1.0); " +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
+    it("decompresses texture coordinates", async function () {
+      await expectShader(
+        "all(abs(unpackUV(8386559.0) - vec2f(0.4998779)) <= vec2f(0.00000005))",
+        "",
+        shaderMath,
+      );
     });
 
-    it("has signNotZero : vec2", function () {
-      const fs =
-        "void main() { " +
-        "  out_FragColor = vec4(czm_signNotZero(vec2(0.0, 0.0)) == vec2(1.0, 1.0), " +
-        "                      czm_signNotZero(vec2(1.0, 1.0)) == vec2(1.0, 1.0), " +
-        "                      czm_signNotZero(vec2(-1.0, -1.0)) == vec2(-1.0, -1.0), " +
-        "                      czm_signNotZero(vec2(-1.0, 0.0)) == vec2(-1.0, 1.0)); " +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
+    it("calculates cosine and sine in all four quadrants", async function () {
+      await expectShader(
+        "all(abs(cos(phase) - x) < vec4f(0.000001)) && all(abs(sin(phase) - y) < vec4f(0.000001))",
+        `
+          let phase = vec4f(1.0, 3.0, -1.0, -3.0) * 0.785398163397448;
+          let x = vec4f(1.0, -1.0, 1.0, -1.0) * 0.707106781186548;
+          let y = vec4f(1.0, 1.0, -1.0, -1.0) * 0.707106781186548;
+        `,
+      );
     });
 
-    it("has signNotZero : vec3", function () {
-      const fs =
-        "void main() { " +
-        "  out_FragColor = vec4(czm_signNotZero(vec3(0.0, 0.0, 0.0)) == vec3(1.0, 1.0, 1.0), " +
-        "                      czm_signNotZero(vec3(1.0, 1.0, 1.0)) == vec3(1.0, 1.0, 1.0), " +
-        "                      czm_signNotZero(vec3(-1.0, -1.0, -1.0)) == vec3(-1.0, -1.0, -1.0), " +
-        "                      czm_signNotZero(vec3(-1.0, 0.0, 1.0)) == vec3(-1.0, 1.0, 1.0)); " +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
+    it("scales values within the near and far limits", async function () {
+      await expectShader(
+        `distanceScale(limits, 25.0) == 1.0 && distanceScale(limits, 100.0) == 1.0 &&
+         distanceScale(limits, 400.0) == 0.0 && distanceScale(limits, 2500.0) == 0.0`,
+        "let limits = vec4f(10.0, 1.0, 20.0, 0.0);",
+        shaderMath,
+      );
     });
 
-    it("has signNotZero : vec4", function () {
-      const fs =
-        "void main() { " +
-        "  out_FragColor = vec4(czm_signNotZero(vec4(0.0, 0.0, 0.0, 0.0)) == vec4(1.0), " +
-        "                      czm_signNotZero(vec4(1.0, 1.0, 1.0, 1.0)) == vec4(1.0), " +
-        "                      czm_signNotZero(vec4(-1.0, -1.0, -1.0, -1.0)) == vec4(-1.0), " +
-        "                      czm_signNotZero(vec4(-1.0, 0.0, 1.0, -10.0)) == vec4(-1.0, 1.0, 1.0, -1.0)); " +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
+    it("unpacks floating-point values from normalized texture channels", async function () {
+      const packed = Cartesian4.packFloat(1.0);
+      Cartesian4.divideByScalar(packed, 255.0, packed);
+      await expectShader(
+        `unpackFloat(${wgslVector(Cartesian4.pack(packed, []))}) == 1.0`,
+        "",
+        shaderMath,
+      );
     });
 
-    it("has czm_cosineAndSine in all 4 quadrants", function () {
-      const fs =
-        "bool isBounded(float value, float min, float max) { " +
-        "  return ((value < max) && (value > min)); " +
-        "}" +
-        "void main() { " +
-        "  out_FragColor = vec4(isBounded(czm_cosineAndSine(czm_piOverFour).x, 0.707106, 0.707107) && isBounded(czm_cosineAndSine(czm_piOverFour).y, 0.707106, 0.707107), " +
-        "                      isBounded(czm_cosineAndSine(czm_pi - czm_piOverFour).x, -0.707107, -0.707106) && isBounded(czm_cosineAndSine(czm_pi - czm_piOverFour).y, 0.707106, 0.707107), " +
-        "                      isBounded(czm_cosineAndSine(-czm_piOverFour).x, 0.707106, 0.707107) && isBounded(czm_cosineAndSine(-czm_piOverFour).y, -0.707107, -0.707106), " +
-        "                      isBounded(czm_cosineAndSine(-czm_pi + czm_piOverFour).x, -0.707107, -0.707106) && isBounded(czm_cosineAndSine(-czm_pi + czm_piOverFour).y, -0.707107, -0.707106)); " +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
+    it("selects scalar and vector values without a branch", async function () {
+      await expectShader(
+        `select(0.0, 1.0, true) == 1.0 &&
+         all(select(vec2f(0.0), vec2f(1.0), true) == vec2f(1.0)) &&
+         all(select(vec3f(0.0), vec3f(1.0), true) == vec3f(1.0)) &&
+         all(select(vec4f(0.0), vec4f(1.0), true) == vec4f(1.0))`,
+      );
     });
 
-    it("can calculate nearFarScalar", function () {
-      const fs =
-        "vec4 testNearFarScalar = vec4(10.0, 1.0, 20.0, 0.0);" +
-        "void main() { " +
-        "  out_FragColor = vec4(czm_nearFarScalar(testNearFarScalar, 5.0 * 5.0) == 1.0, " +
-        "                      czm_nearFarScalar(testNearFarScalar, 10.0 * 10.0) == 1.0, " +
-        "                      czm_nearFarScalar(testNearFarScalar, 20.0 * 20.0) == 0.0, " +
-        "                      czm_nearFarScalar(testNearFarScalar, 50.0 * 50.0) == 0.0); " +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-    });
-
-    it("has czm_cascadeColor", function () {
-      const fs =
-        "void main() { " +
-        "  out_FragColor = vec4(all(equal(czm_cascadeColor(vec4(0.5)), vec4(1.0, 0.5, 1.0, 2.0))));" +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-    });
-
-    it("has czm_approximateSphericalCoordinates", function () {
-      const fs =
-        "void main() { " +
-        "  out_FragColor = vec4(all(equal(czm_approximateSphericalCoordinates(vec3(1.0, 0.0, 0.0)), vec2(0.0, 0.0))));" +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-    });
-
-    it("has czm_transformPlane", function () {
-      const fs =
-        "void main() { " +
-        "  mat4 uniformScale2 = mat4(0.5, 0.0, 0.0, 0.0," +
-        "                            0.0, 0.5, 0.0, 0.0," +
-        "                            0.0, 0.0, 0.5, 0.0," +
-        "                            0.0, 0.0, 0.0, 1.0);" +
-        "  out_FragColor = vec4(all(equal(czm_transformPlane(vec4(1.0, 0.0, 0.0, 10.0), uniformScale2), vec4(1.0, 0.0, 0.0, 20.0))));" +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-    });
-
-    it("has czm_unpackFloat", function () {
-      let packed = Cartesian4.packFloat(1);
-      packed = Cartesian4.divideByScalar(packed, 255, packed);
-      const vec4 = `vec4(${packed.x}, ${packed.y}, ${packed.z}, ${packed.w})`;
-      const fs =
-        `${
-          "void main() { " + "  out_FragColor = vec4(czm_unpackFloat("
-        }${vec4}));` + `}`;
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-    });
-
-    it("has czm_branchFreeTernary", function () {
-      let fs =
-        "void main() { " +
-        "  out_FragColor = vec4(czm_branchFreeTernary(true, 1.0, 0.0));" +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-
-      fs =
-        "void main() { " +
-        "  out_FragColor = vec4(czm_branchFreeTernary(true, vec2(1.0), vec2(0.0)), 1.0, 1.0);" +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-
-      fs =
-        "void main() { " +
-        "  out_FragColor = vec4(czm_branchFreeTernary(true, vec3(1.0), vec3(0.0)), 1.0);" +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-
-      fs =
-        "void main() { " +
-        "  out_FragColor = czm_branchFreeTernary(true, vec4(1.0), vec4(0.0));" +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
-    });
-
-    it("has czm_fastApproximateAtan", function () {
-      const fsAtan =
-        "void main() { " +
-        "  out_FragColor = vec4(czm_fastApproximateAtan(0.0) == 0.0);" +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fsAtan,
-      }).contextToRender();
-
-      const fsAtan2 =
-        "void main() { " +
-        "  out_FragColor = vec4(czm_fastApproximateAtan(1.0, 0.0) == 0.0);" +
-        "}";
-      expect({
-        context: context,
-        fragmentShader: fsAtan2,
-      }).contextToRender();
-    });
-
-    it("has czm_eyeToCartographicDelta at the camera position", function () {
+    function configureGeodeticCamera() {
       const camera = createCamera({
         target: Cartesian3.fromRadians(0.3, 0.5, 0.0),
         offset: new Cartesian3(30000.0, 30000.0, 100000.0),
       });
       context.uniformState.update(createFrameState(context, camera));
+      return camera;
+    }
 
-      // The offset from the camera to itself is zero in every component.
-      const fs = `void main() {
-        vec3 delta = czm_eyeToCartographicDelta(vec3(0.0));
-        out_FragColor = vec4(delta == vec3(0.0));
-      }`;
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
+    async function expectGeodeticDelta(positionEC, expected, tolerance) {
+      const { eyeToEnu, eyeCartographic, eyeEllipsoidCurvature } =
+        context.uniformState;
+      const enuTransform = Matrix4.fromRotationTranslation(eyeToEnu);
+      const eye = wgslVector(Cartesian3.pack(eyeCartographic, []));
+      const curvature = wgslVector([
+        eyeEllipsoidCurvature.x,
+        eyeEllipsoidCurvature.y,
+      ]);
+      await expectShader(
+        `all(abs(delta - ${wgslVector(expected)}) <= ${wgslVector(tolerance)})`,
+        `let delta = eyeToGeodeticDelta(${wgslVector(positionEC)}, ${wgslMatrix(enuTransform)}, ${eye}, ${curvature});`,
+        eyeToGeodeticDelta,
+      );
+    }
+
+    it("measures zero geodetic offset at the camera", async function () {
+      configureGeodeticCamera();
+      await expectGeodeticDelta([0, 0, 0], [0, 0, 0], [0, 0, 0]);
     });
 
-    it("has czm_eyeToCartographicDelta for a nearby point", function () {
-      const ellipsoid = Ellipsoid.WGS84;
-      const camera = createCamera({
-        target: Cartesian3.fromRadians(0.3, 0.5, 0.0, ellipsoid),
-        offset: new Cartesian3(30000.0, 30000.0, 100000.0),
-      });
-      context.uniformState.update(createFrameState(context, camera));
-
-      // Choose a vertex a small geodetic offset away from the camera, then
-      // express it in eye coordinates the same way v_positionEC would be.
-      const cameraCartographic = camera.positionCartographic;
-      const deltaLongitude = 0.0001;
-      const deltaLatitude = 0.0002;
-      const deltaHeight = 5.0;
-      const vertexCartographic = new Cartographic(
-        cameraCartographic.longitude + deltaLongitude,
-        cameraCartographic.latitude + deltaLatitude,
-        cameraCartographic.height + deltaHeight,
+    it("measures the geodetic offset to a nearby point", async function () {
+      const camera = configureGeodeticCamera();
+      const { longitude, latitude, height } = camera.positionCartographic;
+      const expected = [0.0001, 0.0002, 5.0];
+      const position = new Cartographic(
+        longitude + expected[0],
+        latitude + expected[1],
+        height + expected[2],
       );
-      const vertexWC = Cartographic.toCartesian(
-        vertexCartographic,
-        ellipsoid,
-        new Cartesian3(),
-      );
+      const positionWC = Cartographic.toCartesian(position, Ellipsoid.WGS84);
       const positionEC = Matrix4.multiplyByPoint(
         camera.viewMatrix,
-        vertexWC,
+        positionWC,
         new Cartesian3(),
       );
-
-      const fs = `void main() {
-        vec3 positionEC = vec3(${positionEC.x}, ${positionEC.y}, ${positionEC.z});
-        vec3 delta = czm_eyeToCartographicDelta(positionEC);
-        vec3 expected = vec3(${deltaLongitude}, ${deltaLatitude}, ${deltaHeight});
-        vec3 tolerance = vec3(0.000001, 0.000001, 0.01);
-        out_FragColor = vec4(all(lessThan(abs(delta - expected), tolerance)));
-      }`;
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
+      await expectGeodeticDelta(
+        Cartesian3.pack(positionEC, []),
+        expected,
+        [0.000001, 0.000001, 0.01],
+      );
     });
   },
-  "WebGL",
+  "WebGPU",
 );

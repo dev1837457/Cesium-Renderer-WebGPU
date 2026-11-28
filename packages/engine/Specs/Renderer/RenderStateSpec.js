@@ -1,18 +1,18 @@
 import { WebGLConstants, WindingOrder } from "@cesium/core";
 import { ContextLimits, RenderState } from "../../index.js";
-import createContext from "../../../../Specs/createContext.js";
+import { createWebGPUContext } from "../../../../Specs/createContext.js";
 
 describe(
   "Renderer/RenderState",
   function () {
     let context;
 
-    beforeAll(function () {
-      context = createContext();
+    beforeAll(async function () {
+      context = await createWebGPUContext();
     });
 
     afterAll(function () {
-      context.destroyForSpecs();
+      context?.destroyForSpecs();
     });
 
     it("creates with defaults", function () {

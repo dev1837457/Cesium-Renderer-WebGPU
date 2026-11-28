@@ -1,4 +1,10 @@
-import { Cartesian3, Color, ComponentDatatype, Matrix4 } from "@cesium/core";
+import {
+  Cartesian2,
+  Cartesian3,
+  Color,
+  ComponentDatatype,
+  Matrix4,
+} from "@cesium/core";
 import {
   BlendOption,
   BufferPolygon,
@@ -8,7 +14,11 @@ import {
   HeightReference,
   SceneMode,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUScenePixels,
+} from "../../../../Specs/webgpu.js";
 
 describe(
   "Scene/renderBufferPolygonCollection",
@@ -32,13 +42,13 @@ describe(
 
     const triangles = new Uint16Array([0, 1, 2]);
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
       scene.primitives.destroyPrimitives = false;
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     beforeEach(function () {
@@ -50,12 +60,12 @@ describe(
     });
 
     afterEach(function () {
-      scene.primitives.removeAll();
+      scene?.primitives.removeAll();
       collection?.destroy();
       collection = undefined;
     });
 
-    it("renders polygons", function () {
+    it("renders polygons", async function () {
       collection = new BufferPolygonCollection({
         positionDatatype: ComponentDatatype.INT,
         blendOption: BlendOption.OPAQUE,
@@ -64,13 +74,16 @@ describe(
       const polygon = new BufferPolygon();
       collection.add({ positions, triangles }, polygon);
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(collection);
-      expect(scene).toRender([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 255, 255, 255],
+      );
     });
 
-    it("renders polygons after blendOption changes", function () {
+    it("renders polygons after blendOption changes", async function () {
       collection = new BufferPolygonCollection({
         positionDatatype: ComponentDatatype.INT,
         blendOption: BlendOption.OPAQUE,
@@ -84,16 +97,16 @@ describe(
       scene.primitives.add(collection);
 
       // Blending is disabled in the opaque pass, so alpha has no effect.
-      expect(scene).toRender([255, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [255, 0, 0, 255]);
 
       collection.blendOption = BlendOption.TRANSLUCENT;
-      expect(scene).toRender([128, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [128, 0, 0, 255]);
 
       collection.blendOption = BlendOption.OPAQUE;
-      expect(scene).toRender([255, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [255, 0, 0, 255]);
     });
 
-    it("does not render draped polygons", function () {
+    it("does not render draped polygons", async function () {
       collection = new BufferPolygonCollection({
         positionDatatype: ComponentDatatype.INT,
         blendOption: BlendOption.OPAQUE,
@@ -104,10 +117,10 @@ describe(
       collection.add({ positions, triangles }, polygon);
 
       scene.primitives.add(collection);
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("renders polygons with color", function () {
+    it("renders polygons with color", async function () {
       collection = new BufferPolygonCollection({
         positionDatatype: ComponentDatatype.INT,
         blendOption: BlendOption.TRANSLUCENT, // override beforeEach
@@ -118,18 +131,18 @@ describe(
       collection.add({ positions, triangles, material }, polygon);
 
       scene.primitives.add(collection);
-      expect(scene).toRender([255, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [255, 0, 0, 255]);
 
       Color.clone(Color.GREEN, material.color);
       polygon.setMaterial(material);
-      expect(scene).toRender([0, 128, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 128, 0, 255]);
 
       material.color.alpha = 0.5;
       polygon.setMaterial(material);
-      expect(scene).toRender([0, 64, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 64, 0, 255]);
     });
 
-    it("renders polygons with updated positions", function () {
+    it("renders polygons with updated positions", async function () {
       collection = new BufferPolygonCollection({
         positionDatatype: ComponentDatatype.INT,
         blendOption: BlendOption.OPAQUE,
@@ -147,14 +160,14 @@ describe(
       collection.add({ positions, triangles, material }, polygon);
 
       scene.primitives.add(collection);
-      expect(scene).toRender([255, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [255, 0, 0, 255]);
 
       collection.get(0, polygon);
       polygon.setPositions(positionsOutOfView);
-      expect(scene).toRender([0, 0, 255, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 255, 255]);
     });
 
-    it("renders polygons with sort order", function () {
+    it("renders polygons with sort order", async function () {
       collection = new BufferPolygonCollection({
         positionDatatype: ComponentDatatype.INT,
         blendOption: BlendOption.OPAQUE,
@@ -169,13 +182,13 @@ describe(
       polygon.setMaterial(new BufferPolygonMaterial({ color: Color.BLUE }));
 
       scene.primitives.add(collection);
-      expect(scene).toRender([255, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [255, 0, 0, 255]);
 
       collection.sort((a, b) => b.featureId - a.featureId);
-      expect(scene).toRender([0, 0, 255, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 255, 255]);
     });
 
-    it("renders polygons with updated modelMatrix", function () {
+    it("renders polygons with updated modelMatrix", async function () {
       collection = new BufferPolygonCollection({
         positionDatatype: ComponentDatatype.INT,
         blendOption: BlendOption.OPAQUE,
@@ -185,25 +198,28 @@ describe(
       collection.add({ positions, triangles }, polygon);
 
       scene.primitives.add(collection);
-      expect(scene).toRender([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 255, 255, 255],
+      );
 
       Matrix4.fromUniformScale(0.0, collection.modelMatrix);
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("does not render if empty", function () {
+    it("does not render if empty", async function () {
       collection = new BufferPolygonCollection({
         positionDatatype: ComponentDatatype.INT,
         blendOption: BlendOption.OPAQUE,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(collection);
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("does not render if collection.show = false", function () {
+    it("does not render if collection.show = false", async function () {
       collection = new BufferPolygonCollection({
         positionDatatype: ComponentDatatype.INT,
         blendOption: BlendOption.OPAQUE,
@@ -213,13 +229,16 @@ describe(
       collection.add({ positions, triangles }, polygon);
 
       scene.primitives.add(collection);
-      expect(scene).toRender([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 255, 255, 255],
+      );
 
       collection.show = false;
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("does not render if polygon.show = false", function () {
+    it("does not render if polygon.show = false", async function () {
       collection = new BufferPolygonCollection({
         positionDatatype: ComponentDatatype.INT,
         blendOption: BlendOption.OPAQUE,
@@ -229,13 +248,16 @@ describe(
       collection.add({ positions, triangles }, polygon);
 
       scene.primitives.add(collection);
-      expect(scene).toRender([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 255, 255, 255],
+      );
 
       polygon.show = false;
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("picks polygons", () => {
+    it("picks polygons", async () => {
       collection = new BufferPolygonCollection({
         positionDatatype: ComponentDatatype.INT,
         allowPicking: true,
@@ -248,13 +270,12 @@ describe(
       scene.primitives.add(collection);
 
       // Polygons drawn and picked in collection order.
-      expect(scene).toPickAndCall((result) => {
-        expect(result.collection).toBe(collection);
-        expect(result.index).toBe(0);
-      });
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toEqual(
+        jasmine.objectContaining({ collection, index: 0 }),
+      );
     });
 
-    it("drill picks polygons", () => {
+    it("drill picks polygons", async () => {
       collection = new BufferPolygonCollection({
         positionDatatype: ComponentDatatype.INT,
         allowPicking: true,
@@ -269,12 +290,11 @@ describe(
       scene.primitives.add(collection);
 
       // Polygons drawn and picked in collection order.
-      expect(scene).toDrillPickAndCall((results) => {
-        expect(results.map((r) => r.index)).toEqual([0, 2]);
-      });
+      const results = await scene.drillPick(Cartesian2.ZERO);
+      expect(results.map((result) => result.index)).toEqual([0, 2]);
     });
 
-    it("does not pick if picking disabled", () => {
+    it("does not pick if picking disabled", async () => {
       collection = new BufferPolygonCollection({
         positionDatatype: ComponentDatatype.INT,
         allowPicking: false,
@@ -285,12 +305,10 @@ describe(
 
       scene.primitives.add(collection);
 
-      expect(scene).toPickAndCall((result) => {
-        expect(result).toBeUndefined();
-      });
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
     });
 
-    it("does not pick if empty", () => {
+    it("does not pick if empty", async () => {
       collection = new BufferPolygonCollection({
         positionDatatype: ComponentDatatype.INT,
         allowPicking: true,
@@ -298,12 +316,10 @@ describe(
 
       scene.primitives.add(collection);
 
-      expect(scene).toPickAndCall((result) => {
-        expect(result).toBeUndefined();
-      });
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
     });
 
-    it("does not pick if collection.show = false", () => {
+    it("does not pick if collection.show = false", async () => {
       collection = new BufferPolygonCollection({
         positionDatatype: ComponentDatatype.INT,
         allowPicking: true,
@@ -314,19 +330,16 @@ describe(
 
       scene.primitives.add(collection);
 
-      expect(scene).toPickAndCall((result) => {
-        expect(result.collection).toBe(collection);
-        expect(result.index).toBe(0);
-      });
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toEqual(
+        jasmine.objectContaining({ collection, index: 0 }),
+      );
 
       collection.show = false;
 
-      expect(scene).toPickAndCall((result) => {
-        expect(result).toBeUndefined();
-      });
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
     });
 
-    it("does not pick if polygon.show = false", () => {
+    it("does not pick if polygon.show = false", async () => {
       collection = new BufferPolygonCollection({
         positionDatatype: ComponentDatatype.INT,
         allowPicking: true,
@@ -338,24 +351,20 @@ describe(
 
       scene.primitives.add(collection);
 
-      expect(scene).toPickAndCall((result) => {
-        expect(result.collection).toBe(collection);
-        expect(result.index).toBe(0);
-      });
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toEqual(
+        jasmine.objectContaining({ collection, index: 0 }),
+      );
 
       collection.get(0, polygon).show = false;
 
-      expect(scene).toPickAndCall((result) => {
-        expect(result.collection).toBe(collection);
-        expect(result.index).toBe(1);
-      });
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toEqual(
+        jasmine.objectContaining({ collection, index: 1 }),
+      );
 
       collection.get(1, polygon).show = false;
 
-      expect(scene).toPickAndCall((result) => {
-        expect(result).toBeUndefined();
-      });
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
     });
   },
-  "WebGL",
+  "WebGPU",
 );

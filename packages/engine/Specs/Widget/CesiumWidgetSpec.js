@@ -37,7 +37,6 @@ import {
   BufferPointCollection,
 } from "../../index.js";
 import DomEventSimulator from "../../../../Specs/DomEventSimulator.js";
-import getWebGLStub from "../../../../Specs/getWebGLStub.js";
 import MockDataSource from "../../../../Specs/MockDataSource.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 import BufferPoint from "../../Source/Scene/BufferPoint.js";
@@ -73,15 +72,14 @@ describe(
       rectangle: Rectangle.MAX_VALUE,
     };
 
-    function createCesiumWidget(container, options) {
-      options = options ?? {};
-      options.contextOptions = options.contextOptions ?? {};
-      options.contextOptions.webgl = options.contextOptions.webgl ?? {};
-      if (!!window.webglStub) {
-        options.contextOptions.getWebGLStub = getWebGLStub;
-      }
-
-      return new CesiumWidget(container, options);
+    function createCesiumWidget(container, options = {}) {
+      return new CesiumWidget(container, {
+        ...options,
+        contextOptions: {
+          ...window.webgpuSpecContextOptions,
+          ...options.contextOptions,
+        },
+      });
     }
 
     it("can create, render, and destroy", function () {
@@ -266,42 +264,18 @@ describe(
       expect(collection.isDestroyed()).toBe(false);
     });
 
-    it("can set contextOptions", function () {
-      const webglOptions = {
-        alpha: true,
-        depth: true, //TODO Change to false when https://bugzilla.mozilla.org/show_bug.cgi?id=745912 is fixed.
-        stencil: true,
-        antialias: false,
-        premultipliedAlpha: true, // Workaround IE 11.0.8, which does not honor false.
-        preserveDrawingBuffer: true,
-        powerPreference: "low-power",
-      };
+    it("configures the canvas with the supplied WebGPU device and alpha mode", async function () {
       const contextOptions = {
-        allowTextureFilterAnisotropic: false,
-        webgl: webglOptions,
+        ...window.webgpuSpecContextOptions,
+        alphaMode: "premultiplied",
       };
+      widget = await CesiumWidget.create(container, { contextOptions });
 
-      widget = createCesiumWidget(container, {
-        contextOptions: contextOptions,
-      });
-
-      const context = widget.scene.context;
-      const contextAttributes = context._gl.getContextAttributes();
-
-      expect(context.options.allowTextureFilterAnisotropic).toEqual(false);
-      expect(contextAttributes.alpha).toEqual(webglOptions.alpha);
-      expect(contextAttributes.depth).toEqual(webglOptions.depth);
-      expect(contextAttributes.stencil).toEqual(webglOptions.stencil);
-      expect(contextAttributes.antialias).toEqual(webglOptions.antialias);
-      expect(contextAttributes.premultipliedAlpha).toEqual(
-        webglOptions.premultipliedAlpha,
-      );
-      expect(contextAttributes.powerPreference).toEqual(
-        webglOptions.powerPreference,
-      );
-      expect(contextAttributes.preserveDrawingBuffer).toEqual(
-        webglOptions.preserveDrawingBuffer,
-      );
+      const gpuContext = widget.canvas.getContext("webgpu");
+      const configuration = gpuContext.getConfiguration();
+      expect(configuration.device).toBe(contextOptions.device);
+      expect(configuration.format).toBe(contextOptions.format);
+      expect(configuration.alphaMode).toBe("premultiplied");
     });
 
     it("can disable Order Independent Translucency", function () {

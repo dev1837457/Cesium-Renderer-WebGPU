@@ -28,16 +28,22 @@ let clippingPlanes;
 
 // Select plane when mouse down
 const downHandler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
-downHandler.setInputAction(function (movement) {
-  const pickedObject = scene.pick(movement.position);
+downHandler.setInputAction(async function (movement) {
+  const pickedObject = /** @type {{id?: Cesium.Entity} | undefined} */ (
+    await scene.pick(movement.position)
+  );
   if (
     Cesium.defined(pickedObject) &&
     Cesium.defined(pickedObject.id) &&
     Cesium.defined(pickedObject.id.plane)
   ) {
     selectedPlane = pickedObject.id.plane;
-    selectedPlane.material = Cesium.Color.WHITE.withAlpha(0.05);
-    selectedPlane.outlineColor = Cesium.Color.WHITE;
+    selectedPlane.material = new Cesium.ColorMaterialProperty(
+      Cesium.Color.WHITE.withAlpha(0.05),
+    );
+    selectedPlane.outlineColor = new Cesium.ConstantProperty(
+      Cesium.Color.WHITE,
+    );
     scene.screenSpaceCameraController.enableInputs = false;
   }
 }, Cesium.ScreenSpaceEventType.LEFT_DOWN);
@@ -46,8 +52,9 @@ downHandler.setInputAction(function (movement) {
 const upHandler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
 upHandler.setInputAction(function () {
   if (Cesium.defined(selectedPlane)) {
-    selectedPlane.material = Cesium.Color.WHITE.withAlpha(0.1);
-    selectedPlane.outlineColor = Cesium.Color.WHITE;
+    selectedPlane.material = new Cesium.ColorMaterialProperty(
+      Cesium.Color.WHITE.withAlpha(0.1),
+    );
     selectedPlane = undefined;
   }
 

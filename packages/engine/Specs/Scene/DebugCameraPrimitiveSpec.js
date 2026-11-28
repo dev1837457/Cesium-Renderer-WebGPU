@@ -64,23 +64,23 @@ describe(
       p.destroy();
     });
 
-    it("renders", function () {
+    it("renders", async function () {
       scene.primitives.add(
         new DebugCameraPrimitive({
           camera: camera,
         }),
       );
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
-    it("does not render when show is false", function () {
+    it("does not render when show is false", async function () {
       scene.primitives.add(
         new DebugCameraPrimitive({
           camera: camera,
           show: false,
         }),
       );
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
     });
 
     it("updates when underlying camera changes", function () {
@@ -108,7 +108,7 @@ describe(
       expect(p._primitive).toBe(primitive);
     });
 
-    it("is picked", function () {
+    it("is picked", async function () {
       const p = scene.primitives.add(
         new DebugCameraPrimitive({
           camera: camera,
@@ -116,10 +116,12 @@ describe(
         }),
       );
 
-      expect(scene).toPickAndCall(function (result) {
-        expect(result.primitive).toBe(p);
-        expect(result.id).toBe("id");
-      });
+      await expectAsync(Promise.resolve(scene)).toPickAndCall(
+        function (result) {
+          expect(result.primitive).toBe(p);
+          expect(result.id).toBe("id");
+        },
+      );
     });
 
     it("isDestroyed", function () {

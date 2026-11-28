@@ -2,7 +2,7 @@
 
 import * as Cesium from "cesium";
 
-const viewer = new Cesium.Viewer("cesiumContainer");
+const viewer = await Cesium.Viewer.create("cesiumContainer");
 
 /**
  * Simple example of writing a Primitive from scratch. This
@@ -125,7 +125,7 @@ function generateTexture(context) {
   return new Cesium.Texture({
     context: context,
     pixelFormat: Cesium.PixelFormat.RGBA,
-    pixelDataType: Cesium.ComponentDatatype.fromTypedArray(textureTypedArray),
+    pixelDatatype: Cesium.PixelDatatype.UNSIGNED_BYTE,
     source: {
       width: width,
       height: 1,
@@ -140,59 +140,85 @@ function generateTexture(context) {
 }
 
 function initialize(primitive, context) {
-  // Inteference patterns made by two plane waves crossing each
-  // other at an angle. The color is based on the height.
-  const vertexShader = `
-            in vec3 a_position;
-            out vec3 v_position;
-            uniform float u_time;
-            void main()
-            {
-                vec2 k = vec2(0.0004, 0.0001);
-                vec2 k2 = vec2(0.0001, 0.0004);
-                float z = 0.0;
-                z += 1000.0 * sin(2.0 * czm_pi * dot(a_position.xy, k) - 0.002 * u_time);
-                z += 1000.0 * sin(2.0 * czm_pi * dot(a_position.xy, k2) - 0.002 * u_time);
-                v_position = a_position;
-                gl_Position = czm_modelViewProjection * vec4(a_position.xy, z, 1.0);
-            }
-            `;
+  // Two plane waves make an interference pattern. Color follows the wave height.
+  const shader = `
+    struct SurfaceUniforms {
+      modelViewProjection: mat4x4f,
+      timeAndDepth: vec4f,
+    }
 
-  const fragmentShader = `
-            in vec3 v_position;
-            uniform float u_time;
-            uniform sampler2D u_texture;
-            void main()
-            {
-                vec2 k = vec2(0.0004, 0.0001);
-                vec2 k2 = vec2(0.0001, 0.0004);
-                float z = 0.0;
-                z += sin(2.0 * czm_pi * dot(v_position.xy, k) - 0.002 * u_time);
-                z += sin(2.0 * czm_pi * dot(v_position.xy, k2) - 0.002 * u_time);
-                // divide by 2 to keep in the range [-1, 1]
-                z *= 0.5;
-                // signed -> unsigned
-                z = 0.5 + 0.5 * z;
-                out_FragColor = texture(u_texture, vec2(z, 0.5));
-            }
-            `;
+    struct VertexOutput {
+      @builtin(position) position: vec4f,
+      @location(0) surfacePosition: vec2f,
+      @location(1) depthFromNear: f32,
+    }
+
+    struct FragmentOutput {
+      @location(0) color: vec4f,
+      @builtin(frag_depth) depth: f32,
+    }
+
+    @group(0) @binding(0) var palette: texture_2d<f32>;
+    @group(0) @binding(1) var paletteSampler: sampler;
+    @group(0) @binding(2) var<uniform> frame: SurfaceUniforms;
+
+    fn wave(position: vec2f) -> f32 {
+      let k1 = vec2f(0.0004, 0.0001);
+      let k2 = vec2f(0.0001, 0.0004);
+      let phase = frame.timeAndDepth.x * 0.002;
+      let tau = 6.283185307179586;
+      return sin(tau * dot(position, k1) - phase) +
+             sin(tau * dot(position, k2) - phase);
+    }
+
+    @vertex fn vertex(@location(0) position: vec3f) -> VertexOutput {
+      var clip = frame.modelViewProjection * vec4f(position.xy, 1000.0 * wave(position.xy), 1.0);
+      let depthFromNear = clip.w - frame.timeAndDepth.y + 1.0;
+      clip.z = (clip.z + clip.w) * 0.5;
+      return VertexOutput(clip, position.xy, depthFromNear);
+    }
+
+    @fragment fn fragment(input: VertexOutput) -> FragmentOutput {
+      let index = 0.5 + 0.25 * wave(input.surfacePosition);
+      let color = textureSampleLevel(palette, paletteSampler, vec2f(index, 0.5), 0.0);
+      var depth = input.position.z;
+      if frame.timeAndDepth.w != 0.0 {
+        depth = log2(max(1.0, input.depthFromNear)) * frame.timeAndDepth.z;
+      }
+      return FragmentOutput(color, depth);
+    }
+  `;
 
   const positionLocation = 0;
-  const attributeLocations = {
-    a_position: positionLocation,
-  };
-
   const renderState = Cesium.RenderState.fromCache({
     depthTest: {
       enabled: true,
     },
   });
 
+  const frameUniforms = new Float32Array(20);
   const shaderProgram = Cesium.ShaderProgram.fromCache({
     context: context,
-    vertexShaderSource: vertexShader,
-    fragmentShaderSource: fragmentShader,
-    attributeLocations: attributeLocations,
+    vertexShaderSource: shader,
+    fragmentShaderSource: shader,
+    vertexShaderEntryPoint: "vertex",
+    fragmentShaderEntryPoint: "fragment",
+    bindingKey: "custom-primitive-wave",
+    textureBindings: [{ texture: "u_texture", sampler: true }],
+    uniformBinding(uniforms, context) {
+      const state = context.uniformState;
+      Cesium.Matrix4.pack(state.modelViewProjection, frameUniforms);
+      frameUniforms.set(
+        [
+          uniforms.u_time(),
+          state.currentFrustum.x,
+          state.oneOverLog2FarDepthFromNearPlusOne,
+          Number(state.frameState.useLogDepth),
+        ],
+        16,
+      );
+      return frameUniforms;
+    },
   });
 
   const positionTypedArray = generateVertices(
@@ -218,7 +244,7 @@ function initialize(primitive, context) {
   const indexBuffer = Cesium.Buffer.createIndexBuffer({
     context: context,
     typedArray: indexTypedArray,
-    indexDatatype: Cesium.ComponentDatatype.fromTypedArray(indexTypedArray),
+    indexDatatype: Cesium.IndexDatatype.UNSIGNED_SHORT,
     usage: Cesium.BufferUsage.STATIC_DRAW,
   });
 
@@ -267,6 +293,20 @@ CustomPrimitive.prototype.update = function (frameState) {
   }
 
   frameState.commandList.push(this.drawCommand);
+};
+
+CustomPrimitive.prototype.isDestroyed = function () {
+  return false;
+};
+
+CustomPrimitive.prototype.destroy = function () {
+  const command = this.drawCommand;
+  if (command !== undefined) {
+    command.vertexArray.destroy();
+    command.shaderProgram.destroy();
+    command.uniformMap.u_texture().destroy();
+  }
+  return Cesium.destroyObject(this);
 };
 
 const position = new Cesium.Cartographic(0, 0, 1000.0);

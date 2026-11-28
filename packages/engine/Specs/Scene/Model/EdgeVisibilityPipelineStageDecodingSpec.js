@@ -1,4 +1,5 @@
 import {
+  AttributeType,
   Cartesian4,
   ComponentDatatype,
   IndexDatatype,
@@ -12,23 +13,21 @@ import {
   ShaderBuilder,
   VertexAttributeSemantic,
 } from "../../../index.js";
-import createContext from "../../../../../Specs/createContext.js";
 import EdgeVisibilityPipelineStage from "../../../Source/Scene/Model/EdgeVisibilityPipelineStage.js";
 import SourceBuffer from "../../../Source/Renderer/Buffer.js";
-import createScene from "../../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../../Specs/createScene.js";
 
 describe("Scene/Model/EdgeVisibilityPipelineStage", function () {
   let context;
   let scene;
   const gltfLoaders = [];
 
-  beforeAll(function () {
-    context = createContext();
-    scene = createScene();
+  beforeAll(async function () {
+    scene = await createWebGPUScene();
+    context = scene.context;
   });
 
   afterAll(function () {
-    context.destroyForSpecs();
     scene.destroyForSpecs();
   });
 
@@ -91,6 +90,7 @@ describe("Scene/Model/EdgeVisibilityPipelineStage", function () {
       attributes: [
         {
           semantic: VertexAttributeSemantic.POSITION,
+          type: AttributeType.VEC3,
           componentDatatype: ComponentDatatype.FLOAT,
           count: 4,
           typedArray: positions,
@@ -251,17 +251,13 @@ describe("Scene/Model/EdgeVisibilityPipelineStage", function () {
 
     // Verify silhouette-specific attributes are added
     const shaderBuilder = renderResources.shaderBuilder;
-    const shaderProgram = shaderBuilder.buildShaderProgram(context);
-
-    // Check for edge visibility defines in the shader program
-    expect(shaderProgram._vertexShaderText).toContain("HAS_EDGE_VISIBILITY");
-    expect(shaderProgram._fragmentShaderText).toContain(
+    const sources = shaderBuilder.buildShaderSources();
+    expect(sources.vertexShaderSource.defines).toContain("HAS_EDGE_VISIBILITY");
+    expect(sources.fragmentShaderSource.defines).toContain(
       "HAS_EDGE_VISIBILITY_MRT",
     );
-
-    // Check for silhouette-related attributes
-    expect(shaderProgram._vertexShaderText).toContain("a_faceNormalA");
-    expect(shaderProgram._vertexShaderText).toContain("a_faceNormalB");
+    expect(sources.vertexShaderSource.sources[0]).toContain("a_faceNormalA");
+    expect(sources.vertexShaderSource.sources[0]).toContain("a_faceNormalB");
   });
 
   it("creates proper edge geometry buffers", function () {
@@ -685,6 +681,7 @@ describe("Scene/Model/EdgeVisibilityPipelineStage", function () {
       attributes: [
         {
           semantic: VertexAttributeSemantic.POSITION,
+          type: AttributeType.VEC3,
           componentDatatype: ComponentDatatype.FLOAT,
           count: 3,
           typedArray: positions,

@@ -1,15 +1,30 @@
-import { Color, defined } from "@cesium/core";
+import { Color } from "@cesium/core";
 import { PostProcessStage, PostProcessStageComposite } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
-import pollToPromise from "../../../../Specs/pollToPromise.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUScenePixels,
+} from "../../../../Specs/webgpu.js";
+
+function constantColorShader(color) {
+  return `@fragment fn main() -> @location(0) vec4f { return ${color}; }`;
+}
+
+const channelShader = `
+  @group(0) @binding(0) var colorTexture: texture_2d<f32>;
+  @fragment fn main(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    let color = textureLoad(colorTexture, vec2i(position.xy), 0);
+    return vec4f(color.r, 0.0, 1.0, 1.0);
+  }
+`;
 
 describe(
   "Scene/PostProcessStageComposite",
   function () {
     let scene;
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
       scene.postProcessStages.fxaa.enabled = false;
     });
 
@@ -23,9 +38,13 @@ describe(
 
     it("constructs", function () {
       const stage = new PostProcessStage({
-        fragmentShader:
-          "uniform vec4 color; void main() { out_FragColor = color; }",
+        fragmentShader: `
+          @group(0) @binding(0) var<uniform> color: vec4f;
+          @fragment fn main() -> @location(0) vec4f { return color; }
+        `,
         uniforms: { color: Color.clone(Color.RED) },
+        uniformBinding: (uniforms) =>
+          Color.pack(uniforms.color(), new Float32Array(4)),
       });
       const uniforms = {
         color: {
@@ -58,11 +77,10 @@ describe(
 
     it("default constructs", function () {
       const stage1 = new PostProcessStage({
-        fragmentShader: "void main() { out_FragColor = vec4(1.0); }",
+        fragmentShader: constantColorShader("vec4f(1.0)"),
       });
       const stage2 = new PostProcessStage({
-        fragmentShader:
-          "void main() { out_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }",
+        fragmentShader: constantColorShader("vec4f(1.0, 0.0, 0.0, 1.0)"),
       });
       const composite = new PostProcessStageComposite({
         stages: [stage1, stage2],
@@ -86,11 +104,10 @@ describe(
 
     it("gets stages", function () {
       const stage1 = new PostProcessStage({
-        fragmentShader: "void main() { out_FragColor = vec4(1.0); }",
+        fragmentShader: constantColorShader("vec4f(1.0)"),
       });
       const stage2 = new PostProcessStage({
-        fragmentShader:
-          "void main() { out_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }",
+        fragmentShader: constantColorShader("vec4f(1.0, 0.0, 0.0, 1.0)"),
       });
       const composite = new PostProcessStageComposite({
         stages: [stage1, stage2],
@@ -101,11 +118,10 @@ describe(
 
     it("throws when get index is invalid", function () {
       const stage1 = new PostProcessStage({
-        fragmentShader: "void main() { out_FragColor = vec4(1.0); }",
+        fragmentShader: constantColorShader("vec4f(1.0)"),
       });
       const stage2 = new PostProcessStage({
-        fragmentShader:
-          "void main() { out_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }",
+        fragmentShader: constantColorShader("vec4f(1.0, 0.0, 0.0, 1.0)"),
       });
       const composite = new PostProcessStageComposite({
         stages: [stage1, stage2],
@@ -118,114 +134,88 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("renders with inputPreviousStageTexture is true", function () {
+    it("renders with inputPreviousStageTexture is true", async function () {
       const stage1 = new PostProcessStage({
-        fragmentShader: "void main() { out_FragColor = vec4(1.0); }",
+        fragmentShader: constantColorShader("vec4f(1.0)"),
       });
       const stage2 = new PostProcessStage({
-        fragmentShader:
-          "uniform sampler2D colorTexture;\n" +
-          "in vec2 v_textureCoordinates;\n" +
-          "void main() {\n" +
-          "    vec4 color = texture(colorTexture, v_textureCoordinates);\n" +
-          "    out_FragColor = vec4(color.r, 0.0, 1.0, 1.0);\n" +
-          "}",
+        fragmentShader: channelShader,
+        textureBindings: ["colorTexture"],
       });
       const composite = new PostProcessStageComposite({
         stages: [stage1, stage2],
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       scene.postProcessStages.add(composite);
       scene.renderForSpecs(); // update to ready;
-      expect(scene).toRender([255, 0, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 0, 255, 255],
+      );
     });
 
-    it("renders with inputPreviousStageTexture is false", function () {
+    it("renders with inputPreviousStageTexture is false", async function () {
       const stage1 = new PostProcessStage({
-        fragmentShader: "void main() { out_FragColor = vec4(1.0); }",
+        fragmentShader: constantColorShader("vec4f(1.0)"),
       });
       const stage2 = new PostProcessStage({
-        fragmentShader:
-          "uniform sampler2D colorTexture;\n" +
-          "in vec2 v_textureCoordinates;\n" +
-          "void main() {\n" +
-          "    vec4 color = texture(colorTexture, v_textureCoordinates);\n" +
-          "    out_FragColor = vec4(color.r, 0.0, 1.0, 1.0);\n" +
-          "}",
+        fragmentShader: channelShader,
+        textureBindings: ["colorTexture"],
       });
       const composite = new PostProcessStageComposite({
         stages: [stage1, stage2],
         inputPreviousStageTexture: false,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       scene.postProcessStages.add(composite);
       scene.renderForSpecs(); // update to ready;
-      expect(scene).toRender([0, 0, 255, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 255, 255]);
     });
 
-    it("does not run a stage that requires depth textures when depth textures are not supported", function () {
-      const s = createScene({
-        contextOptions: {
-          requestWebgl1: true,
-        },
-      });
-      s.context._depthTexture = false;
-
-      if (defined(s._view.globeDepth)) {
-        s._view.globeDepth.destroy();
-        s._view.globeDepth = undefined;
-        if (defined(s._view.oit)) {
-          s._view.oit.destroy();
-          s._view.oit = undefined;
-        }
-      }
-
-      expect(s).toRender([0, 0, 0, 255]);
-      // Dummy Stage
-      const bgColor = 51; // Choose a factor of 255 to make sure there aren't rounding issues
-      s.postProcessStages.add(
+    it("does not run a composite that requires an unavailable depth texture", async function () {
+      spyOnProperty(scene.context, "depthTexture", "get").and.returnValue(
+        false,
+      );
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
+      const gray = 51;
+      scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader: `void main() { out_FragColor = vec4(vec3(${
-            bgColor / 255
-          }), 1.0); }`,
+          fragmentShader: constantColorShader(
+            `vec4f(vec3f(${gray / 255}), 1.0)`,
+          ),
         }),
       );
-
-      //Stage we expect to not run
-      const stage = s.postProcessStages.add(
+      scene.postProcessStages.add(
         new PostProcessStageComposite({
           stages: [
             new PostProcessStage({
-              fragmentShader:
-                "uniform sampler2D depthTexture; void main() { out_FragColor = vec4(1.0); }",
+              fragmentShader: `
+                @group(0) @binding(0) var depthTexture: texture_depth_2d;
+                @fragment fn main() -> @location(0) vec4f {
+                  return vec4f(vec3f(textureLoad(depthTexture, vec2i(0), 0)), 1.0);
+                }`,
+              textureBindings: ["depthTexture"],
             }),
           ],
         }),
       );
-      return pollToPromise(function () {
-        s.renderForSpecs();
-        return stage.ready;
-      })
-        .then(function () {
-          expect(s).toRender([bgColor, bgColor, bgColor, 255]);
-        })
-        .finally(function (e) {
-          s.destroyForSpecs();
-          if (e) {
-            return Promise.reject(e);
-          }
-        });
+      scene.renderForSpecs();
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [
+        gray,
+        gray,
+        gray,
+        255,
+      ]);
     });
 
     it("destroys", function () {
       const stage1 = new PostProcessStage({
-        fragmentShader: "void main() { out_FragColor = vec4(1.0); }",
+        fragmentShader: constantColorShader("vec4f(1.0)"),
       });
       const stage2 = new PostProcessStage({
-        fragmentShader:
-          "void main() { out_FragColor = vec4(1.0, 0.0, 0.0, 1.0); }",
+        fragmentShader: constantColorShader("vec4f(1.0, 0.0, 0.0, 1.0)"),
       });
       const composite = new PostProcessStageComposite({
         stages: [stage1, stage2],

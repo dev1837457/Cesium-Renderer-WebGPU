@@ -27,8 +27,8 @@
   </head>
   <body>
     <div id="cesiumContainer"></div>
-    <script>
-      const viewer = new Cesium.Viewer("cesiumContainer");
+    <script type="module">
+      const viewer = await Cesium.Viewer.create("cesiumContainer");
     </script>
   </body>
 </html>

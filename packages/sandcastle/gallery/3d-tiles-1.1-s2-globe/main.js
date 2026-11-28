@@ -3,7 +3,7 @@ import Sandcastle from "Sandcastle";
 
 // One World Terrain Base Globe provided by Maxar
 
-const viewer = new Cesium.Viewer("cesiumContainer", {
+const viewer = await Cesium.Viewer.create("cesiumContainer", {
   globe: false,
 });
 const scene = viewer.scene;
@@ -61,18 +61,18 @@ const customShader = new Cesium.CustomShader({
     },
   },
   fragmentShaderText: `
-            void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+            fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
             {
-              int featureId = fsInput.featureIds.featureId_0;
+              let featureId = fsInput.featureIds.featureId_0;
               // Use cartesian coordinates but scale to be roughly [-1, 1]
-              vec3 positionWC = fsInput.attributes.positionWC / 6.3e6;
+              let positionWC = fsInput.attributes.positionWC / 6.3e6;
               if (featureId == 60)
               {
                 // Something like FM synthesis to make irregularly spaced waves
-                float wave = sin(14.0 * positionWC.z - u_time);
-                wave = 0.5 + 0.5 * sin(10.0 * wave * positionWC.z - u_time);
+                var wave = sin(14.0 * positionWC.z - customUniforms.u_time);
+                wave = 0.5 + 0.5 * sin(10.0 * wave * positionWC.z - customUniforms.u_time);
                 // mix in an over-saturated version of the diffuse to make shimmering bands of color
-                material.diffuse = mix(material.diffuse, material.diffuse * 3.0, wave);
+                (*material).diffuse = mix((*material).diffuse, (*material).diffuse * 3.0, wave);
               }
             }
             `,
@@ -109,9 +109,9 @@ metadataOverlay.style.borderRadius = "4px";
 
 let tableHtmlScratch;
 
-handler.setInputAction(function (movement) {
+handler.setInputAction(async function (movement) {
   if (enablePicking) {
-    const feature = scene.pick(movement.endPosition);
+    const feature = await scene.pick(movement.endPosition);
     if (feature instanceof Cesium.Cesium3DTileFeature) {
       metadataOverlay.style.display = "block";
       metadataOverlay.style.bottom = `${

@@ -699,7 +699,7 @@ describe(
         { vectorGeoJson: true },
       );
 
-      Cesium3DTilesTester.expectRender(scene, tileset);
+      await Cesium3DTilesTester.expectRender(scene, tileset);
     });
 
     it("picks GeoJSON polygons", async () => {
@@ -710,7 +710,7 @@ describe(
       );
       const content = tileset.root.content;
 
-      expect(scene).toPickAndCall((result) => {
+      await expectAsync(Promise.resolve(scene)).toPickAndCall((result) => {
         expect(result).toBe(content.getFeature(0, 0));
         expect(result.primitive).toBe(tileset);
         expect(result.getProperty("name")).toBe("UL");

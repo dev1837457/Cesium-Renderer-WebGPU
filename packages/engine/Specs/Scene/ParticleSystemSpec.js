@@ -381,9 +381,9 @@ describe("Scene/ParticleSystem", function () {
     return pollToPromise(function () {
       scene.renderForSpecs();
       return system._billboardCollection.get(0).ready;
-    }).then(function () {
+    }).then(async function () {
       // finally render
-      expect(scene).toRender([0, 255, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 255, 0, 255]);
     });
   });
 

@@ -1,119 +1,74 @@
-import { Cartesian3, PrimitiveType } from "@cesium/core";
+import { loadCubeMap } from "../../index.js";
+import { createWebGPUContext } from "../../../../Specs/createContext.js";
 import {
-  Buffer,
-  BufferUsage,
-  DrawCommand,
-  loadCubeMap,
-  ShaderProgram,
-  VertexArray,
-} from "../../index.js";
-import createContext from "../../../../Specs/createContext.js";
+  expectWebGPUPixels,
+  readWebGPUPixels,
+} from "../../../../Specs/webgpu.js";
 
 describe(
   "Renderer/loadCubeMap",
   function () {
     let context;
 
-    beforeAll(function () {
-      context = createContext();
+    beforeAll(async function () {
+      context = await createWebGPUContext();
     });
 
     afterAll(function () {
       context.destroyForSpecs();
     });
 
-    it("loads a cube map", function () {
-      return loadCubeMap(context, {
+    it("loads a cube map", async function () {
+      const cubeMap = await loadCubeMap(context, {
         positiveX: "./Data/Images/Green.png",
         negativeX: "./Data/Images/Blue.png",
         positiveY: "./Data/Images/Green.png",
         negativeY: "./Data/Images/Blue.png",
         positiveZ: "./Data/Images/Green.png",
         negativeZ: "./Data/Images/Blue.png",
-      }).then(function (cm) {
-        expect(cm.width).toEqual(1);
-        expect(cm.height).toEqual(1);
-
-        const vs =
-          "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-        const fs =
-          "uniform samplerCube u_texture;" +
-          "uniform mediump vec3 u_direction;" +
-          "void main() { out_FragColor = czm_textureCube(u_texture, normalize(u_direction)); }";
-        const sp = ShaderProgram.fromCache({
-          context: context,
-          vertexShaderSource: vs,
-          fragmentShaderSource: fs,
-          attributeLocations: {
-            position: 0,
-          },
-        });
-        const uniformMap = {
-          direction: undefined,
-
-          u_texture: function () {
-            return cm;
-          },
-          u_direction: function () {
-            return this.direction;
-          },
-        };
-
-        const va = new VertexArray({
-          context: context,
-          attributes: [
-            {
-              vertexBuffer: Buffer.createVertexBuffer({
-                context: context,
-                typedArray: new Float32Array([0, 0, 0, 1]),
-                usage: BufferUsage.STATIC_DRAW,
-              }),
-              componentsPerAttribute: 4,
-            },
-          ],
-        });
-
-        const command = new DrawCommand({
-          primitiveType: PrimitiveType.POINTS,
-          shaderProgram: sp,
-          vertexArray: va,
-          uniformMap: uniformMap,
-        });
-
-        // +X is green
-        uniformMap.direction = new Cartesian3(1, 0, 0);
-        command.execute(context);
-        expect(context).toReadPixels([0, 255, 0, 255]);
-
-        // -X is blue
-        uniformMap.direction = new Cartesian3(-1, 0, 0);
-        command.execute(context);
-        expect(context).toReadPixels([0, 0, 255, 255]);
-
-        // +Y is green
-        uniformMap.direction = new Cartesian3(0, 1, 0);
-        command.execute(context);
-        expect(context).toReadPixels([0, 255, 0, 255]);
-
-        // -Y is blue
-        uniformMap.direction = new Cartesian3(0, -1, 0);
-        command.execute(context);
-        expect(context).toReadPixels([0, 0, 255, 255]);
-
-        // +Z is green
-        uniformMap.direction = new Cartesian3(0, 0, 1);
-        command.execute(context);
-        expect(context).toReadPixels([0, 255, 0, 255]);
-
-        // -Z is blue
-        uniformMap.direction = new Cartesian3(0, 0, -1);
-        command.execute(context);
-        expect(context).toReadPixels([0, 0, 255, 255]);
-
-        sp.destroy();
-        va.destroy();
-        cm.destroy();
       });
+      expect(cubeMap.width).toEqual(1);
+      expect(cubeMap.height).toEqual(1);
+
+      const directions = [
+        [1, 0, 0],
+        [-1, 0, 0],
+        [0, 1, 0],
+        [0, -1, 0],
+        [0, 0, 1],
+        [0, 0, -1],
+      ];
+      let direction;
+      const command = context.createViewportQuadCommand(
+        `
+          @group(0) @binding(0) var image: texture_cube<f32>;
+          @group(0) @binding(1) var imageSampler: sampler;
+          @group(0) @binding(2) var<uniform> direction: vec4f;
+          @fragment fn main() -> @location(0) vec4f {
+            return textureSampleLevel(image, imageSampler, direction.xyz, 0.0);
+          }
+        `,
+        {
+          uniformMap: { image: () => cubeMap },
+          textureBindings: [{ texture: "image", sampler: true }],
+          uniformBinding: () => new Float32Array([...direction, 0.0]),
+          bindingKey: "loadCubeMap",
+        },
+      );
+      try {
+        const draw = () => command.execute(context);
+        for (const [index, face] of directions.entries()) {
+          direction = face;
+          const pixels = await readWebGPUPixels(context, draw);
+          expectWebGPUPixels(
+            pixels,
+            index % 2 === 0 ? [0, 255, 0, 255] : [0, 0, 255, 255],
+          );
+        }
+      } finally {
+        command.shaderProgram.destroy();
+        cubeMap.destroy();
+      }
     });
 
     it("calls error function when positiveX does not exist", function () {

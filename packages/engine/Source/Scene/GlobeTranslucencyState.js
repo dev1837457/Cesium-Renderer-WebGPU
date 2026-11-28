@@ -1,8 +1,16 @@
-import { NearFarScalar, Rectangle, combine, defined } from "@cesium/core";
+import {
+  Cartesian4,
+  NearFarScalar,
+  Rectangle,
+  combine,
+  defined,
+} from "@cesium/core";
+import Buffer from "../Renderer/Buffer.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
+import globeTranslucencyShader from "../Shaders/WebGPU/GlobeTranslucency.js";
+import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
 import BlendingState from "./BlendingState.js";
 import CullFace from "./CullFace.js";
 import SceneMode from "./SceneMode.js";
@@ -362,165 +370,55 @@ function getDerivedCommandTypes(
   return length;
 }
 
-function removeDefine(defines, defineToRemove) {
-  const index = defines.indexOf(defineToRemove);
-  if (index > -1) {
-    defines.splice(index, 1);
-  }
-}
-
-function hasDefine(defines, define) {
-  return defines.indexOf(define) > -1;
-}
-
-function getOpaqueFrontFaceShaderProgram(vs, fs) {
-  removeDefine(vs.defines, "TRANSLUCENT");
-  removeDefine(fs.defines, "TRANSLUCENT");
-}
-
-function getOpaqueBackFaceShaderProgram(vs, fs) {
-  removeDefine(vs.defines, "GROUND_ATMOSPHERE");
-  removeDefine(fs.defines, "GROUND_ATMOSPHERE");
-  removeDefine(vs.defines, "FOG");
-  removeDefine(fs.defines, "FOG");
-  removeDefine(vs.defines, "TRANSLUCENT");
-  removeDefine(fs.defines, "TRANSLUCENT");
-}
-
-function getDepthOnlyShaderProgram(vs, fs) {
-  if (
-    hasDefine(fs.defines, "TILE_LIMIT_RECTANGLE") ||
-    hasDefine(fs.defines, "ENABLE_CLIPPING_PLANES")
-  ) {
-    // Need to execute the full shader if discard is called
-    return;
-  }
-
-  const depthOnlyShader =
-    "void main() \n" + "{ \n" + "    out_FragColor = vec4(1.0); \n" + "} \n";
-
-  fs.sources = [depthOnlyShader];
-}
-
-function getTranslucentShaderProgram(vs, fs) {
-  const sources = fs.sources;
-  const length = sources.length;
-  for (let i = 0; i < length; ++i) {
-    sources[i] = ShaderSource.replaceMain(
-      sources[i],
-      "czm_globe_translucency_main",
-    );
-  }
-
-  const globeTranslucencyMain =
-    "\n\n" +
-    "uniform sampler2D u_classificationTexture; \n" +
-    "void main() \n" +
-    "{ \n" +
-    "    vec2 st = gl_FragCoord.xy / czm_viewport.zw; \n" +
-    "#ifdef MANUAL_DEPTH_TEST \n" +
-    "    float logDepthOrDepth = czm_unpackDepth(texture(czm_globeDepthTexture, st)); \n" +
-    "    if (logDepthOrDepth != 0.0) \n" +
-    "    { \n" +
-    "        vec4 eyeCoordinate = czm_windowToEyeCoordinates(gl_FragCoord.xy, logDepthOrDepth); \n" +
-    "        float depthEC = eyeCoordinate.z / eyeCoordinate.w; \n" +
-    "        if (v_positionEC.z < depthEC) \n" +
-    "        { \n" +
-    "            discard; \n" +
-    "        } \n" +
-    "    } \n" +
-    "#endif \n" +
-    "    czm_globe_translucency_main(); \n" +
-    "    vec4 classificationColor = texture(u_classificationTexture, st); \n" +
-    "    if (classificationColor.a > 0.0) \n" +
-    "    { \n" +
-    "        // Reverse premultiplication process to get the correct composited result of the classification primitives \n" +
-    "        classificationColor.rgb /= classificationColor.a; \n" +
-    "    } \n" +
-    "    out_FragColor = classificationColor * vec4(classificationColor.aaa, 1.0) + out_FragColor * (1.0 - classificationColor.a); \n" +
-    "} \n";
-
-  sources.push(globeTranslucencyMain);
-}
-
-function getTranslucentBackFaceShaderProgram(vs, fs) {
-  getTranslucentShaderProgram(vs, fs);
-  removeDefine(vs.defines, "GROUND_ATMOSPHERE");
-  removeDefine(fs.defines, "GROUND_ATMOSPHERE");
-  removeDefine(vs.defines, "FOG");
-  removeDefine(fs.defines, "FOG");
-}
-
-function getTranslucentFrontFaceManualDepthTestShaderProgram(vs, fs) {
-  getTranslucentShaderProgram(vs, fs);
-  vs.defines.push("GENERATE_POSITION");
-  fs.defines.push("MANUAL_DEPTH_TEST");
-}
-
-function getTranslucentBackFaceManualDepthTestShaderProgram(vs, fs) {
-  getTranslucentBackFaceShaderProgram(vs, fs);
-  vs.defines.push("GENERATE_POSITION");
-  fs.defines.push("MANUAL_DEPTH_TEST");
-}
-
-function getPickShaderProgram(vs, fs) {
-  const pickShader =
-    "uniform sampler2D u_classificationTexture; \n" +
-    "void main() \n" +
-    "{ \n" +
-    "    vec2 st = gl_FragCoord.xy / czm_viewport.zw; \n" +
-    "    vec4 pickColor = texture(u_classificationTexture, st); \n" +
-    "    if (pickColor == vec4(0.0)) \n" +
-    "    { \n" +
-    "        discard; \n" +
-    "    } \n" +
-    "    out_FragColor = pickColor; \n" +
-    "} \n";
-
-  fs.sources = [pickShader];
-}
-
-function getDerivedShaderProgram(
-  context,
-  shaderProgram,
-  derivedShaderProgram,
-  shaderProgramDirty,
-  getShaderProgramFunction,
-  cacheName,
-) {
-  if (!defined(getShaderProgramFunction)) {
+function getDerivedShaderProgram(shaderProgram, type) {
+  const manualDepthTest =
+    type === DerivedCommandType.TRANSLUCENT_FRONT_FACE_MANUAL_DEPTH_TEST ||
+    type === DerivedCommandType.TRANSLUCENT_BACK_FACE_MANUAL_DEPTH_TEST;
+  const pick =
+    type === DerivedCommandType.PICK_FRONT_FACE ||
+    type === DerivedCommandType.PICK_BACK_FACE;
+  if (type < DerivedCommandType.TRANSLUCENT_FRONT_FACE) {
     return shaderProgram;
   }
 
-  if (!shaderProgramDirty && defined(derivedShaderProgram)) {
-    return derivedShaderProgram;
-  }
-
-  let shader = context.shaderCache.getDerivedShaderProgram(
-    shaderProgram,
-    cacheName,
-  );
-  if (!defined(shader)) {
-    const attributeLocations = shaderProgram._attributeLocations;
-    const vs = shaderProgram.vertexShaderSource.clone();
-    const fs = shaderProgram.fragmentShaderSource.clone();
-    vs.defines = defined(vs.defines) ? vs.defines.slice(0) : [];
-    fs.defines = defined(fs.defines) ? fs.defines.slice(0) : [];
-
-    getShaderProgramFunction(vs, fs);
-
-    shader = context.shaderCache.createDerivedShaderProgram(
-      shaderProgram,
-      cacheName,
-      {
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: attributeLocations,
-      },
-    );
-  }
-
-  return shader;
+  const key = pick
+    ? "pickClassification"
+    : manualDepthTest
+      ? "translucentSurfaceDepthTest"
+      : "translucentSurface";
+  return shaderProgram.getDerivedProgram(key, {
+    fragmentShaderSource: `${shaderProgram.fragmentShaderSource}\n${weightedTranslucency}\n${globeTranslucencyShader}`,
+    fragmentShaderEntryPoint: pick
+      ? "pickClassification"
+      : "translucentSurface",
+    oitFragmentEntryPoint: pick ? undefined : "translucentOit",
+    supportsShadows: false,
+    shadowReceiverSource: undefined,
+    getBindGroups(pipeline, command, context) {
+      const groups = shaderProgram.getBindGroups(pipeline, command, context);
+      const uniforms = command.uniformMap;
+      const values = new Float32Array(16);
+      Cartesian4.pack(uniforms.u_frontFaceAlphaByDistance(), values, 0);
+      Cartesian4.pack(uniforms.u_backFaceAlphaByDistance(), values, 4);
+      Cartesian4.pack(uniforms.u_translucencyRectangle(), values, 8);
+      const depth = context.uniformState.globeDepthTexture;
+      values[12] = manualDepthTest && depth !== undefined ? 1.0 : 0.0;
+      const buffer = Buffer.createUniformBuffer({
+        context,
+        typedArray: values,
+      });
+      context.destroyAfterFrame(buffer);
+      groups[1] = context.device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(1),
+        entries: [
+          { binding: 0, resource: { buffer: buffer._getBuffer() } },
+          { binding: 1, resource: uniforms.u_classificationTexture().view },
+          { binding: 2, resource: (depth ?? context.defaultTexture).view },
+        ],
+      });
+      return groups;
+    },
+  });
 }
 
 function getOpaqueFrontFaceRenderState(renderState) {
@@ -646,7 +544,6 @@ function getDerivedUniformMap(
 function DerivedCommandPack(options) {
   this.pass = options.pass;
   this.pickOnly = options.pickOnly;
-  this.getShaderProgramFunction = options.getShaderProgramFunction;
   this.getRenderStateFunction = options.getRenderStateFunction;
   this.getUniformMapFunction = options.getUniformMapFunction;
   this.renderStateCache = {};
@@ -658,7 +555,6 @@ function createDerivedCommandPacks() {
     new DerivedCommandPack({
       pass: Pass.GLOBE,
       pickOnly: false,
-      getShaderProgramFunction: getOpaqueFrontFaceShaderProgram,
       getRenderStateFunction: getOpaqueFrontFaceRenderState,
       getUniformMapFunction: undefined,
     }),
@@ -666,7 +562,6 @@ function createDerivedCommandPacks() {
     new DerivedCommandPack({
       pass: Pass.GLOBE,
       pickOnly: false,
-      getShaderProgramFunction: getOpaqueBackFaceShaderProgram,
       getRenderStateFunction: getOpaqueBackFaceRenderState,
       getUniformMapFunction: undefined,
     }),
@@ -674,7 +569,6 @@ function createDerivedCommandPacks() {
     new DerivedCommandPack({
       pass: Pass.GLOBE,
       pickOnly: false,
-      getShaderProgramFunction: getDepthOnlyShaderProgram,
       getRenderStateFunction: getDepthOnlyFrontFaceRenderState,
       getUniformMapFunction: undefined,
     }),
@@ -682,7 +576,6 @@ function createDerivedCommandPacks() {
     new DerivedCommandPack({
       pass: Pass.GLOBE,
       pickOnly: false,
-      getShaderProgramFunction: getDepthOnlyShaderProgram,
       getRenderStateFunction: getDepthOnlyBackFaceRenderState,
       getUniformMapFunction: undefined,
     }),
@@ -690,7 +583,6 @@ function createDerivedCommandPacks() {
     new DerivedCommandPack({
       pass: Pass.GLOBE,
       pickOnly: false,
-      getShaderProgramFunction: getDepthOnlyShaderProgram,
       getRenderStateFunction: getDepthOnlyFrontAndBackFaceRenderState,
       getUniformMapFunction: undefined,
     }),
@@ -698,7 +590,6 @@ function createDerivedCommandPacks() {
     new DerivedCommandPack({
       pass: Pass.TRANSLUCENT,
       pickOnly: false,
-      getShaderProgramFunction: getTranslucentShaderProgram,
       getRenderStateFunction: getTranslucentFrontFaceRenderState,
       getUniformMapFunction: getTranslucencyUniformMap,
     }),
@@ -706,7 +597,6 @@ function createDerivedCommandPacks() {
     new DerivedCommandPack({
       pass: Pass.TRANSLUCENT,
       pickOnly: false,
-      getShaderProgramFunction: getTranslucentBackFaceShaderProgram,
       getRenderStateFunction: getTranslucentBackFaceRenderState,
       getUniformMapFunction: getTranslucencyUniformMap,
     }),
@@ -714,8 +604,6 @@ function createDerivedCommandPacks() {
     new DerivedCommandPack({
       pass: Pass.TRANSLUCENT,
       pickOnly: false,
-      getShaderProgramFunction:
-        getTranslucentFrontFaceManualDepthTestShaderProgram,
       getRenderStateFunction: getTranslucentFrontFaceRenderState,
       getUniformMapFunction: getTranslucencyUniformMap,
     }),
@@ -723,8 +611,6 @@ function createDerivedCommandPacks() {
     new DerivedCommandPack({
       pass: Pass.TRANSLUCENT,
       pickOnly: false,
-      getShaderProgramFunction:
-        getTranslucentBackFaceManualDepthTestShaderProgram,
       getRenderStateFunction: getTranslucentBackFaceRenderState,
       getUniformMapFunction: getTranslucencyUniformMap,
     }),
@@ -732,7 +618,6 @@ function createDerivedCommandPacks() {
     new DerivedCommandPack({
       pass: Pass.TRANSLUCENT,
       pickOnly: true,
-      getShaderProgramFunction: getPickShaderProgram,
       getRenderStateFunction: getPickFrontFaceRenderState,
       getUniformMapFunction: getTranslucencyUniformMap,
     }),
@@ -740,7 +625,6 @@ function createDerivedCommandPacks() {
     new DerivedCommandPack({
       pass: Pass.TRANSLUCENT,
       pickOnly: true,
-      getShaderProgramFunction: getPickShaderProgram,
       getRenderStateFunction: getPickBackFaceRenderState,
       getUniformMapFunction: getTranslucencyUniformMap,
     }),
@@ -892,14 +776,10 @@ function updateDerivedCommands(
         derivedUniformMapDirty,
         derivedCommandPack.getUniformMapFunction,
       );
-      derivedCommand.shaderProgram = getDerivedShaderProgram(
-        frameState.context,
-        command.shaderProgram,
-        derivedShaderProgram,
-        derivedShaderProgramDirty,
-        derivedCommandPack.getShaderProgramFunction,
-        derivedCommandName,
-      );
+      derivedCommand.shaderProgram =
+        derivedShaderProgramDirty || derivedShaderProgram === undefined
+          ? getDerivedShaderProgram(command.shaderProgram, derivedCommandType)
+          : derivedShaderProgram;
       derivedCommand.renderState = getDerivedRenderState(
         command.renderState,
         derivedRenderState,

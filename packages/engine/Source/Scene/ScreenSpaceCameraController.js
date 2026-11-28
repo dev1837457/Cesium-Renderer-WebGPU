@@ -1151,7 +1151,8 @@ function pickPosition(controller, mousePosition, result) {
 
   let depthIntersection;
   if (scene.pickPositionSupported) {
-    depthIntersection = scene.pickPositionWorldCoordinates(
+    depthIntersection = scene._picking.getCameraDepth(
+      scene,
       mousePosition,
       scratchDepthIntersection,
     );

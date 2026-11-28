@@ -50,10 +50,11 @@ describe("Scene/buildVoxelDrawCommands", function () {
     buildVoxelDrawCommands(primitive, scene.context);
 
     const { shaderProgram } = primitive._drawCommand;
-    const fragmentShaderText = shaderProgram._fragmentShaderText;
-    const clippingFunctionSignature =
-      "vec4 getClippingPlane(highp sampler2D packedPlanes, int planeNumber)";
-
-    expect(fragmentShaderText.includes(clippingFunctionSignature)).toBe(true);
+    expect(shaderProgram.fragmentShaderSource).toContain(
+      "const CLIP_COUNT: i32 = 2;",
+    );
+    expect(shaderProgram.fragmentShaderSource).toContain(
+      "intersectClippingPlanes(local, intersections);",
+    );
   });
 });

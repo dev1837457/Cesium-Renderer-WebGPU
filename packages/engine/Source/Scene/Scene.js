@@ -2,6 +2,7 @@ import {
   BoundingRectangle,
   BoundingSphere,
   BoxGeometry,
+  Cartesian2,
   Cartesian3,
   Cartographic,
   Check,
@@ -27,7 +28,6 @@ import {
   PerspectiveFrustum,
   PerspectiveOffCenterFrustum,
   Rectangle,
-  clone,
   createGuid,
   defined,
   destroyObject,
@@ -105,7 +105,7 @@ const requestRenderAfterFrame = function (scene) {
  *
  * @param {object} options Object with the following properties:
  * @param {HTMLCanvasElement} options.canvas The HTML canvas element to create the scene for.
- * @param {ContextOptions} [options.contextOptions] Context and WebGL creation properties.
+ * @param {ContextOptions} [options.contextOptions] WebGPU device and canvas options.
  * @param {Element} [options.creditContainer] The HTML element in which the credits will be displayed. If not specified, a credit container will be created and added as a sibling of the canvas.
  * @param {Element} [options.creditViewport] The HTML element in which to display the credit popup.  If not specified, the viewport will be added as a sibling of the canvas.
  * @param {Ellipsoid} [options.ellipsoid=Ellipsoid.default] The default ellipsoid. If not specified, the default ellipsoid is used.
@@ -117,21 +117,14 @@ const requestRenderAfterFrame = function (scene) {
  * @param {boolean} [options.requestRenderMode=false] If true, rendering a frame will only occur when needed as determined by changes within the scene. Enabling improves performance of the application, but requires using {@link Scene#requestRender} to render a new frame explicitly in this mode. This will be necessary in many cases after making changes to the scene in other parts of the API. See {@link https://cesium.com/blog/2018/01/24/cesium-scene-rendering-performance/|Improving Performance with Explicit Rendering}.
  * @param {number} [options.maximumRenderTimeChange=0.0] If requestRenderMode is true, this value defines the maximum change in simulation time allowed before a render is requested. See {@link https://cesium.com/blog/2018/01/24/cesium-scene-rendering-performance/|Improving Performance with Explicit Rendering}.
  * @param {number} [options.depthPlaneEllipsoidOffset=0.0] Adjust the DepthPlane to address rendering artefacts below ellipsoid zero elevation.
- * @param {number} [options.msaaSamples=4] If provided, this value controls the rate of multisample antialiasing. Typical multisampling rates are 2, 4, and sometimes 8 samples per pixel. Higher sampling rates of MSAA may impact performance in exchange for improved visual quality. This value only applies to WebGL2 contexts that support multisample render targets. Set to 1 to disable MSAA.
+ * @param {number} [options.msaaSamples=4] The number of samples per pixel for multisample antialiasing. Use 4 for antialiasing or 1 for single-sample rendering.
  *
  * @see CesiumWidget
- * @see {@link http://www.khronos.org/registry/webgl/specs/latest/#5.2|WebGLContextAttributes}
  *
  * @exception {DeveloperError} options and options.canvas are required.
  *
  * @example
- * // Create scene without anisotropic texture filtering
- * const scene = new Cesium.Scene({
- *   canvas : canvas,
- *   contextOptions : {
- *     allowTextureFilterAnisotropic : false
- *   }
- * });
+ * const scene = await Cesium.Scene.create({ canvas });
  */
 function Scene(options) {
   options = options ?? Frozen.EMPTY_OBJECT;
@@ -149,8 +142,7 @@ function Scene(options) {
   if (countReferences) {
     this._context = options.contextOptions.createSceneContext(canvas);
   } else {
-    const contextOptions = clone(options.contextOptions);
-    this._context = new Context(canvas, contextOptions);
+    this._context = new Context(canvas, options.contextOptions);
   }
   const context = this._context;
 
@@ -224,6 +216,11 @@ function Scene(options) {
   });
   this._depthClearCommand = new ClearCommand({
     depth: 1.0,
+    owner: this,
+  });
+  this._depthStencilClearCommand = new ClearCommand({
+    depth: 1.0,
+    stencil: 0,
     owner: this,
   });
   this._stencilClearCommand = new ClearCommand({
@@ -526,13 +523,13 @@ function Scene(options) {
    *
    * @example
    * // picking the position of a translucent primitive
-   * viewer.screenSpaceEventHandler.setInputAction(function onLeftClick(movement) {
-   *      const pickedFeature = viewer.scene.pick(movement.position);
+   * viewer.screenSpaceEventHandler.setInputAction(async function onLeftClick(movement) {
+   *      const pickedFeature = await viewer.scene.pick(movement.position);
    *      if (!Cesium.defined(pickedFeature)) {
    *          // nothing picked
    *          return;
    *      }
-   *      const worldPosition = viewer.scene.pickPosition(movement.position);
+   *      const worldPosition = await viewer.scene.pickPosition(movement.position);
    * }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
    *
    * @type {boolean}
@@ -598,7 +595,6 @@ function Scene(options) {
   /**
    * The highlight color of unclassified 3D Tile geometry when {@link Scene#invertClassification} is <code>true</code>.
    * <p>When the color's alpha is less than 1.0, the unclassified portions of the 3D Tiles will not blend correctly with the classified positions of the 3D Tiles.</p>
-   * <p>Also, when the color's alpha is less than 1.0, the WEBGL_depth_texture and EXT_frag_depth WebGL extensions must be supported.</p>
    * @type {Color}
    * @default Color.WHITE
    */
@@ -867,7 +863,7 @@ Object.defineProperties(Scene.prototype, {
   },
 
   /**
-   * The maximum aliased line width, in pixels, supported by this WebGL implementation.  It will be at least one.
+   * The width of a native WebGPU line primitive in pixels.
    * @memberof Scene.prototype
    *
    * @type {number}
@@ -882,7 +878,7 @@ Object.defineProperties(Scene.prototype, {
   },
 
   /**
-   * The maximum length in pixels of one edge of a cube map, supported by this WebGL implementation.  It will be at least 16.
+   * The maximum length in pixels of one edge of a cube map on the WebGPU device.
    * @memberof Scene.prototype
    *
    * @type {number}
@@ -1824,13 +1820,12 @@ function updateDerivedCommands(scene, command, shadowsDirty) {
     derivedCommands.snapping = DerivedCommand.createSnapDerivedCommand(
       scene,
       command,
-      context,
       derivedCommands.snapping,
     );
   }
   if (frameState.pickingMetadata && command.pickMetadataAllowed) {
     command.pickedMetadataInfo = frameState.pickedMetadataInfo;
-    if (defined(command.pickedMetadataInfo)) {
+    if (command.pickedMetadataInfo?.model === command.owner) {
       derivedCommands.pickingMetadata =
         DerivedCommand.createPickMetadataDerivedCommand(
           scene,
@@ -1838,6 +1833,8 @@ function updateDerivedCommands(scene, command, shadowsDirty) {
           context,
           derivedCommands.pickingMetadata,
         );
+    } else {
+      derivedCommands.pickingMetadata = undefined;
     }
   }
   if (!command.pickOnly) {
@@ -1866,7 +1863,6 @@ function updateDerivedCommands(scene, command, shadowsDirty) {
       lightShadowMaps,
       command,
       shadowsDirty,
-      context,
       derivedCommands.shadows,
     );
   }
@@ -1949,7 +1945,6 @@ Scene.prototype.updateDerivedCommands = function (command) {
       shadowMaps,
       command,
       shadowsDirty,
-      context,
       derivedCommands.shadows,
     );
   }
@@ -2060,6 +2055,7 @@ Scene.prototype.updateFrameState = function () {
   frameState.minimumDisableDepthTestDistance =
     this._minimumDisableDepthTestDistance;
   frameState.invertClassification = this.invertClassification;
+  frameState.highDynamicRange = this._hdr;
   frameState.useLogDepth =
     this._logDepthBuffer &&
     !(
@@ -2188,7 +2184,7 @@ function debugShowBoundingVolume(command, scene, passState, debugFramebuffer) {
   const boundingVolume = command.boundingVolume;
 
   if (defined(scene._debugVolume)) {
-    scene._debugVolume.destroy();
+    context.destroyAfterFrame(scene._debugVolume);
   }
 
   let center = Cartesian3.clone(boundingVolume.center);
@@ -2324,12 +2320,11 @@ function executeCommand(command, scene, passState, debugFramebuffer) {
         }
         return;
       }
-      if (
-        frameState.pickingMetadata &&
-        defined(command.derivedCommands.pickingMetadata)
-      ) {
-        command = command.derivedCommands.pickingMetadata.pickMetadataCommand;
-        command.execute(context, passState);
+      if (frameState.pickingMetadata) {
+        const metadataCommand =
+          command.derivedCommands.pickingMetadata?.pickMetadataCommand ??
+          command.derivedCommands.depth?.depthOnlyCommand;
+        metadataCommand?.execute(context, passState);
         return;
       }
       if (
@@ -2393,9 +2388,11 @@ function executeIdCommand(command, scene, passState) {
   }
 
   const { picking, pickingMetadata, depth } = command.derivedCommands;
-  if (defined(pickingMetadata)) {
-    command = derivedCommands.pickingMetadata.pickMetadataCommand;
-    command.execute(context, passState);
+  if (frameState.pickingMetadata) {
+    const metadataCommand =
+      pickingMetadata?.pickMetadataCommand ?? depth?.depthOnlyCommand;
+    metadataCommand?.execute(context, passState);
+    return;
   }
   if (defined(picking)) {
     command = picking.pickCommand;
@@ -2564,6 +2561,7 @@ function obtainTranslucentCommandExecutionFunction(scene) {
           executeFunction,
           passState,
           commands,
+          invertClassification,
           invertClassification,
         );
       };
@@ -2868,11 +2866,10 @@ function executeCommands(scene, passState) {
       uniformState.updateFrustum(frustum);
     }
 
-    clearDepth.execute(context, passState);
-
-    if (context.stencilBuffer) {
-      clearStencil.execute(context, passState);
-    }
+    const clearFrustum = context.stencilBuffer
+      ? scene._depthStencilClearCommand
+      : clearDepth;
+    clearFrustum.execute(context, passState);
 
     if (globeTranslucencyState.translucent) {
       uniformState.updatePass(Pass.GLOBE);
@@ -3105,6 +3102,7 @@ function executeCommands(scene, passState) {
     ) {
       // PERFORMANCE_IDEA: Use MRT to avoid the extra copy.
       const pickDepth = scene._picking.getPickDepth(scene, index);
+      globeDepth.prepareColorTextures(context);
       pickDepth.update(context, globeDepth.depthStencilTexture);
       pickDepth.executeCopyDepth(context, passState);
     }
@@ -3324,35 +3322,44 @@ function executeShadowMapCastCommands(scene) {
   const { context } = scene;
   const { uniformState } = context;
 
-  for (let i = 0; i < shadowMaps.length; ++i) {
-    const shadowMap = shadowMaps[i];
-    if (shadowMap.outOfView) {
-      continue;
-    }
+  const frameState = scene.frameState;
+  const useLogDepth = frameState.useLogDepth;
+  frameState.useLogDepth = false;
+  try {
+    for (let i = 0; i < shadowMaps.length; ++i) {
+      const shadowMap = shadowMaps[i];
+      if (shadowMap.outOfView) {
+        continue;
+      }
 
-    // Reset the command lists
-    const { passes } = shadowMap;
-    for (let j = 0; j < passes.length; ++j) {
-      passes[j].commandList.length = 0;
-    }
+      // Reset the command lists
+      const { passes } = shadowMap;
+      for (let j = 0; j < passes.length; ++j) {
+        passes[j].commandList.length = 0;
+      }
 
-    // Insert the primitive/model commands into the shadow map command lists
-    insertShadowCastCommands(scene, commandList, shadowMap);
+      // Insert the primitive/model commands into the shadow map command lists
+      insertShadowCastCommands(scene, commandList, shadowMap);
 
-    for (let j = 0; j < passes.length; ++j) {
-      const pass = shadowMap.passes[j];
-      const { camera, commandList } = pass;
-      uniformState.updateCamera(camera);
-      shadowMap.updatePass(context, j);
-      for (let k = 0; k < commandList.length; ++k) {
-        const command = commandList[k];
-        // Set the correct pass before rendering into the shadow map because some shaders
-        // conditionally render based on whether the pass is translucent or opaque.
-        uniformState.updatePass(command.pass);
-        const castCommand = command.derivedCommands.shadows.castCommands[i];
-        executeCommand(castCommand, scene, pass.passState);
+      for (let j = 0; j < passes.length; ++j) {
+        const pass = shadowMap.passes[j];
+        const { camera, commandList } = pass;
+        uniformState.updateCamera(camera);
+        shadowMap.updatePass(context, j);
+        for (let k = 0; k < commandList.length; ++k) {
+          const command = commandList[k];
+          // Set the correct pass before rendering into the shadow map because some shaders
+          // conditionally render based on whether the pass is translucent or opaque.
+          uniformState.updatePass(command.pass);
+          const castCommand = command.derivedCommands.shadows.castCommands[i];
+          if (defined(castCommand)) {
+            executeCommand(castCommand, scene, pass.passState);
+          }
+        }
       }
     }
+  } finally {
+    frameState.useLogDepth = useLogDepth;
   }
 }
 
@@ -3400,6 +3407,17 @@ function executeWebVRCommands(scene, passState) {
     environmentState.renderTranslucentDepthForPick;
 
   updateAndRenderPrimitives(scene);
+  if (scene._environmentState.useOIT) {
+    const translucent = scene.frameState.commandList.filter(
+      (command) => command.pass === Pass.TRANSLUCENT,
+    );
+    scene._environmentState.useOIT =
+      translucent.length > 0 &&
+      !scene._hdr &&
+      translucent.every(
+        (command) => command.shaderProgram?.oitFragmentEntryPoint !== undefined,
+      );
+  }
 
   view.createPotentiallyVisibleSet(scene);
 
@@ -3649,6 +3667,17 @@ function executeCommandsInViewport(firstViewport, scene, passState) {
   }
 
   updateAndRenderPrimitives(scene);
+  if (scene._environmentState.useOIT) {
+    const translucent = scene.frameState.commandList.filter(
+      (command) => command.pass === Pass.TRANSLUCENT,
+    );
+    scene._environmentState.useOIT =
+      translucent.length > 0 &&
+      !scene._hdr &&
+      translucent.every(
+        (command) => command.shaderProgram?.oitFragmentEntryPoint !== undefined,
+      );
+  }
 
   view.createPotentiallyVisibleSet(scene);
 
@@ -4023,7 +4052,10 @@ function updateAndClearFramebuffers(scene, passState, clearColor) {
   // If supported, configure OIT to use the globe depth framebuffer and clear the OIT framebuffer.
   const oit = view.oit;
   const useOIT = (environmentState.useOIT =
-    !picking && defined(oit) && oit.isSupported());
+    !picking &&
+    !scene.invertClassification &&
+    defined(oit) &&
+    oit.isSupported());
   if (useOIT) {
     oit.update(
       context,
@@ -4071,7 +4103,11 @@ function updateAndClearFramebuffers(scene, passState, clearColor) {
     passState.framebuffer = view.sceneFramebuffer.framebuffer;
   }
 
-  if (defined(passState.framebuffer)) {
+  if (
+    defined(passState.framebuffer) &&
+    (!useGlobeDepthFramebuffer ||
+      passState.framebuffer !== view.globeDepth.framebuffer)
+  ) {
     clear.execute(context, passState);
   }
 
@@ -4142,9 +4178,6 @@ Scene.prototype.resolveFramebuffers = function (passState) {
   const environmentState = this._environmentState;
   const view = this._view;
   const { globeDepth, translucentTileClassification } = view;
-  if (defined(globeDepth)) {
-    globeDepth.prepareColorTextures(context);
-  }
 
   const {
     useOIT,
@@ -4174,7 +4207,13 @@ Scene.prototype.resolveFramebuffers = function (passState) {
   }
 
   if (usePostProcess) {
-    view.sceneFramebuffer.prepareColorTextures(context);
+    // Color resolves automatically at the end of a WebGPU pass. Post-processing
+    // also samples depth, so resolve the depth attachment it will read.
+    if (useGlobeDepthFramebuffer) {
+      globeDepth.prepareColorTextures(context);
+    } else {
+      view.sceneFramebuffer.prepareColorTextures(context);
+    }
     let inputFramebuffer = sceneFramebuffer;
     if (useGlobeDepthFramebuffer && !useOIT) {
       inputFramebuffer = globeFramebuffer;
@@ -4617,6 +4656,7 @@ function tryAndCatchError(scene, functionToExecute) {
   try {
     functionToExecute(scene);
   } catch (error) {
+    scene.context.abortFrame();
     scene._renderError.raiseEvent(scene, error);
 
     if (scene.rethrowRenderErrors) {
@@ -4771,8 +4811,8 @@ Scene.prototype.clampLineWidth = function (width) {
  *
  * @example
  * // On mouse over, color the feature yellow.
- * handler.setInputAction(function(movement) {
- *     const feature = scene.pick(movement.endPosition);
+ * handler.setInputAction(async function(movement) {
+ *     const feature = await scene.pick(movement.endPosition);
  *     if (feature instanceof Cesium.Cesium3DTileFeature) {
  *         feature.color = Cesium.Color.YELLOW;
  *     }
@@ -4781,11 +4821,10 @@ Scene.prototype.clampLineWidth = function (width) {
  * @param {Cartesian2} windowPosition Window coordinates to perform picking on.
  * @param {number} [width=3] Width of the pick rectangle.
  * @param {number} [height=3] Height of the pick rectangle.
- * @returns {object | undefined} Object containing the picked primitive or <code>undefined</code> if nothing is at the location.
+ * @returns {Promise<object | undefined>} Object containing the picked primitive or <code>undefined</code> if nothing is at the location.
  */
 Scene.prototype.pick = function (windowPosition, width, height) {
-  // Picking one object, result is either [object] or []
-  return this._picking.pick(this, windowPosition, width, height, 1)[0];
+  return this.pickAsync(windowPosition, width, height);
 };
 
 /**
@@ -4808,16 +4847,15 @@ Scene.prototype.pick = function (windowPosition, width, height) {
  * no snappable geometry.
  * <p>
  * Only primitives rendered through the Model pipeline (e.g. 3D Tiles and glTF
- * models) are snappable. Snapping requires float color attachments
- * (WebGL2 with <code>EXT_color_buffer_float</code>); if unsupported, this
- * function returns <code>undefined</code>.
+ * models) are snappable. This function reads a WebGPU floating-point color
+ * attachment asynchronously.
  * </p>
  *
  * @param {Cartesian2} windowPosition Window coordinates at the center of the search region.
  * @param {object} [options] Object with the following properties:
  * @param {number} [options.width=25] Width of the search region in pixels.
  * @param {number} [options.height=options.width] Height of the search region in pixels.
- * @returns {SceneSnapResult | undefined} The best snap target in the region, or <code>undefined</code> if there is none.
+ * @returns {Promise<SceneSnapResult | undefined>} The best snap target in the region, or <code>undefined</code> if there is none.
  *
  * @experimental This feature is not final and is subject to change without Cesium's standard deprecation policy.
  */
@@ -4826,17 +4864,15 @@ Scene.prototype.snap = function (windowPosition, options) {
 };
 
 /**
- * Performs the same operation as Scene.pick but asynchonosly without blocking the main render thread.
- * Requires WebGL2 else using fallback.
+ * Reads the objects at a window position asynchronously.
  *
  * @example
  * // On mouse over, color the feature yellow.
- * handler.setInputAction(function(movement) {
- *     const feature = scene.pickAsync(movement.endPosition).then(function(feature) {
- *        if (feature instanceof Cesium.Cesium3DTileFeature) {
- *            feature.color = Cesium.Color.YELLOW;
- *        }
- *     });
+ * handler.setInputAction(async function (movement) {
+ *     const feature = await scene.pickAsync(movement.endPosition);
+ *     if (feature instanceof Cesium.Cesium3DTileFeature) {
+ *         feature.color = Cesium.Color.YELLOW;
+ *     }
  * }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
  *
  * @param {Cartesian2} windowPosition Window coordinates to perform picking on.
@@ -4862,8 +4898,8 @@ Scene.prototype.pickAsync = async function (windowPosition, width, height) {
  *
  * @example
  * On left click, report the value of the "color" property at that voxel sample.
- * handler.setInputAction(function(movement) {
- *   const voxelCell = scene.pickVoxel(movement.position);
+ * handler.setInputAction(async function(movement) {
+ *   const voxelCell = await scene.pickVoxel(movement.position);
  *   if (defined(voxelCell)) {
  *     console.log(voxelCell.getProperty("color"));
  *   }
@@ -4872,12 +4908,13 @@ Scene.prototype.pickAsync = async function (windowPosition, width, height) {
  * @param {Cartesian2} windowPosition Window coordinates to perform picking on.
  * @param {number} [width=3] Width of the pick rectangle.
  * @param {number} [height=3] Height of the pick rectangle.
- * @returns {VoxelCell|undefined} Information about the voxel cell rendered at the picked position or <code>undefined</code> if no voxel is rendered at that position.
+ * @returns {Promise<VoxelCell|undefined>} Information about the voxel cell rendered at the picked position or <code>undefined</code> if no voxel is rendered at that position.
  *
  * @experimental This feature is not final and is subject to change without Cesium's standard deprecation policy.
  */
-Scene.prototype.pickVoxel = function (windowPosition, width, height) {
-  const pickedObject = this.pick(windowPosition, width, height);
+Scene.prototype.pickVoxel = async function (windowPosition, width, height) {
+  windowPosition = Cartesian2.clone(windowPosition);
+  const pickedObject = await this.pick(windowPosition, width, height);
   if (!defined(pickedObject)) {
     return;
   }
@@ -4885,7 +4922,7 @@ Scene.prototype.pickVoxel = function (windowPosition, width, height) {
   if (!(voxelPrimitive instanceof VoxelPrimitive)) {
     return;
   }
-  const voxelCoordinate = this._picking.pickVoxelCoordinate(
+  const voxelCoordinate = await this._picking.pickVoxelCoordinate(
     this,
     windowPosition,
     width,
@@ -4933,12 +4970,12 @@ Scene.prototype.pickVoxel = function (windowPosition, width, height) {
  * values from
  * @param {string} propertyName The name of the metadata property to pick
  * values from
- * @returns {MetadataValue|undefined} The metadata value, or <code>undefined</code> when
+ * @returns {Promise<MetadataValue|undefined>} The metadata value, or <code>undefined</code> when
  * no matching metadata was found at the given position
  *
  * @experimental This feature is not final and is subject to change without Cesium's standard deprecation policy.
  */
-Scene.prototype.pickMetadata = function (
+Scene.prototype.pickMetadata = async function (
   windowPosition,
   schemaId,
   className,
@@ -4950,7 +4987,8 @@ Scene.prototype.pickMetadata = function (
   Check.typeOf.string("propertyName", propertyName);
   //>>includeEnd('debug');
 
-  const pickedObject = this.pick(windowPosition);
+  windowPosition = Cartesian2.clone(windowPosition);
+  const pickedObject = await this.pick(windowPosition);
   if (!defined(pickedObject)) {
     return undefined;
   }
@@ -4958,7 +4996,8 @@ Scene.prototype.pickMetadata = function (
   // Check if the picked object is a model that has structural
   // metadata, with a schema that contains the specified
   // property.
-  const structuralMetadata = pickedObject.detail?.model?.structuralMetadata;
+  const model = pickedObject.detail?.model ?? pickedObject.content?._model;
+  const structuralMetadata = model?.structuralMetadata;
   if (!defined(structuralMetadata)) {
     return undefined;
   }
@@ -4988,6 +5027,7 @@ Scene.prototype.pickMetadata = function (
     classProperty,
     metadataProperty,
   );
+  pickedMetadataInfo.model = model;
 
   const pickedMetadataValues = this._picking.pickMetadata(
     this,
@@ -5002,17 +5042,17 @@ Scene.prototype.pickMetadata = function (
  * Pick the schema of the metadata of the object at the given position
  *
  * @param {Cartesian2} windowPosition Window coordinates to perform picking on.
- * @returns {MetadataSchema | undefined} The metadata schema, or <code>undefined</code> if there is no object with
+ * @returns {Promise<MetadataSchema | undefined>} The metadata schema, or <code>undefined</code> if there is no object with
  * associated metadata at the given position.
  *
  * @experimental This feature is not final and is subject to change without Cesium's standard deprecation policy.
  */
-Scene.prototype.pickMetadataSchema = function (windowPosition) {
+Scene.prototype.pickMetadataSchema = async function (windowPosition) {
   //>>includeStart('debug', pragmas.debug);
   Check.typeOf.object("windowPosition", windowPosition);
   //>>includeEnd('debug');
 
-  const pickedObject = this.pick(windowPosition);
+  const pickedObject = await this.pick(windowPosition);
   if (!defined(pickedObject)) {
     return undefined;
   }
@@ -5033,7 +5073,7 @@ Scene.prototype.pickMetadataSchema = function (windowPosition) {
  *
  * @param {Cartesian2} windowPosition Window coordinates to perform picking on.
  * @param {Cartesian3} [result] The object on which to restore the result.
- * @returns {Cartesian3} The cartesian position in world coordinates.
+ * @returns {Promise<Cartesian3 | undefined>} The cartesian position in world coordinates.
  *
  * @exception {DeveloperError} Picking from the depth buffer is not supported. Check pickPositionSupported.
  */
@@ -5062,7 +5102,7 @@ Scene.prototype.pickPositionWorldCoordinates = function (
  *
  * @param {Cartesian2} windowPosition Window coordinates to perform picking on.
  * @param {Cartesian3} [result] The object on which to restore the result.
- * @returns {Cartesian3} The cartesian position.
+ * @returns {Promise<Cartesian3 | undefined>} The cartesian position.
  *
  * @exception {DeveloperError} Picking from the depth buffer is not supported. Check pickPositionSupported.
  */
@@ -5080,12 +5120,12 @@ Scene.prototype.pickPosition = function (windowPosition, result) {
  * @param {number} [limit] If supplied, stop drilling after collecting this many picks.
  * @param {number} [width=3] Width of the pick rectangle.
  * @param {number} [height=3] Height of the pick rectangle.
- * @returns {any[]} Array of objects, each containing 1 picked primitives.
+ * @returns {Promise<any[]>} Array of objects, each containing one picked primitive.
  *
  * @exception {DeveloperError} windowPosition is undefined.
  *
  * @example
- * const pickedObjects = scene.drillPick(new Cesium.Cartesian2(100.0, 200.0));
+ * const pickedObjects = await scene.drillPick(new Cesium.Cartesian2(100.0, 200.0));
  *
  * @see Scene#pick
  */
@@ -5140,7 +5180,7 @@ function updateRequestRenderModeDeferCheckPass(scene) {
  * @param {Ray} ray The ray.
  * @param {object[]} [objectsToExclude] A list of primitives, entities, or 3D Tiles features to exclude from the ray intersection.
  * @param {number} [width=0.1] Width of the intersection volume in meters.
- * @returns {object | undefined} An object containing the object and position of the first intersection or <code>undefined</code> if there are no intersections.
+ * @returns {Promise<object | undefined>} An object containing the object and position of the first intersection or <code>undefined</code> if there are no intersections.
  *
  * @exception {DeveloperError} Ray intersections are only supported in 3D mode.
  */
@@ -5165,7 +5205,7 @@ Scene.prototype.pickFromRay = function (ray, objectsToExclude, width) {
  * @param {number} [limit=Number.MAX_VALUE] If supplied, stop finding intersections after this many intersections.
  * @param {object[]} [objectsToExclude] A list of primitives, entities, or 3D Tiles features to exclude from the ray intersection.
  * @param {number} [width=0.1] Width of the intersection volume in meters.
- * @returns {object[]} List of objects containing the object and position of each intersection.
+ * @returns {Promise<object[]>} List of objects containing the object and position of each intersection.
  *
  * @exception {DeveloperError} Ray intersections are only supported in 3D mode.
  */
@@ -5251,11 +5291,11 @@ Scene.prototype.drillPickFromRayMostDetailed = function (
  * @param {Cartographic} position The cartographic position to sample height from.
  * @param {object[]} [objectsToExclude] A list of primitives, entities, or 3D Tiles features to not sample height from.
  * @param {number} [width=0.1] Width of the intersection volume in meters.
- * @returns {number | undefined} The height. This may be <code>undefined</code> if there was no scene geometry to sample height from.
+ * @returns {Promise<number | undefined>} The height. This may be <code>undefined</code> if there was no scene geometry to sample height from.
  *
  * @example
  * const position = new Cesium.Cartographic(-1.31968, 0.698874);
- * const height = viewer.scene.sampleHeight(position);
+ * const height = await viewer.scene.sampleHeight(position);
  * console.log(height);
  *
  * @see Scene#clampToHeight
@@ -5282,7 +5322,7 @@ Scene.prototype.sampleHeight = function (position, objectsToExclude, width) {
  * @param {object[]} [objectsToExclude] A list of primitives, entities, or 3D Tiles features to not clamp to.
  * @param {number} [width=0.1] Width of the intersection volume in meters.
  * @param {Cartesian3} [result] An optional object to return the clamped position.
- * @returns {Cartesian3 | undefined} The modified result parameter or a new Cartesian3 instance if one was not provided. This may be <code>undefined</code> if there was no scene geometry to clamp to.
+ * @returns {Promise<Cartesian3 | undefined>} The modified result parameter or a new Cartesian3 instance if one was not provided. This may be <code>undefined</code> if there was no scene geometry to clamp to.
  *
  * @example
  * // Clamp an entity to the underlying scene geometry
@@ -5516,8 +5556,7 @@ Scene.prototype.isDestroyed = function () {
 };
 
 /**
- * Destroys the WebGL resources held by this object.  Destroying an object allows for deterministic
- * release of WebGL resources, instead of relying on the garbage collector to destroy this object.
+ * Releases the WebGPU resources held by this scene.
  * <br /><br />
  * Once an object is destroyed, it should not be used; calling any function other than
  * <code>isDestroyed</code> will result in a {@link DeveloperError} exception.  Therefore,
@@ -5597,4 +5636,20 @@ Scene.prototype.destroy = function () {
 
   return destroyObject(this);
 };
+/**
+ * Creates a scene after initializing its WebGPU device.
+ *
+ * @param {object} options The options accepted by the Scene constructor.
+ * @returns {Promise<Scene>} The initialized scene.
+ */
+Scene.create = async function (options) {
+  if (options?.contextOptions instanceof SharedContext) {
+    return new Scene(options);
+  }
+  return Context.withDevice(
+    options?.contextOptions,
+    (contextOptions) => new Scene({ ...options, contextOptions }),
+  );
+};
+
 export default Scene;

@@ -1,82 +1,55 @@
-import {
-  Check,
-  DeveloperError,
-  Frozen,
-  defined,
-  destroyObject,
-} from "@cesium/core";
+import { DeveloperError, WebGLConstants, destroyObject } from "@cesium/core";
+import ClearCommand from "./ClearCommand.js";
 import Framebuffer from "./Framebuffer.js";
+import RenderState from "./RenderState.js";
+import resolveDepth from "../Shaders/WebGPU/ResolveMultisampleDepth.js";
+import resolveStencil from "../Shaders/WebGPU/ResolveMultisampleStencil.js";
 
 /**
- * Creates a multisampling wrapper around two framebuffers with optional initial
- * color and depth-stencil attachments. The first framebuffer has multisampled
- * renderbuffer attachments and is bound to READ_FRAMEBUFFER during the blit. The
- * second is bound to DRAW_FRAMEBUFFER during the blit, and has texture attachments
- * to store the copied pixels.
- *
- * @param {object} options Object with the following properties:
- * @param {Context} options.context
- * @param {number} options.width
- * @param {number} options.height
- * @param {Texture[]} [options.colorTextures]
- * @param {Renderbuffer[]} [options.colorRenderbuffers]
- * @param {Texture} [options.depthStencilTexture]
- * @param {Renderbuffer} [options.depthStencilRenderbuffer]
- * @param {boolean} [options.destroyAttachments]
- *
- * @exception {DeveloperError} Both color renderbuffer and texture attachments must be provided.
- * @exception {DeveloperError} Both depth-stencil renderbuffer and texture attachments must be provided.
- *
+ * Renders to multisampled attachments and resolves color at the end of the pass.
  * @private
- * @constructor
  */
-function MultisampleFramebuffer(options) {
-  options = options ?? Frozen.EMPTY_OBJECT;
-
+function MultisampleFramebuffer(options = {}) {
   const {
-    context,
-    width,
-    height,
     colorRenderbuffers,
     colorTextures,
+    depthRenderbuffer,
     depthStencilRenderbuffer,
     depthStencilTexture,
+    depthTexture,
     destroyAttachments,
   } = options;
-
-  //>>includeStart('debug', pragmas.debug);
-  Check.defined("options.context", context);
-  Check.defined("options.width", width);
-  Check.defined("options.height", height);
-  //>>includeEnd('debug');
-
-  this._width = width;
-  this._height = height;
-
-  if (defined(colorRenderbuffers) !== defined(colorTextures)) {
+  if ((colorRenderbuffers?.length ?? 0) !== (colorTextures?.length ?? 0)) {
     throw new DeveloperError(
-      "Both color renderbuffer and texture attachments must be provided.",
+      "Each multisampled color attachment requires a resolve texture.",
     );
   }
-
-  if (defined(depthStencilRenderbuffer) !== defined(depthStencilTexture)) {
-    throw new DeveloperError(
-      "Both depth-stencil renderbuffer and texture attachments must be provided.",
-    );
-  }
-
   this._renderFramebuffer = new Framebuffer({
-    context: context,
-    colorRenderbuffers: colorRenderbuffers,
-    depthStencilRenderbuffer: depthStencilRenderbuffer,
-    destroyAttachments: destroyAttachments,
+    colorRenderbuffers,
+    depthRenderbuffer,
+    depthStencilRenderbuffer,
+    resolveTextures: colorTextures,
+    destroyAttachments,
   });
-  this._colorFramebuffer = new Framebuffer({
-    context: context,
-    colorTextures: colorTextures,
-    depthStencilTexture: depthStencilTexture,
-    destroyAttachments: destroyAttachments,
-  });
+  this._colorFramebuffer =
+    colorTextures?.length || depthStencilTexture || depthTexture
+      ? new Framebuffer({
+          colorTextures,
+          depthStencilTexture,
+          depthTexture,
+          destroyAttachments,
+        })
+      : undefined;
+  this._resolvedDepthFramebuffer =
+    depthStencilTexture !== undefined || depthTexture !== undefined
+      ? new Framebuffer({
+          depthStencilTexture,
+          depthTexture,
+          destroyAttachments: false,
+        })
+      : undefined;
+  this._resolveCommand = undefined;
+  this._stencilResolves = new Map();
 }
 
 MultisampleFramebuffer.prototype.getRenderFramebuffer = function () {
@@ -87,42 +60,91 @@ MultisampleFramebuffer.prototype.getColorFramebuffer = function () {
   return this._colorFramebuffer;
 };
 
-/**
- * Copy from the render framebuffer to the color framebuffer, resolving the stencil.
- *
- * @param {Context} context
- * @param {boolean} blitStencil <code>true</code> if the stencil mask should be applied.
- *
- * @private
- */
+function createStencilResolve(context, source, framebuffer, stencilMask) {
+  const depthView = source.sampleView;
+  const stencilView = source.gpuTexture.createView({ aspect: "stencil-only" });
+  const clear = new ClearCommand({ framebuffer, stencil: 0 });
+  const commands = [];
+
+  // WebGPU writes stencil through the render state. Each draw writes one bit
+  // only on pixels where the matching bit is set in the nearest sample.
+  for (let bit = 0; bit < 8; bit++) {
+    const mask = 1 << bit;
+    if ((stencilMask & mask) === 0) {
+      continue;
+    }
+    const values = new Uint32Array([mask, 0, 0, 0]);
+    commands.push(
+      context.createViewportQuadCommand(resolveStencil, {
+        framebuffer,
+        textureBindings: ["depthTexture", "stencilTexture"],
+        uniformMap: {
+          depthTexture: () => ({ view: depthView }),
+          stencilTexture: () => ({ view: stencilView }),
+          stencilMask: () => values,
+        },
+        bindingKey: "resolveMultisampleStencil",
+        uniformBinding: (uniforms) => uniforms.stencilMask(),
+        renderState: RenderState.fromCache({
+          depthMask: false,
+          stencilMask: mask,
+          stencilTest: {
+            enabled: true,
+            reference: mask,
+            frontOperation: { zPass: WebGLConstants.REPLACE },
+            backOperation: { zPass: WebGLConstants.REPLACE },
+          },
+        }),
+      }),
+    );
+  }
+  return { clear, commands };
+}
+
 MultisampleFramebuffer.prototype.blitFramebuffers = function (
   context,
-  blitStencil,
+  blitStencil = false,
+  stencilMask = 0xff,
 ) {
-  this._renderFramebuffer.bindRead();
-  this._colorFramebuffer.bindDraw();
-  const gl = context._gl;
-  let mask = 0;
-  if (this._colorFramebuffer._colorTextures.length > 0) {
-    mask |= gl.COLOR_BUFFER_BIT;
+  context._endPass();
+  if (this._resolvedDepthFramebuffer === undefined) {
+    return;
   }
-  if (defined(this._colorFramebuffer.depthStencilTexture)) {
-    mask |= gl.DEPTH_BUFFER_BIT | (blitStencil ? gl.STENCIL_BUFFER_BIT : 0);
+
+  if (this._resolveCommand === undefined) {
+    const attachment = this._renderFramebuffer.depthAttachment;
+    const view = attachment.sampleView ?? attachment.view;
+    this._resolveCommand = context.createViewportQuadCommand(resolveDepth, {
+      textureBindings: ["depthTexture"],
+      uniformMap: { depthTexture: () => ({ view }) },
+      renderState: RenderState.fromCache({
+        depthMask: true,
+        depthTest: { enabled: true, func: WebGLConstants.ALWAYS },
+      }),
+      framebuffer: this._resolvedDepthFramebuffer,
+    });
   }
-  gl.blitFramebuffer(
-    0,
-    0,
-    this._width,
-    this._height,
-    0,
-    0,
-    this._width,
-    this._height,
-    mask,
-    gl.NEAREST,
-  );
-  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
-  gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+  this._resolveCommand.execute(context);
+  if (
+    blitStencil &&
+    this._resolvedDepthFramebuffer.depthStencilTexture !== undefined
+  ) {
+    let resolve = this._stencilResolves.get(stencilMask);
+    if (resolve === undefined) {
+      resolve = createStencilResolve(
+        context,
+        this._renderFramebuffer.depthAttachment,
+        this._resolvedDepthFramebuffer,
+        stencilMask,
+      );
+      this._stencilResolves.set(stencilMask, resolve);
+    }
+    const { clear, commands } = resolve;
+    clear.execute(context);
+    for (const command of commands) {
+      command.execute(context);
+    }
+  }
 };
 
 MultisampleFramebuffer.prototype.isDestroyed = function () {
@@ -131,7 +153,14 @@ MultisampleFramebuffer.prototype.isDestroyed = function () {
 
 MultisampleFramebuffer.prototype.destroy = function () {
   this._renderFramebuffer.destroy();
-  this._colorFramebuffer.destroy();
+  this._colorFramebuffer?.destroy();
+  this._resolvedDepthFramebuffer?.destroy();
+  this._resolveCommand?.shaderProgram.destroy();
+  for (const { commands } of this._stencilResolves.values()) {
+    for (const command of commands) {
+      command.shaderProgram.destroy();
+    }
+  }
   return destroyObject(this);
 };
 

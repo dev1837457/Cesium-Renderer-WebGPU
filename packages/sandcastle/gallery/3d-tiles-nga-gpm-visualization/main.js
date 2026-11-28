@@ -3,7 +3,7 @@
 import * as Cesium from "cesium";
 
 // Basic setup
-const viewer = new Cesium.Viewer("cesiumContainer", {
+const viewer = await Cesium.Viewer.create("cesiumContainer", {
   timeline: false,
   animation: false,
   depthPlaneEllipsoidOffset: 10000,
@@ -258,10 +258,10 @@ const app = new App();
  * (Both values are in the range of [0...16], with 16 being the noData value)
  *
  * @param {Cartesian2} windowPosition The position in the window
- * @returns {Cartesian2} The local uncertainty, with `x` being
+ * @returns {Promise<Cartesian2>} The local uncertainty, with `x` being
  * the radial uncertainty and `y` being the vertical uncertainty
  */
-function pickUncertaintyFromTexture(windowPosition) {
+async function pickUncertaintyFromTexture(windowPosition) {
   const schemaId = undefined;
   const classNameX = "ppeTexture_1";
   const propertyNameX = "SIGR";
@@ -269,13 +269,13 @@ function pickUncertaintyFromTexture(windowPosition) {
   const propertyNameY = "SIGZ";
   const result = new Cesium.Cartesian2();
 
-  let metadataValueX = viewer.scene.pickMetadata(
+  let metadataValueX = await viewer.scene.pickMetadata(
     windowPosition,
     schemaId,
     classNameX,
     propertyNameX,
   );
-  let metadataValueY = viewer.scene.pickMetadata(
+  let metadataValueY = await viewer.scene.pickMetadata(
     windowPosition,
     schemaId,
     classNameY,
@@ -296,6 +296,18 @@ function pickUncertaintyFromTexture(windowPosition) {
 //============================================================================
 // Property texture shaders
 
+const mutedColorShader = `
+  // Set HSL lightness and saturation to one quarter of their original values.
+  fn mutedColor(rgb: vec3f) -> vec3f {
+    let lightness = (max(max(rgb.r, rgb.g), rgb.b) +
+                     min(min(rgb.r, rgb.g), rgb.b)) * 0.5;
+    let dark = lightness * 0.25;
+    let chromaRatio = 0.25 * (1.0 - abs(2.0 * dark - 1.0)) /
+                      max(0.000001, 1.0 - abs(2.0 * lightness - 1.0));
+    return vec3f(dark) + (rgb - vec3f(lightness)) * chromaRatio;
+  }
+`;
+
 class PropertyTextureShaders {
   /**
    * Create a custom (fragment) shader for the specified property.
@@ -314,14 +326,14 @@ class PropertyTextureShaders {
   static createShader1D(propertyName, sourceMin, sourceMax) {
     const shader = new Cesium.CustomShader({
       fragmentShaderText: `
-                void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+                fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
                 {
-                  float value = float(fsInput.metadata.${propertyName});
-                  float range = float(${sourceMax}) - float(${sourceMin});
-                  float brightness = (value - float(${sourceMin})) / range;
+                  let value = f32(fsInput.metadata.${propertyName});
+                  let range = f32(${sourceMax}) - f32(${sourceMin});
+                  let brightness = (value - f32(${sourceMin})) / range;
 
-                  if (value < float(${sourceMax})) {
-                    material.diffuse = vec3(brightness);
+                  if (value < f32(${sourceMax})) {
+                    (*material).diffuse = vec3f(brightness);
                   }
                 }
               `,
@@ -356,18 +368,18 @@ class PropertyTextureShaders {
   ) {
     const shader = new Cesium.CustomShader({
       fragmentShaderText: `
-                void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+                fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
                 {
-                  float value0 = float(fsInput.metadata.${propertyName0});
-                  float range0 = float(${sourceMax0}) - float(${sourceMin0});
-                  float brightness0 = (value0 - float(${sourceMin0})) / range0;
+                  let value0 = f32(fsInput.metadata.${propertyName0});
+                  let range0 = f32(${sourceMax0}) - f32(${sourceMin0});
+                  let brightness0 = (value0 - f32(${sourceMin0})) / range0;
 
-                  float value1 = float(fsInput.metadata.${propertyName1});
-                  float range1 = float(${sourceMax1}) - float(${sourceMin1});
-                  float brightness1 = (value1 - float(${sourceMin1})) / range1;
+                  let value1 = f32(fsInput.metadata.${propertyName1});
+                  let range1 = f32(${sourceMax1}) - f32(${sourceMin1});
+                  let brightness1 = (value1 - f32(${sourceMin1})) / range1;
 
-                  if (value0 < float(${sourceMax0}) && value1 < float(${sourceMax1})) {
-                    material.diffuse = vec3(brightness0, brightness1, 0.0);
+                  if (value0 < f32(${sourceMax0}) && value1 < f32(${sourceMax1})) {
+                    (*material).diffuse = vec3f(brightness0, brightness1, 0.0);
                   }
                 }
               `,
@@ -403,19 +415,17 @@ class PropertyTextureShaders {
         },
       },
       fragmentShaderText: `
-                void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+                ${mutedColorShader}
+                fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
                 {
-                  float value = float(fsInput.metadata.${propertyName});
-                  float range = float(${sourceMax}) - float(${sourceMin});
-                  float brightness = (value - float(${sourceMin})) / range;
+                  let value = f32(fsInput.metadata.${propertyName});
+                  let range = f32(${sourceMax}) - f32(${sourceMin});
+                  let brightness = (value - f32(${sourceMin})) / range;
 
-                  if (value < float(${sourceMax}) && value > u_textureThreshold) {
-                    material.diffuse = vec3(1.0, 1.0, 0.0);
+                  if (value < f32(${sourceMax}) && value > customUniforms.u_textureThreshold) {
+                    (*material).diffuse = vec3f(1.0, 1.0, 0.0);
                   } else {
-                    vec3 diffuseHsl = czm_RGBToHSL(material.diffuse);
-                    diffuseHsl.y *= 0.25;
-                    diffuseHsl.z *= 0.25;
-                    material.diffuse = czm_HSLToRGB(diffuseHsl);
+                    (*material).diffuse = mutedColor((*material).diffuse);
                   }
                 }
               `,
@@ -461,30 +471,28 @@ class PropertyTextureShaders {
         },
       },
       fragmentShaderText: `
-                void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+                ${mutedColorShader}
+                fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
                 {
-                  float value0 = float(fsInput.metadata.${propertyName0});
-                  float range0 = float(${sourceMax0}) - float(${sourceMin0});
-                  float brightness0 = (value0 - float(${sourceMin0})) / range0;
+                  let value0 = f32(fsInput.metadata.${propertyName0});
+                  let range0 = f32(${sourceMax0}) - f32(${sourceMin0});
+                  let brightness0 = (value0 - f32(${sourceMin0})) / range0;
 
-                  float value1 = float(fsInput.metadata.${propertyName1});
-                  float range1 = float(${sourceMax1}) - float(${sourceMin1});
-                  float brightness1 = (value1 - float(${sourceMin1})) / range1;
+                  let value1 = f32(fsInput.metadata.${propertyName1});
+                  let range1 = f32(${sourceMax1}) - f32(${sourceMin1});
+                  let brightness1 = (value1 - f32(${sourceMin1})) / range1;
 
-                  vec3 diffuseHsl = czm_RGBToHSL(material.diffuse);
-                  diffuseHsl.y *= 0.25;
-                  diffuseHsl.z *= 0.25;
-                  vec3 diffuseResult = czm_HSLToRGB(diffuseHsl);
+                  var diffuseResult = mutedColor((*material).diffuse);
 
-                  if (value0 < float(${sourceMax0}) && value0 > u_textureThreshold) {
+                  if (value0 < f32(${sourceMax0}) && value0 > customUniforms.u_textureThreshold) {
                     diffuseResult.x = 1.0;
                     diffuseResult.y = 1.0;
                   }
-                  if (value1 < float(${sourceMax1}) && value1 > u_textureThreshold) {
+                  if (value1 < f32(${sourceMax1}) && value1 > customUniforms.u_textureThreshold) {
                     diffuseResult.x = 1.0;
                     diffuseResult.z = 1.0;
                   }
-                  material.diffuse = diffuseResult;
+                  (*material).diffuse = diffuseResult;
                 }
               `,
     });
@@ -712,15 +720,15 @@ class TexturePickingHandler {
     // from the texture, and update the error ellipsoid and label
     const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
     const that = this;
-    handler.setInputAction(function (movement) {
+    handler.setInputAction(async function (movement) {
       if (!that.enabled) {
         return;
       }
-      const worldPosition = viewer.scene.pickPosition(movement.position);
+      const worldPosition = await viewer.scene.pickPosition(movement.position);
       if (!Cesium.defined(worldPosition)) {
         that.clear();
       } else {
-        const uncertainty = pickUncertaintyFromTexture(movement.position);
+        const uncertainty = await pickUncertaintyFromTexture(movement.position);
         that.update(worldPosition, uncertainty.x, uncertainty.y);
       }
     }, Cesium.ScreenSpaceEventType.LEFT_CLICK);

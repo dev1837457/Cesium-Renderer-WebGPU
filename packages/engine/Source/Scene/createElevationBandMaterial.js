@@ -491,7 +491,7 @@ function createElevationBandMaterial(options) {
     }
   } else {
     heightTexDatatype = PixelDatatype.FLOAT;
-    heightTexFormat = context.webgl2 ? PixelFormat.RED : PixelFormat.LUMINANCE;
+    heightTexFormat = PixelFormat.RED;
     heightTexBuffer = new Float32Array(entriesLength);
     for (let i = 0; i < entriesLength; i++) {
       heightTexBuffer[i] = entries[i].height;

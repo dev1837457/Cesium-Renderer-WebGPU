@@ -5,9 +5,9 @@ import {
   Check,
   Ray,
   defined,
-  oneTimeWarning,
 } from "@cesium/core";
-import { pickBegin, pickEnd } from "./Picking.js";
+import Camera from "./Camera.js";
+import { pickBegin } from "./Picking.js";
 import SnapFramebuffer from "./SnapFramebuffer.js";
 
 /**
@@ -16,18 +16,8 @@ import SnapFramebuffer from "./SnapFramebuffer.js";
  * A snapping pass is an offscreen pick render (it reuses the pick render
  * machinery via <code>pickBegin</code>/<code>pickEnd</code>) that targets a
  * dedicated RGBA32F framebuffer instead of the RGBA8 pick framebuffer. Each
- * pixel carries a fuller payload than a pick color:
- * <ul>
- *   <li>R: pick ID (uint32)</li>
- *   <li>G: isEdge flag (0.0/1.0)</li>
- *   <li>B: linear eye-space depth (meters)</li>
- *   <li>A: unused</li>
- * </ul>
- * The payload expression is built in PickingPipelineStage (DrawCommand.snapId)
- * and compiled into a snap-derived shader by
- * DerivedCommand.createSnapDerivedCommand. Only commands with a
- * <code>snapId</code> (i.e. Model-pipeline primitives) render during a
- * snapping pass.
+ * pixel carries two 16-bit halves of the pick ID, an edge flag, and
+ * eye-space depth in meters.
  *
  * @namespace Snapping
  *
@@ -35,9 +25,7 @@ import SnapFramebuffer from "./SnapFramebuffer.js";
  */
 const Snapping = {};
 
-const scratchRectangle = new BoundingRectangle(0.0, 0.0, 3.0, 3.0);
 const scratchSnapCoord = new Cartesian2();
-const scratchSurfaceCoord = new Cartesian2();
 const scratchSnapRay = new Ray();
 const scratchSnapOffset = new Cartesian3();
 
@@ -143,11 +131,11 @@ function snapHitToWorld(scene, windowPosition, hit) {
  * @param {object} [options] Object with the following properties:
  * @param {number} [options.width=25] Width of the search region in pixels.
  * @param {number} [options.height=options.width] Height of the search region in pixels.
- * @returns {SceneSnapResult | undefined}
+ * @returns {Promise<SceneSnapResult | undefined>}
  *
  * @private
  */
-Snapping.snap = function (scene, windowPosition, options) {
+Snapping.snap = async function (scene, windowPosition, options) {
   //>>includeStart('debug', pragmas.debug);
   Check.defined("windowPosition", windowPosition);
   //>>includeEnd('debug');
@@ -157,29 +145,29 @@ Snapping.snap = function (scene, windowPosition, options) {
 
   const { context, defaultView } = scene;
 
-  // The snap framebuffer is RGBA32F; rendering to it requires float color
-  // attachment support.
-  if (!context.colorBufferFloat) {
-    oneTimeWarning(
-      "snap-color-buffer-float",
-      "Scene.snap requires the EXT_color_buffer_float extension, which is not supported on this platform.",
-    );
-    return undefined;
-  }
-
   // Created lazily so applications that never snap pay no framebuffer cost.
   if (!defined(defaultView.snapFramebuffer)) {
     defaultView.snapFramebuffer = new SnapFramebuffer(context);
   }
   const snapFramebuffer = defaultView.snapFramebuffer;
 
-  const drawingBufferRectangle = scratchRectangle;
-  pickBegin(scene, windowPosition, drawingBufferRectangle, width, height, {
-    framebuffer: snapFramebuffer,
-    snap: true,
-  });
-  const hits = snapFramebuffer.end(drawingBufferRectangle);
-  pickEnd(scene);
+  const positionAtPick = Cartesian2.clone(windowPosition);
+  const cameraAtPick = { camera: Camera.clone(scene.camera) };
+  const drawingBufferRectangle = new BoundingRectangle();
+  async function readRegion(position, width, height) {
+    try {
+      pickBegin(scene, position, drawingBufferRectangle, width, height, {
+        framebuffer: snapFramebuffer,
+        snap: true,
+      });
+      return await snapFramebuffer.end(drawingBufferRectangle);
+    } catch (error) {
+      context.abortFrame();
+      throw error;
+    }
+  }
+
+  const hits = await readRegion(positionAtPick, width, height);
 
   if (hits.length === 0) {
     return undefined;
@@ -190,7 +178,7 @@ Snapping.snap = function (scene, windowPosition, options) {
     return undefined;
   }
 
-  const position = snapHitToWorld(scene, windowPosition, best);
+  const position = snapHitToWorld(cameraAtPick, positionAtPick, best);
   if (!defined(position)) {
     return undefined;
   }
@@ -201,26 +189,33 @@ Snapping.snap = function (scene, windowPosition, options) {
   // depend on where in the snap region the cursor was.
   let surfacePosition = position;
   if (best.isEdge) {
-    const surfaceOrigin = scratchSurfaceCoord;
-    surfaceOrigin.x = windowPosition.x + best.x;
-    surfaceOrigin.y = windowPosition.y + best.y;
-    pickBegin(
-      scene,
-      surfaceOrigin,
-      drawingBufferRectangle,
-      SNAP_SURFACE_REGION_WIDTH,
-      SNAP_SURFACE_REGION_WIDTH,
-      {
-        framebuffer: snapFramebuffer,
-        snap: true,
-      },
-    );
-    const surfaceHits = snapFramebuffer.end(drawingBufferRectangle);
-    pickEnd(scene);
-    const surfaceHit = nearestSurfaceHit(surfaceHits, best.object);
-    surfacePosition = defined(surfaceHit)
-      ? snapHitToWorld(scene, surfaceOrigin, surfaceHit)
-      : undefined;
+    surfacePosition = undefined;
+    const { camera } = scene;
+    const original = cameraAtPick.camera;
+    if (
+      Cartesian3.equals(camera.positionWC, original.positionWC) &&
+      Cartesian3.equals(camera.directionWC, original.directionWC) &&
+      Cartesian3.equals(camera.upWC, original.upWC) &&
+      camera.frustum.equals(original.frustum)
+    ) {
+      const surfaceOrigin = new Cartesian2(
+        positionAtPick.x + best.x,
+        positionAtPick.y + best.y,
+      );
+      const surfaceHits = await readRegion(
+        surfaceOrigin,
+        SNAP_SURFACE_REGION_WIDTH,
+        SNAP_SURFACE_REGION_WIDTH,
+      );
+      const surfaceHit = nearestSurfaceHit(surfaceHits, best.object);
+      if (defined(surfaceHit)) {
+        surfacePosition = snapHitToWorld(
+          cameraAtPick,
+          surfaceOrigin,
+          surfaceHit,
+        );
+      }
+    }
   }
 
   return {
@@ -229,8 +224,8 @@ Snapping.snap = function (scene, windowPosition, options) {
     position: position,
     surfacePosition: surfacePosition,
     screenPosition: new Cartesian2(
-      windowPosition.x + best.x,
-      windowPosition.y + best.y,
+      positionAtPick.x + best.x,
+      positionAtPick.y + best.y,
     ),
   };
 };

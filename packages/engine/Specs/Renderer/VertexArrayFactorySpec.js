@@ -5,7 +5,6 @@ import {
   GeometryPipeline,
   IndexDatatype,
   PrimitiveType,
-  RuntimeError,
 } from "@cesium/core";
 import {
   BufferUsage,
@@ -14,7 +13,11 @@ import {
   ShaderProgram,
   VertexArray,
 } from "../../index.js";
-import createContext from "../../../../Specs/createContext.js";
+import { createWebGPUContext } from "../../../../Specs/createContext.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUPixels,
+} from "../../../../Specs/webgpu.js";
 
 describe(
   "Renderer/VertexArrayFactory",
@@ -23,8 +26,8 @@ describe(
     let va;
     let sp;
 
-    beforeAll(function () {
-      context = createContext();
+    beforeAll(async function () {
+      context = await createWebGPUContext();
     });
 
     afterAll(function () {
@@ -59,6 +62,29 @@ describe(
       expect(va.indexBuffer).not.toBeDefined();
     });
 
+    it("keeps indices beyond 65535 when they are supplied as an array", async function () {
+      const geometry = new Geometry({
+        attributes: {
+          position: new GeometryAttribute({
+            componentDatatype: ComponentDatatype.FLOAT,
+            componentsPerAttribute: 3,
+            values: new Float32Array(65537 * 3),
+          }),
+        },
+        indices: [0, 1, 65536],
+      });
+      va = VertexArray.fromGeometry({
+        context,
+        geometry,
+        attributeLocations: { position: 0 },
+      });
+
+      expect(va.indexBuffer.indexDatatype).toBe(IndexDatatype.UNSIGNED_INT);
+      const indices = new Uint32Array(3);
+      await va.indexBuffer.getBufferData(indices);
+      expect(indices).toEqual(new Uint32Array([0, 1, 65536]));
+    });
+
     it("creates a single-attribute vertex (non-interleaved)", function () {
       const geometry = new Geometry({
         attributes: {
@@ -71,7 +97,7 @@ describe(
         primitiveType: PrimitiveType.POINTS,
       });
 
-      const va = VertexArray.fromGeometry({
+      va = VertexArray.fromGeometry({
         context: context,
         geometry: geometry,
         attributeLocations: GeometryPipeline.createAttributeLocations(geometry),
@@ -108,7 +134,7 @@ describe(
         primitiveType: PrimitiveType.POINTS,
       });
 
-      const va = VertexArray.fromGeometry({
+      va = VertexArray.fromGeometry({
         context: context,
         geometry: geometry,
         attributeLocations: GeometryPipeline.createAttributeLocations(geometry),
@@ -155,7 +181,7 @@ describe(
         primitiveType: PrimitiveType.POINTS,
       });
 
-      const va = VertexArray.fromGeometry({
+      va = VertexArray.fromGeometry({
         context: context,
         geometry: geometry,
         attributeLocations: GeometryPipeline.createAttributeLocations(geometry),
@@ -208,7 +234,7 @@ describe(
         primitiveType: PrimitiveType.POINTS,
       });
 
-      const va = VertexArray.fromGeometry({
+      va = VertexArray.fromGeometry({
         context: context,
         geometry: geometry,
         attributeLocations: GeometryPipeline.createAttributeLocations(geometry),
@@ -271,7 +297,7 @@ describe(
         primitiveType: PrimitiveType.POINTS,
       });
 
-      const va = VertexArray.fromGeometry({
+      va = VertexArray.fromGeometry({
         context: context,
         geometry: geometry,
         attributeLocations: GeometryPipeline.createAttributeLocations(geometry),
@@ -317,7 +343,41 @@ describe(
       );
     });
 
-    it("sorts interleaved attributes from large to small components", function () {
+    async function drawInterleaved(attributes, color, offset = 0) {
+      const vertexShaderSource = `
+        struct Varyings {
+          @builtin(position) position: vec4f,
+          @location(0) color: vec4f,
+        }
+        @vertex fn main(${attributes}) -> Varyings {
+          return Varyings(vec4f(0.0, 0.0, 0.0, 1.0), ${color});
+        }
+      `;
+      const fragmentShaderSource = `
+        @fragment fn main(@location(0) color: vec4f) -> @location(0) vec4f {
+          return color;
+        }
+      `;
+      sp?.destroy();
+      sp = ShaderProgram.fromCache({
+        context,
+        vertexShaderSource,
+        fragmentShaderSource,
+      });
+      const command = new DrawCommand({
+        primitiveType: PrimitiveType.POINTS,
+        shaderProgram: sp,
+        vertexArray: va,
+        offset,
+        count: 1,
+      });
+      return readWebGPUPixels(context, () => {
+        ClearCommand.ALL.execute(context);
+        command.execute(context);
+      });
+    }
+
+    it("sorts interleaved attributes from large to small components", async function () {
       const geometry = new Geometry({
         attributes: {
           bytes: new GeometryAttribute({
@@ -341,7 +401,7 @@ describe(
 
       const attributeLocations =
         GeometryPipeline.createAttributeLocations(geometry);
-      const va = VertexArray.fromGeometry({
+      va = VertexArray.fromGeometry({
         context: context,
         geometry: geometry,
         attributeLocations: attributeLocations,
@@ -355,43 +415,23 @@ describe(
       expect(vertexBuffer).toBe(va.getAttribute(2).vertexBuffer);
       expect(vertexBuffer.sizeInBytes).toEqual(8); // Includes 1 byte per-vertex padding
 
-      // Validate via rendering
-      const vs =
-        "in float bytes; " +
-        "in float shorts; " +
-        "in float floats; " +
-        "out vec4 fsColor; " +
-        "void main() { " +
-        "  gl_PointSize = 1.0; " +
-        "  gl_Position = vec4(0.0, 0.0, 0.0, 1.0); " +
-        "  fsColor = vec4((bytes == 0.0) && (shorts == 1.0) && (floats == 2.0)); " +
-        "}";
-      const fs =
-        "in vec4 fsColor; " +
-        "void main() { " +
-        "  out_FragColor = fsColor; " +
-        "}";
-
-      sp = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: attributeLocations,
-      });
-
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      const command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-      });
-      command.execute(context);
-      expect(context).toReadPixels([255, 255, 255, 255]);
+      const inputs = `
+        @location(${attributeLocations.bytes}) bytes: i32,
+        @location(${attributeLocations.shorts}) shorts: i32,
+        @location(${attributeLocations.floats}) floats: f32
+      `;
+      const color =
+        "vec4f(select(0.0, 1.0, bytes == 0 && shorts == 1 && floats == 2.0))";
+      expect(va.getAttribute(0).offsetInBytes).toEqual(6);
+      expect(va.getAttribute(1).offsetInBytes).toEqual(4);
+      expect(va.getAttribute(2).offsetInBytes).toEqual(0);
+      expectWebGPUPixels(
+        await drawInterleaved(inputs, color),
+        [255, 255, 255, 255],
+      );
     });
 
-    it("sorts interleaved attributes from large to small components (2)", function () {
+    it("sorts interleaved attributes from large to small components (2)", async function () {
       const geometry = new Geometry({
         attributes: {
           color: new GeometryAttribute({
@@ -411,7 +451,7 @@ describe(
 
       const attributeLocations =
         GeometryPipeline.createAttributeLocations(geometry);
-      const va = VertexArray.fromGeometry({
+      va = VertexArray.fromGeometry({
         context: context,
         geometry: geometry,
         attributeLocations: attributeLocations,
@@ -420,53 +460,21 @@ describe(
 
       expect(va.getAttribute(0).vertexBuffer.sizeInBytes).toEqual(32); // No per-vertex padding needed
 
-      // Validate via rendering
-      const vs =
-        "in vec3 position; " +
-        "in vec4 color; " +
-        "out vec4 fsColor; " +
-        "void main() { " +
-        "  gl_PointSize = 1.0; " +
-        "  gl_Position = vec4(position, 1.0); " +
-        "  fsColor = color; " +
-        "}";
-      const fs =
-        "in vec4 fsColor; " +
-        "void main() { " +
-        "  out_FragColor = fsColor; " +
-        "}";
-      sp = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: attributeLocations,
-      });
-
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      let command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        offset: 0,
-        count: 1,
-      });
-      command.execute(context);
-      expect(context).toReadPixels([255, 0, 0, 255]);
-
-      command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        offset: 1,
-        count: 1,
-      });
-      command.execute(context);
-      expect(context).toReadPixels([0, 255, 0, 255]);
+      const inputs = `
+        @location(${attributeLocations.position}) position: vec3f,
+        @location(${attributeLocations.color}) color: vec4f
+      `;
+      expectWebGPUPixels(
+        await drawInterleaved(inputs, "color", 0),
+        [255, 0, 0, 255],
+      );
+      expectWebGPUPixels(
+        await drawInterleaved(inputs, "color", 1),
+        [0, 255, 0, 255],
+      );
     });
 
-    it("sorts interleaved attributes from large to small components (3)", function () {
+    it("sorts interleaved attributes from large to small components (3)", async function () {
       const geometry = new Geometry({
         attributes: {
           unsignedByteAttribute: new GeometryAttribute({
@@ -495,7 +503,7 @@ describe(
 
       const attributeLocations =
         GeometryPipeline.createAttributeLocations(geometry);
-      const va = VertexArray.fromGeometry({
+      va = VertexArray.fromGeometry({
         context: context,
         geometry: geometry,
         attributeLocations: attributeLocations,
@@ -505,43 +513,21 @@ describe(
       expect(va.numberOfAttributes).toEqual(4);
       expect(va.getAttribute(0).vertexBuffer.sizeInBytes).toEqual(8); // Includes 1 byte per-vertex padding
 
-      // Validate via rendering
-      const vs =
-        "in vec2 unsignedByteAttribute; " +
-        "in float unsignedShortAttribute; " +
-        "in float byteAttribute; " +
-        "in float shortAttribute; " +
-        "out vec4 fsColor; " +
-        "void main() { " +
-        "  gl_PointSize = 1.0; " +
-        "  gl_Position = vec4(0.0, 0.0, 0.0, 1.0); " +
-        "  fsColor = vec4((unsignedByteAttribute.x == 1.0) && (unsignedByteAttribute.y == 2.0) && (unsignedShortAttribute == 3.0) && (byteAttribute == 4.0) && (shortAttribute == 5.0)); " +
-        "}";
-      const fs =
-        "in vec4 fsColor; " +
-        "void main() { " +
-        "  out_FragColor = fsColor; " +
-        "}";
-      sp = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: attributeLocations,
-      });
-
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      const command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-      });
-      command.execute(context);
-      expect(context).toReadPixels([255, 255, 255, 255]);
+      const inputs = `
+        @location(${attributeLocations.unsignedByteAttribute}) bytes: vec2u,
+        @location(${attributeLocations.unsignedShortAttribute}) us: u32,
+        @location(${attributeLocations.byteAttribute}) b: i32,
+        @location(${attributeLocations.shortAttribute}) s: i32
+      `;
+      const color =
+        "vec4f(select(0.0, 1.0, all(bytes == vec2u(1, 2)) && us == 3u && b == 4 && s == 5))";
+      expectWebGPUPixels(
+        await drawInterleaved(inputs, color),
+        [255, 255, 255, 255],
+      );
     });
 
-    it("creates a custom interleaved vertex", function () {
+    it("creates a custom interleaved vertex", async function () {
       const geometry = new Geometry({
         attributes: {
           position: new GeometryAttribute({
@@ -571,7 +557,7 @@ describe(
 
       const attributeLocations =
         GeometryPipeline.createAttributeLocations(geometry);
-      const va = VertexArray.fromGeometry({
+      va = VertexArray.fromGeometry({
         context: context,
         geometry: geometry,
         attributeLocations: attributeLocations,
@@ -580,81 +566,24 @@ describe(
 
       expect(va.getAttribute(0).vertexBuffer.sizeInBytes).toEqual(2 * 32); // Includes 3 byte per-vertex padding
 
-      // Validate via rendering
-      const vs =
-        "in vec3 position; " +
-        "in vec3 color; " +
-        "in vec3 normal; " +
-        "in float temperature; " +
-        "out vec4 fsColor; " +
-        "void main() { " +
-        "  gl_PointSize = 1.0; " +
-        "  gl_Position = vec4(position, 1.0); " +
-        "  if ((normal == vec3(1.0, 0.0, 0.0)) && (temperature == 75.0)) { " +
-        "    fsColor = vec4(color, 1.0); " +
-        "  } " +
-        "  else {" +
-        "    fsColor = vec4(1.0); " +
-        "  }" +
-        "}";
-      const fs =
-        "in vec4 fsColor; " +
-        "void main() { " +
-        "  out_FragColor = fsColor; " +
-        "}";
-      sp = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: attributeLocations,
-      });
-
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      let command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        offset: 0,
-        count: 1,
-      });
-      command.execute(context);
-      expect(context).toReadPixels([255, 0, 0, 255]);
-
-      const vs2 =
-        "in vec3 position; " +
-        "in vec3 color; " +
-        "in vec3 normal; " +
-        "in float temperature; " +
-        "out vec4 fsColor; " +
-        "void main() { " +
-        "  gl_PointSize = 1.0; " +
-        "  gl_Position = vec4(position, 1.0); " +
-        "  if ((normal == vec3(0.0, 1.0, 0.0)) && (temperature == 100.0)) { " +
-        "    fsColor = vec4(color, 1.0); " +
-        "  } " +
-        "  else {" +
-        "    fsColor = vec4(1.0); " +
-        "  }" +
-        "}";
-      sp = sp.destroy();
-      sp = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs2,
-        fragmentShaderSource: fs,
-        attributeLocations: attributeLocations,
-      });
-
-      command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        offset: 1,
-        count: 1,
-      });
-      command.execute(context);
-      expect(context).toReadPixels([0, 255, 0, 255]);
+      const inputs = `
+        @location(${attributeLocations.position}) position: vec3f,
+        @location(${attributeLocations.color}) color: vec3f,
+        @location(${attributeLocations.normal}) normal: vec3f,
+        @location(${attributeLocations.temperature}) temperature: u32
+      `;
+      const red =
+        "select(vec4f(1.0), vec4f(color, 1.0), all(normal == vec3f(1.0, 0.0, 0.0)) && temperature == 75u)";
+      const green =
+        "select(vec4f(1.0), vec4f(color, 1.0), all(normal == vec3f(0.0, 1.0, 0.0)) && temperature == 100u)";
+      expectWebGPUPixels(
+        await drawInterleaved(inputs, red, 0),
+        [255, 0, 0, 255],
+      );
+      expectWebGPUPixels(
+        await drawInterleaved(inputs, green, 1),
+        [0, 255, 0, 255],
+      );
     });
 
     it("creates an index buffer", function () {
@@ -664,7 +593,7 @@ describe(
         primitiveType: PrimitiveType.POINTS,
       });
 
-      const va = VertexArray.fromGeometry({
+      va = VertexArray.fromGeometry({
         context: context,
         geometry: geometry,
       });
@@ -701,7 +630,7 @@ describe(
           geometry: geometry,
           interleave: true,
         });
-      }).toThrowError(RuntimeError);
+      }).toThrowDeveloperError();
     });
 
     it("throws with duplicate indices", function () {

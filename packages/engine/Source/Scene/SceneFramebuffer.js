@@ -57,7 +57,7 @@ SceneFramebuffer.prototype.update = function (
   const width = viewport.width;
   const height = viewport.height;
   const pixelDatatype = hdr
-    ? context.halfFloatingPointTexture
+    ? context.colorBufferHalfFloat
       ? PixelDatatype.HALF_FLOAT
       : PixelDatatype.FLOAT
     : PixelDatatype.UNSIGNED_BYTE;

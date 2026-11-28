@@ -55,6 +55,7 @@ export async function copyFiles(globs, destination, base) {
 
 export const shaderFiles = [
   "packages/engine/Source/Shaders/**/*.glsl",
+  "packages/engine/Source/Shaders/**/*.wgsl",
   "packages/engine/Source/ThirdParty/Shaders/*.glsl",
 ];
 
@@ -89,12 +90,13 @@ export async function glslToJavaScript(minify, minifyStateFilePath, workspace) {
   /** @type {string[]} */
   const builtinStructs = [];
 
-  const glslFiles = globSync(shaderFiles);
+  const sourceFiles = globSync(shaderFiles);
   await Promise.all(
-    glslFiles.map(async function (glslFile) {
-      glslFile = path.normalize(glslFile);
-      const baseName = path.basename(glslFile, ".glsl");
-      const jsFile = `${path.join(path.dirname(glslFile), baseName)}.js`;
+    sourceFiles.map(async function (sourceFile) {
+      sourceFile = path.normalize(sourceFile);
+      const extension = path.extname(sourceFile);
+      const baseName = path.basename(sourceFile, extension);
+      const jsFile = `${path.join(path.dirname(sourceFile), baseName)}.js`;
 
       // identify built in functions, structs, and constants
       const baseDir = path.join(
@@ -104,15 +106,20 @@ export async function glslToJavaScript(minify, minifyStateFilePath, workspace) {
         "Builtin",
       );
       if (
-        glslFile.indexOf(path.normalize(path.join(baseDir, "Functions"))) === 0
+        extension === ".glsl" &&
+        sourceFile.indexOf(path.normalize(path.join(baseDir, "Functions"))) ===
+          0
       ) {
         builtinFunctions.push(baseName);
       } else if (
-        glslFile.indexOf(path.normalize(path.join(baseDir, "Constants"))) === 0
+        extension === ".glsl" &&
+        sourceFile.indexOf(path.normalize(path.join(baseDir, "Constants"))) ===
+          0
       ) {
         builtinConstants.push(baseName);
       } else if (
-        glslFile.indexOf(path.normalize(path.join(baseDir, "Structs"))) === 0
+        extension === ".glsl" &&
+        sourceFile.indexOf(path.normalize(path.join(baseDir, "Structs"))) === 0
       ) {
         builtinStructs.push(baseName);
       }
@@ -123,17 +130,17 @@ export async function glslToJavaScript(minify, minifyStateFilePath, workspace) {
       const jsFileModified = jsFileExists
         ? statSync(jsFile).mtime.getTime()
         : 0;
-      const glslFileModified = statSync(glslFile).mtime.getTime();
+      const sourceFileModified = statSync(sourceFile).mtime.getTime();
 
       if (
         jsFileExists &&
-        jsFileModified > glslFileModified &&
+        jsFileModified > sourceFileModified &&
         jsFileModified > minifyStateFileLastModified
       ) {
         return;
       }
 
-      let contents = await readFile(glslFile, { encoding: "utf8" });
+      let contents = await readFile(sourceFile, { encoding: "utf8" });
       contents = contents.replace(/\r\n/gm, "\n");
 
       let copyrightComments = "";
@@ -144,7 +151,7 @@ export async function glslToJavaScript(minify, minifyStateFilePath, workspace) {
         copyrightComments = `${extractedCopyrightComments.join("\n")}\n`;
       }
 
-      if (minify) {
+      if (minify && extension === ".glsl") {
         contents = glslStripComments(contents);
         contents = contents
           .replace(/\s+$/gm, "")
@@ -264,6 +271,22 @@ export async function getCopyrightHeader() {
 }
 
 /**
+ * @param {string} file Source file relative to its workspace
+ * @returns {string} Its export name in both package entry points.
+ */
+export function getModuleExportName(file) {
+  let name = path.basename(file, path.extname(file));
+  const module = filePathToModuleId(file);
+  if (module.startsWith("Source/Shaders/")) {
+    const language = module.startsWith("Source/Shaders/WebGPU/")
+      ? "WebGPU"
+      : "";
+    name = `_shaders${language}${name}`;
+  }
+  return name.replace(/(\.|-)/g, "_");
+}
+
+/**
  * Creates the index.js for a package.
  *
  * @param {Workspace} workspace The workspace to create the index.js for.
@@ -280,16 +303,8 @@ export async function createIndexJs(workspace, sourceGlobs) {
     exclude: sourceGlobs.exclude,
   });
   files.forEach(function (file) {
-    let moduleId = file;
-    moduleId = filePathToModuleId(moduleId);
-
-    // Rename shader files, such that ViewportQuadFS.glsl is exported as _shadersViewportQuadFS in JS.
-
-    let assignmentName = path.basename(file, path.extname(file));
-    if (moduleId.indexOf(`Source/Shaders/`) === 0) {
-      assignmentName = `_shaders${assignmentName}`;
-    }
-    assignmentName = assignmentName.replace(/(\.|-)/g, "_");
+    const moduleId = filePathToModuleId(file);
+    const assignmentName = getModuleExportName(file);
     contents += `export { default as ${assignmentName} } from './${moduleId}.js';${EOL}`;
   });
 

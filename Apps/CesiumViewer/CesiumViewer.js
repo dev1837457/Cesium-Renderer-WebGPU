@@ -60,7 +60,7 @@ async function main() {
 
   let viewer;
   try {
-    viewer = new Viewer("cesiumContainer", {
+    viewer = await Viewer.create("cesiumContainer", {
       baseLayer: baseLayer,
       baseLayerPicker: hasBaseLayerPicker,
       scene3DOnly: endUserOptions.scene3DOnly,

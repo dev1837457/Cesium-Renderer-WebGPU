@@ -80,7 +80,7 @@ describe(
       expect(a.closed).toEqual(false);
     });
 
-    it("renders basic", function () {
+    it("renders basic", async function () {
       createPrimitive(MaterialAppearance.MaterialSupport.BASIC.vertexFormat);
       primitive.appearance = new MaterialAppearance({
         materialSupport: MaterialAppearance.MaterialSupport.BASIC,
@@ -89,13 +89,13 @@ describe(
         material: Material.fromType(Material.DotType),
       });
 
-      expect(scene).toRender(backgroundColor);
+      await expectAsync(Promise.resolve(scene)).toRender(backgroundColor);
 
       scene.primitives.add(primitive);
-      expect(scene).notToRender(backgroundColor);
+      await expectAsync(Promise.resolve(scene)).notToRender(backgroundColor);
     });
 
-    it("renders textured", function () {
+    it("renders textured", async function () {
       createPrimitive(MaterialAppearance.MaterialSupport.TEXTURED.vertexFormat);
       primitive.appearance = new MaterialAppearance({
         materialSupport: MaterialAppearance.MaterialSupport.TEXTURED,
@@ -106,13 +106,13 @@ describe(
         }),
       });
 
-      expect(scene).toRender(backgroundColor);
+      await expectAsync(Promise.resolve(scene)).toRender(backgroundColor);
 
       scene.primitives.add(primitive);
-      expect(scene).notToRender(backgroundColor);
+      await expectAsync(Promise.resolve(scene)).notToRender(backgroundColor);
     });
 
-    it("renders all", function () {
+    it("renders all", async function () {
       createPrimitive(MaterialAppearance.MaterialSupport.ALL.vertexFormat);
       primitive.appearance = new MaterialAppearance({
         materialSupport: MaterialAppearance.MaterialSupport.ALL,
@@ -121,10 +121,10 @@ describe(
         material: Material.fromType(Material.NormalMapType),
       });
 
-      expect(scene).toRender(backgroundColor);
+      await expectAsync(Promise.resolve(scene)).toRender(backgroundColor);
 
       scene.primitives.add(primitive);
-      expect(scene).notToRender(backgroundColor);
+      await expectAsync(Promise.resolve(scene)).notToRender(backgroundColor);
     });
   },
   "WebGL",

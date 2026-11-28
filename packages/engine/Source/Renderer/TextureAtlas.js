@@ -12,7 +12,6 @@ import {
 } from "@cesium/core";
 import Resource from "../Core/Resource.js";
 import TexturePacker from "../Core/TexturePacker.js";
-import Framebuffer from "./Framebuffer.js";
 import Texture from "./Texture.js";
 
 const defaultInitialDimensions = 16;
@@ -251,7 +250,7 @@ TextureAtlas.prototype.computeTextureCoordinates = function (index, result) {
 };
 
 /**
- * Perform a WebGL texture copy for each existing image from its previous packed position to its new packed position in the new texture.
+ * Perform a GPU texture copy for each existing image from its previous packed position to its new packed position in the new texture.
  * @param {Context} context The rendering context
  * @param {number} width The pixel width of the texture
  * @param {number} height The pixel height of the texture
@@ -275,20 +274,7 @@ TextureAtlas.prototype._copyFromTexture = function (
     sampler,
   });
 
-  const gl = context._gl;
-  const target = newTexture._textureTarget;
-
   const oldTexture = this._texture;
-  const framebuffer = new Framebuffer({
-    context,
-    colorTextures: [oldTexture],
-    destroyAttachments: false,
-  });
-
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(target, newTexture._texture);
-
-  framebuffer._bind();
 
   // Copy any textures from the old atlas to its new position in the new atlas
   const oldRectangles = this.rectangles;
@@ -306,23 +292,21 @@ TextureAtlas.prototype._copyFromTexture = function (
     }
 
     const { x, y, width, height } = rectangle;
-    gl.copyTexSubImage2D(
-      target,
-      0,
-      x,
-      y,
-      frameBufferOffset.x,
-      frameBufferOffset.y,
-      width,
-      height,
+    context.copyTexture(
+      {
+        texture: oldTexture.gpuTexture,
+        origin: [
+          frameBufferOffset.x,
+          oldTexture.height - frameBufferOffset.y - height,
+        ],
+      },
+      {
+        texture: newTexture.gpuTexture,
+        origin: [x, newTexture.height - y - height],
+      },
+      [width, height],
     );
   }
-
-  gl.bindTexture(target, null);
-  newTexture._initialized = true;
-
-  framebuffer._unBind();
-  framebuffer.destroy();
 
   return newTexture;
 };
@@ -430,7 +414,7 @@ TextureAtlas.prototype._resize = function (context, queueOffset = 0) {
   this._texturePacker = texturePacker;
   this._texture = this._copyFromTexture(context, width, height, newRectangles);
 
-  oldTexture.destroy();
+  context.destroyAfterFrame(oldTexture);
 
   this._rectangles = newRectangles;
   this._guid = createGuid();

@@ -31,44 +31,44 @@ describe(
       camera.viewBoundingSphere(bounds);
     }
 
-    it("draws in 3D", function () {
-      expect(scene).toRender(backgroundColor);
+    it("draws in 3D", async function () {
+      await expectAsync(Promise.resolve(scene)).toRender(backgroundColor);
       scene.sun = new Sun();
       scene.sun.glowFactor = 100;
       scene.renderForSpecs();
 
       viewSun(scene.camera, scene.context.uniformState);
-      expect(scene).notToRender(backgroundColor);
+      await expectAsync(Promise.resolve(scene)).notToRender(backgroundColor);
     });
 
-    it("draws in Columbus view", function () {
-      expect(scene).toRender(backgroundColor);
+    it("draws in Columbus view", async function () {
+      await expectAsync(Promise.resolve(scene)).toRender(backgroundColor);
       scene.mode = SceneMode.COLUMBUS_VIEW;
       scene.sun = new Sun();
       scene.renderForSpecs();
 
       viewSun(scene.camera, scene.context.uniformState);
-      expect(scene).notToRender(backgroundColor);
+      await expectAsync(Promise.resolve(scene)).notToRender(backgroundColor);
     });
 
-    it("does not render when show is false", function () {
-      expect(scene).toRender(backgroundColor);
+    it("does not render when show is false", async function () {
+      await expectAsync(Promise.resolve(scene)).toRender(backgroundColor);
       scene.sun = new Sun();
       scene.renderForSpecs();
       scene.sun.show = false;
 
       viewSun(scene.camera, scene.context.uniformState);
-      expect(scene).toRender(backgroundColor);
+      await expectAsync(Promise.resolve(scene)).toRender(backgroundColor);
     });
 
-    it("does not render in 2D", function () {
-      expect(scene).toRender(backgroundColor);
+    it("does not render in 2D", async function () {
+      await expectAsync(Promise.resolve(scene)).toRender(backgroundColor);
       scene.mode = SceneMode.SCENE2D;
       scene.sun = new Sun();
       scene.renderForSpecs();
 
       viewSun(scene.camera, scene.context.uniformState);
-      expect(scene).toRender(backgroundColor);
+      await expectAsync(Promise.resolve(scene)).toRender(backgroundColor);
     });
 
     it("does not render without a render pass", function () {
@@ -89,14 +89,14 @@ describe(
       expect(sun.glowFactor).toEqual(2.0);
     });
 
-    it("draws without lens flare", function () {
-      expect(scene).toRender(backgroundColor);
+    it("draws without lens flare", async function () {
+      await expectAsync(Promise.resolve(scene)).toRender(backgroundColor);
       scene.sun = new Sun();
       scene.sun.glowFactor = 0.0;
       scene.renderForSpecs();
 
       viewSun(scene.camera, scene.context.uniformState);
-      expect(scene).notToRender(backgroundColor);
+      await expectAsync(Promise.resolve(scene)).notToRender(backgroundColor);
     });
 
     it("isDestroyed", function () {

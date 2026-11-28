@@ -552,7 +552,11 @@ PrimitiveOutlineGenerator.prototype.updateAttribute = function (
 PrimitiveOutlineGenerator.createTexture = function (context) {
   let cache = context.cache.modelOutliningCache;
   if (!defined(cache)) {
-    cache = context.cache.modelOutliningCache = {};
+    cache = context.cache.modelOutliningCache = {
+      destroy: function () {
+        this.outlineTexture?.destroy();
+      },
+    };
   }
 
   if (defined(cache.outlineTexture)) {
@@ -579,7 +583,7 @@ PrimitiveOutlineGenerator.createTexture = function (context) {
     },
     width: maxSize,
     height: 1,
-    pixelFormat: PixelFormat.LUMINANCE,
+    pixelFormat: PixelFormat.RED,
     sampler: new Sampler({
       wrapS: TextureWrap.CLAMP_TO_EDGE,
       wrapT: TextureWrap.CLAMP_TO_EDGE,

@@ -3,26 +3,25 @@ import {
   Ellipsoid,
   EllipsoidGeometry,
   GeometryPipeline,
-  Math as CesiumMath,
   Matrix4,
   VertexFormat,
   defined,
   destroyObject,
 } from "@cesium/core";
+import Buffer from "../Renderer/Buffer.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import RenderState from "../Renderer/RenderState.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import VertexArray from "../Renderer/VertexArray.js";
-import AtmosphereCommon from "../Shaders/AtmosphereCommon.js";
-import SkyAtmosphereCommon from "../Shaders/SkyAtmosphereCommon.js";
-import SkyAtmosphereFS from "../Shaders/SkyAtmosphereFS.js";
-import SkyAtmosphereVS from "../Shaders/SkyAtmosphereVS.js";
+import atmosphereCommon from "../Shaders/WebGPU/AtmosphereCommon.js";
+import skyAtmosphereSource from "../Shaders/WebGPU/SkyAtmosphere.js";
 import Axis from "./Axis.js";
 import BlendingState from "./BlendingState.js";
 import CullFace from "./CullFace.js";
 import SceneMode from "./SceneMode.js";
+
+const atmosphereSource = `${atmosphereCommon}\n${skyAtmosphereSource}`;
 
 /**
  * An atmosphere drawn around the limb of the provided ellipsoid. Based on
@@ -76,10 +75,6 @@ function SkyAtmosphere(ellipsoid) {
     owner: this,
     modelMatrix: this._modelMatrix,
   });
-  this._spSkyFromSpace = undefined;
-  this._spSkyFromAtmosphere = undefined;
-
-  this._flags = undefined;
 
   /**
    * The intensity of the light that is used for computing the sky atmosphere color.
@@ -155,8 +150,6 @@ function SkyAtmosphere(ellipsoid) {
    */
   this.brightnessShift = 0.0;
 
-  this._hueSaturationBrightness = new Cartesian3();
-
   // outer radius, inner radius, dynamic atmosphere color flag
   const radiiAndDynamicAtmosphereColor = new Cartesian3();
 
@@ -168,38 +161,6 @@ function SkyAtmosphere(ellipsoid) {
   radiiAndDynamicAtmosphereColor.z = 0;
 
   this._radiiAndDynamicAtmosphereColor = radiiAndDynamicAtmosphereColor;
-
-  const that = this;
-
-  this._command.uniformMap = {
-    u_radiiAndDynamicAtmosphereColor: function () {
-      return that._radiiAndDynamicAtmosphereColor;
-    },
-    u_hsbShift: function () {
-      that._hueSaturationBrightness.x = that.hueShift;
-      that._hueSaturationBrightness.y = that.saturationShift;
-      that._hueSaturationBrightness.z = that.brightnessShift;
-      return that._hueSaturationBrightness;
-    },
-    u_atmosphereLightIntensity: function () {
-      return that.atmosphereLightIntensity;
-    },
-    u_atmosphereRayleighCoefficient: function () {
-      return that.atmosphereRayleighCoefficient;
-    },
-    u_atmosphereMieCoefficient: function () {
-      return that.atmosphereMieCoefficient;
-    },
-    u_atmosphereRayleighScaleHeight: function () {
-      return that.atmosphereRayleighScaleHeight;
-    },
-    u_atmosphereMieScaleHeight: function () {
-      return that.atmosphereMieScaleHeight;
-    },
-    u_atmosphereMieAnisotropy: function () {
-      return that.atmosphereMieAnisotropy;
-    },
-  };
 }
 
 Object.defineProperties(SkyAtmosphere.prototype, {
@@ -232,6 +193,43 @@ const scratchModelMatrix = new Matrix4();
 /**
  * @private
  */
+const atmosphereUniforms = new Float32Array(64);
+
+function bindAtmosphere(pipeline, command, context) {
+  const atmosphere = command.owner;
+  const state = context.uniformState;
+  const values = atmosphereUniforms;
+  Matrix4.pack(command.modelMatrix, values, 0);
+  Matrix4.pack(state.modelViewProjection, values, 16);
+  Cartesian3.pack(atmosphere._frameState.camera.positionWC, values, 32);
+  values[35] = state.eyeHeight;
+  Cartesian3.pack(atmosphere.ellipsoid.radii, values, 36);
+  values[39] = atmosphere._radiiAndDynamicAtmosphereColor.z;
+  Cartesian3.pack(state.lightDirectionWC, values, 40);
+  Cartesian3.pack(state.sunDirectionWC, values, 44);
+  Cartesian3.pack(atmosphere.atmosphereRayleighCoefficient, values, 48);
+  values[51] = atmosphere.atmosphereRayleighScaleHeight;
+  Cartesian3.pack(atmosphere.atmosphereMieCoefficient, values, 52);
+  values[55] = atmosphere.atmosphereMieScaleHeight;
+  values[56] = atmosphere.atmosphereLightIntensity;
+  values[57] = atmosphere.atmosphereMieAnisotropy;
+  values[58] = atmosphere._perFragmentAtmosphere ? 1 : 0;
+  values[59] = atmosphere._translucentGlobe ? 1 : 0;
+  values[60] = atmosphere.hueShift;
+  values[61] = atmosphere.saturationShift;
+  values[62] = atmosphere.brightnessShift;
+  values[63] = atmosphere._frameState.morphTime;
+
+  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
+  context.destroyAfterFrame(buffer);
+  return [
+    context.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: { buffer: buffer._getBuffer() } }],
+    }),
+  ];
+}
+
 SkyAtmosphere.prototype.update = function (frameState, globe) {
   if (!this.show) {
     return undefined;
@@ -268,10 +266,13 @@ SkyAtmosphere.prototype.update = function (frameState, globe) {
 
   const context = frameState.context;
 
-  const colorCorrect = hasColorCorrection(this);
-  const translucent = frameState.globeTranslucencyState.translucent;
-  const perFragmentAtmosphere =
-    this.perFragmentAtmosphere || translucent || !defined(globe) || !globe.show;
+  this._frameState = frameState;
+  this._translucentGlobe = frameState.globeTranslucencyState.translucent;
+  this._perFragmentAtmosphere =
+    this.perFragmentAtmosphere ||
+    this._translucentGlobe ||
+    !defined(globe) ||
+    !globe.show;
 
   const command = this._command;
 
@@ -300,67 +301,21 @@ SkyAtmosphere.prototype.update = function (frameState, globe) {
     });
   }
 
-  const flags =
-    colorCorrect | (perFragmentAtmosphere << 2) | (translucent << 3);
-
-  if (flags !== this._flags) {
-    this._flags = flags;
-
-    const defines = [];
-
-    if (colorCorrect) {
-      defines.push("COLOR_CORRECT");
-    }
-
-    if (perFragmentAtmosphere) {
-      defines.push("PER_FRAGMENT_ATMOSPHERE");
-    }
-
-    if (translucent) {
-      defines.push("GLOBE_TRANSLUCENT");
-    }
-
-    const vs = new ShaderSource({
-      defines: defines,
-      sources: [AtmosphereCommon, SkyAtmosphereCommon, SkyAtmosphereVS],
-    });
-
-    const fs = new ShaderSource({
-      defines: defines,
-      sources: [AtmosphereCommon, SkyAtmosphereCommon, SkyAtmosphereFS],
-    });
-
+  if (!defined(command.shaderProgram)) {
     this._spSkyAtmosphere = ShaderProgram.fromCache({
-      context: context,
-      vertexShaderSource: vs,
-      fragmentShaderSource: fs,
+      context,
+      vertexShaderSource: atmosphereSource,
+      fragmentShaderSource: atmosphereSource,
+      vertexShaderEntryPoint: "vertex",
+      fragmentShaderEntryPoint: "fragment",
+      bindingKey: "sky-atmosphere",
+      getBindGroups: bindAtmosphere,
     });
-
     command.shaderProgram = this._spSkyAtmosphere;
   }
 
   return command;
 };
-
-function hasColorCorrection(skyAtmosphere) {
-  return !(
-    CesiumMath.equalsEpsilon(
-      skyAtmosphere.hueShift,
-      0.0,
-      CesiumMath.EPSILON7,
-    ) &&
-    CesiumMath.equalsEpsilon(
-      skyAtmosphere.saturationShift,
-      0.0,
-      CesiumMath.EPSILON7,
-    ) &&
-    CesiumMath.equalsEpsilon(
-      skyAtmosphere.brightnessShift,
-      0.0,
-      CesiumMath.EPSILON7,
-    )
-  );
-}
 
 /**
  * Returns true if this object was destroyed; otherwise, false.

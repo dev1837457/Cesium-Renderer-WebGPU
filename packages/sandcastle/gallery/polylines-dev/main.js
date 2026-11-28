@@ -113,8 +113,8 @@ function createPrimitives(scene) {
 }
 
 const viewer = new Cesium.Viewer("cesiumContainer");
-viewer.screenSpaceEventHandler.setInputAction(function (movement) {
-  const pickedPrimitive = viewer.scene.pick(movement.endPosition);
+viewer.screenSpaceEventHandler.setInputAction(async function (movement) {
+  const pickedPrimitive = await viewer.scene.pick(movement.endPosition);
   Sandcastle.highlight(pickedPrimitive);
 }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 

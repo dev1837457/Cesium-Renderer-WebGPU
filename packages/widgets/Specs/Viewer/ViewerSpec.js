@@ -35,6 +35,7 @@ import {
   SceneModePicker,
   SelectionIndicator,
   Timeline,
+  Viewer,
 } from "../../index.js";
 import createViewer from "../createViewer.js";
 import DomEventSimulator from "../../../../Specs/DomEventSimulator.js";
@@ -447,42 +448,18 @@ describe(
       );
     });
 
-    it("can set contextOptions", function () {
-      const webglOptions = {
-        alpha: true,
-        depth: true, //TODO Change to false when https://bugzilla.mozilla.org/show_bug.cgi?id=745912 is fixed.
-        stencil: true,
-        antialias: false,
-        powerPreference: "low-power",
-        premultipliedAlpha: true, // Workaround IE 11.0.8, which does not honor false.
-        preserveDrawingBuffer: true,
-      };
+    it("configures the canvas with the supplied WebGPU device and alpha mode", async function () {
       const contextOptions = {
-        allowTextureFilterAnisotropic: false,
-        webgl: webglOptions,
+        ...window.webgpuSpecContextOptions,
+        alphaMode: "premultiplied",
       };
+      viewer = await Viewer.create(container, { contextOptions });
 
-      viewer = createViewer(container, {
-        contextOptions: contextOptions,
-      });
-
-      const context = viewer.scene.context;
-      const contextAttributes = context._gl.getContextAttributes();
-
-      expect(context.options.allowTextureFilterAnisotropic).toEqual(false);
-      expect(contextAttributes.alpha).toEqual(webglOptions.alpha);
-      expect(contextAttributes.depth).toEqual(webglOptions.depth);
-      expect(contextAttributes.stencil).toEqual(webglOptions.stencil);
-      expect(contextAttributes.antialias).toEqual(webglOptions.antialias);
-      expect(contextAttributes.powerPreference).toEqual(
-        webglOptions.powerPreference,
-      );
-      expect(contextAttributes.premultipliedAlpha).toEqual(
-        webglOptions.premultipliedAlpha,
-      );
-      expect(contextAttributes.preserveDrawingBuffer).toEqual(
-        webglOptions.preserveDrawingBuffer,
-      );
+      const gpuContext = viewer.canvas.getContext("webgpu");
+      const configuration = gpuContext.getConfiguration();
+      expect(configuration.device).toBe(contextOptions.device);
+      expect(configuration.format).toBe(contextOptions.format);
+      expect(configuration.alphaMode).toBe("premultiplied");
     });
 
     it("can disable Order Independent Translucency", function () {

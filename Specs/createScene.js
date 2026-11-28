@@ -6,16 +6,16 @@ import {
   defined,
   JulianDate,
 } from "@cesium/core";
-import { Scene } from "@cesium/engine";
+import { Scene, SharedContext } from "@cesium/engine";
 import createCanvas from "./createCanvas.js";
-import getWebGLStub from "./getWebGLStub.js";
+import { requireWebGPU } from "./webgpu.js";
 
 /**
  * A {@link Scene} with additional functions for specs.
  * @typedef {Scene & {
  *   destroyForSpecs: function(): void,
  *   renderForSpecs: function(JulianDate=): void,
- *   pickForSpecs: function(): void
+ *   pickForSpecs: function(): Promise<object>
  * }} SpecScene
  */
 
@@ -26,6 +26,37 @@ import getWebGLStub from "./getWebGLStub.js";
  * @returns {SpecScene} The scene.
  */
 function createScene(options) {
+  const sceneOptions = createSpecSceneOptions(options);
+  if (!(sceneOptions.contextOptions instanceof SharedContext)) {
+    sceneOptions.contextOptions = {
+      ...window.webgpuSpecContextOptions,
+      ...sceneOptions.contextOptions,
+    };
+  }
+  try {
+    return configureSpecScene(new Scene(sceneOptions), sceneOptions);
+  } catch (error) {
+    if (options?.canvas === undefined) {
+      sceneOptions.canvas.remove();
+    }
+    throw error;
+  }
+}
+
+export async function createWebGPUScene(options) {
+  await requireWebGPU();
+  const sceneOptions = createSpecSceneOptions(options);
+  try {
+    return configureSpecScene(await Scene.create(sceneOptions), sceneOptions);
+  } catch (error) {
+    if (options?.canvas === undefined) {
+      sceneOptions.canvas.remove();
+    }
+    throw error;
+  }
+}
+
+function createSpecSceneOptions(options) {
   options = options ?? {};
 
   // Render tests can be difficult to debug. Let the caller choose a larger
@@ -34,26 +65,23 @@ function createScene(options) {
   const debugWidth = window.debugCanvasWidth;
   const debugHeight = window.debugCanvasHeight ?? window.debugCanvasWidth;
 
-  // save the canvas so we don't try to clone an HTMLCanvasElement
   const canvas = defined(options.canvas)
     ? options.canvas
     : createCanvas(debugWidth, debugHeight);
-  options.canvas = undefined;
+  return {
+    ...clone(
+      { ...options, canvas: undefined, contextOptions: undefined },
+      true,
+    ),
+    canvas,
+    contextOptions:
+      options.contextOptions instanceof SharedContext
+        ? options.contextOptions
+        : { ...options.contextOptions },
+  };
+}
 
-  options = clone(options, true);
-
-  options.canvas = canvas;
-  options.contextOptions = options.contextOptions ?? {};
-
-  const contextOptions = options.contextOptions;
-  contextOptions.webgl = contextOptions.webgl ?? {};
-  contextOptions.webgl.antialias = contextOptions.webgl.antialias ?? false;
-  contextOptions.webgl.stencil = contextOptions.webgl.stencil ?? true;
-  if (!!window.webglStub) {
-    contextOptions.getWebGLStub = getWebGLStub;
-  }
-
-  const scene = new Scene(options);
+function configureSpecScene(scene, options) {
   scene.highDynamicRange = false;
 
   if (
@@ -61,14 +89,6 @@ function createScene(options) {
     scene.context.drawingBufferHeight <= 2
   ) {
     scene.msaaSamples = 1;
-  }
-
-  if (!!window.webglValidation) {
-    const context = scene.context;
-    context.validateShaderProgram = true;
-    context.validateFramebuffer = true;
-    context.logShaderCompilation = true;
-    context.throwOnWebGLError = true;
   }
 
   // Add functions for test
@@ -94,7 +114,7 @@ function createScene(options) {
   };
 
   scene.pickForSpecs = function () {
-    this.pick(new Cartesian2(0, 0));
+    return this.pick(new Cartesian2(0, 0));
   };
 
   scene.rethrowRenderErrors = options.rethrowRenderErrors ?? true;

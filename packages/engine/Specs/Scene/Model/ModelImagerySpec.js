@@ -64,10 +64,6 @@ describe("Scene/Model/ModelImagery", function () {
   });
 
   it("properly handles modifications of the imageryConfigurations", async function () {
-    if (!scene.context.webgl2) {
-      return;
-    }
-
     const tileset = await loadTilesetWithImagery(scene);
 
     const root = tileset.root;
@@ -93,10 +89,6 @@ describe("Scene/Model/ModelImagery", function () {
   });
 
   it("considers the show flag as part of the imageryConfigurations", async function () {
-    if (!scene.context.webgl2) {
-      return;
-    }
-
     const tileset = await loadTilesetWithImagery(scene);
 
     const root = tileset.root;
@@ -135,10 +127,6 @@ describe("Scene/Model/ModelImagery", function () {
   });
 
   it("removes ModelPrimitiveImagery objects when imagery layers are removed", async function () {
-    if (!scene.context.webgl2) {
-      return;
-    }
-
     const tileset = await loadTilesetWithImagery(scene);
 
     const root = tileset.root;

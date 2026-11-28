@@ -44,11 +44,31 @@ function getPositionOffsets(counts) {
   return positionOffsets;
 }
 
-const scratchP0 = new Cartesian3();
-const scratchP1 = new Cartesian3();
 const scratchPrev = new Cartesian3();
 const scratchCur = new Cartesian3();
 const scratchNext = new Cartesian3();
+
+function findAdjacentPoint(
+  positions,
+  offset,
+  count,
+  index,
+  step,
+  current,
+  result,
+) {
+  for (
+    let adjacent = index + step;
+    adjacent >= 0 && adjacent < count;
+    adjacent += step
+  ) {
+    Cartesian3.unpack(positions, (offset + adjacent) * 3, result);
+    if (!Cartesian3.equals(current, result)) {
+      return result;
+    }
+  }
+  return undefined;
+}
 
 function createVectorTilePolylines(parameters, transferableObjects) {
   const encodedPositions = new Uint16Array(parameters.positions);
@@ -94,44 +114,38 @@ function createVectorTilePolylines(parameters, transferableObjects) {
     const batchId = batchIds[i];
 
     for (let j = 0; j < count; ++j) {
-      let previous;
-      if (j === 0) {
-        const p0 = Cartesian3.unpack(positions, offset * 3, scratchP0);
-        const p1 = Cartesian3.unpack(positions, (offset + 1) * 3, scratchP1);
-
-        previous = Cartesian3.subtract(p0, p1, scratchPrev);
-        Cartesian3.add(p0, previous, previous);
-      } else {
-        previous = Cartesian3.unpack(
-          positions,
-          (offset + j - 1) * 3,
-          scratchPrev,
-        );
-      }
-
       const current = Cartesian3.unpack(
         positions,
         (offset + j) * 3,
         scratchCur,
       );
-
-      let next;
-      if (j === count - 1) {
-        const p2 = Cartesian3.unpack(
-          positions,
-          (offset + count - 1) * 3,
-          scratchP0,
-        );
-        const p3 = Cartesian3.unpack(
-          positions,
-          (offset + count - 2) * 3,
-          scratchP1,
-        );
-
-        next = Cartesian3.subtract(p2, p3, scratchNext);
-        Cartesian3.add(p2, next, next);
-      } else {
-        next = Cartesian3.unpack(positions, (offset + j + 1) * 3, scratchNext);
+      // A duplicated corner still needs the directions of both adjoining
+      // segments so their shared miter covers the whole corner.
+      let previous = findAdjacentPoint(
+        positions,
+        offset,
+        count,
+        j,
+        -1,
+        current,
+        scratchPrev,
+      );
+      let next = findAdjacentPoint(
+        positions,
+        offset,
+        count,
+        j,
+        1,
+        current,
+        scratchNext,
+      );
+      if (previous === undefined) {
+        Cartesian3.subtract(current, next ?? current, scratchPrev);
+        previous = Cartesian3.add(current, scratchPrev, scratchPrev);
+      }
+      if (next === undefined) {
+        Cartesian3.subtract(current, previous, scratchNext);
+        next = Cartesian3.add(current, scratchNext, scratchNext);
       }
 
       Cartesian3.subtract(previous, center, previous);

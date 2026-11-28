@@ -114,7 +114,7 @@ const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
 
 // Function to enable picking
 function enablePicking() {
-  handler.setInputAction((click) => {
+  handler.setInputAction(async (click) => {
     const height = viewer.camera.positionCartographic.height;
 
     if (height > HEIGHT_THRESHOLD) {
@@ -123,7 +123,7 @@ function enablePicking() {
     }
 
     saveCameraView(viewer);
-    position = viewer.scene.pickPosition(click.position);
+    position = await viewer.scene.pickPosition(click.position);
     if (Cesium.defined(position)) {
       selectPanoCubeMap(position);
     }

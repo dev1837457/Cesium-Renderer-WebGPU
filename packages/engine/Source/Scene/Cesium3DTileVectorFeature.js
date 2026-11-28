@@ -49,8 +49,8 @@ const polygonMaterial = new BufferPolygonMaterial();
  *
  * @example
  * // On mouse over, display all the properties for a feature in the console log.
- * handler.setInputAction(function(movement) {
- *     const feature = scene.pick(movement.endPosition);
+ * handler.setInputAction(async function (movement) {
+ *     const feature = await scene.pick(movement.endPosition);
  *     if (feature instanceof Cesium.Cesium3DTileVectorFeature) {
  *         const propertyIds = feature.getPropertyIds();
  *         const length = propertyIds.length;

@@ -1,25 +1,30 @@
-import { Color, Ellipsoid, createGuid, defined } from "@cesium/core";
+import {
+  Cartesian3,
+  Cartesian4,
+  Color,
+  Ellipsoid,
+  Matrix4,
+  createGuid,
+  defined,
+} from "@cesium/core";
 import buildModuleUrl from "../Core/buildModuleUrl.js";
-import AcesTonemapping from "../Shaders/PostProcessStages/AcesTonemappingStage.js";
-import AmbientOcclusionGenerate from "../Shaders/PostProcessStages/AmbientOcclusionGenerate.js";
-import AmbientOcclusionModulate from "../Shaders/PostProcessStages/AmbientOcclusionModulate.js";
-import BlackAndWhite from "../Shaders/PostProcessStages/BlackAndWhite.js";
-import BloomComposite from "../Shaders/PostProcessStages/BloomComposite.js";
-import Brightness from "../Shaders/PostProcessStages/Brightness.js";
-import ContrastBias from "../Shaders/PostProcessStages/ContrastBias.js";
-import DepthOfField from "../Shaders/PostProcessStages/DepthOfField.js";
-import DepthView from "../Shaders/PostProcessStages/DepthView.js";
-import EdgeDetection from "../Shaders/PostProcessStages/EdgeDetection.js";
-import FilmicTonemapping from "../Shaders/PostProcessStages/FilmicTonemapping.js";
-import PbrNeutralTonemapping from "../Shaders/PostProcessStages/PbrNeutralTonemapping.js";
-import FXAA from "../Shaders/PostProcessStages/FXAA.js";
-import GaussianBlur1D from "../Shaders/PostProcessStages/GaussianBlur1D.js";
-import LensFlare from "../Shaders/PostProcessStages/LensFlare.js";
-import ModifiedReinhardTonemapping from "../Shaders/PostProcessStages/ModifiedReinhardTonemapping.js";
-import NightVision from "../Shaders/PostProcessStages/NightVision.js";
-import ReinhardTonemapping from "../Shaders/PostProcessStages/ReinhardTonemapping.js";
-import Silhouette from "../Shaders/PostProcessStages/Silhouette.js";
-import FXAA3_11 from "../Shaders/FXAA3_11.js";
+import AmbientOcclusionGenerate from "../Shaders/WebGPU/AmbientOcclusionGenerate.js";
+import AmbientOcclusionModulate from "../Shaders/WebGPU/AmbientOcclusionModulate.js";
+import BlackAndWhite from "../Shaders/WebGPU/BlackAndWhite.js";
+import BloomComposite from "../Shaders/WebGPU/BloomComposite.js";
+import Brightness from "../Shaders/WebGPU/Brightness.js";
+import ContrastBias from "../Shaders/WebGPU/ContrastBias.js";
+import DepthOfField from "../Shaders/WebGPU/DepthOfField.js";
+import DepthView from "../Shaders/WebGPU/DepthView.js";
+import EdgeDetection from "../Shaders/WebGPU/EdgeDetection.js";
+import PostProcessDepth from "../Shaders/WebGPU/PostProcessDepth.js";
+import ToneMapping from "../Shaders/WebGPU/ToneMapping.js";
+import FXAA from "../Shaders/WebGPU/FXAA.js";
+import GaussianBlur1D from "../Shaders/WebGPU/GaussianBlur1D.js";
+import LensFlare from "../Shaders/WebGPU/LensFlare.js";
+import NightVision from "../Shaders/WebGPU/NightVision.js";
+import Silhouette from "../Shaders/WebGPU/Silhouette.js";
+import PostProcessSelection from "../Shaders/WebGPU/PostProcessSelection.js";
 import AutoExposure from "./AutoExposure.js";
 import PostProcessStage from "./PostProcessStage.js";
 import PostProcessStageComposite from "./PostProcessStageComposite.js";
@@ -32,15 +37,109 @@ import PostProcessStageSampleMode from "./PostProcessStageSampleMode.js";
  */
 const PostProcessStageLibrary = {};
 
+const colorBinding = [{ texture: "colorTexture", sampler: true }];
+const lensEyeScratch = new Cartesian4();
+const lensClipScratch = new Cartesian4();
+
+function packLensFlareUniforms(uniforms, context) {
+  const state = context.uniformState;
+  const frameState = state.frameState;
+  const sun =
+    frameState.morphTime === 1.0
+      ? Cartesian4.fromElements(
+          state.sunPositionWC.x,
+          state.sunPositionWC.y,
+          state.sunPositionWC.z,
+          1.0,
+          lensEyeScratch,
+        )
+      : Cartesian4.fromElements(
+          state.sunPositionColumbusView.z,
+          state.sunPositionColumbusView.x,
+          state.sunPositionColumbusView.y,
+          1.0,
+          lensEyeScratch,
+        );
+  Matrix4.multiplyByVector(state.viewProjection, sun, lensClipScratch);
+  const sunX = lensClipScratch.x / lensClipScratch.w;
+  const sunY = lensClipScratch.y / lensClipScratch.w;
+  const active =
+    Cartesian3.magnitude(frameState.camera.positionWC) > 6500000.0 &&
+    lensClipScratch.w > 0 &&
+    Math.abs(sunX) <= 1.1 &&
+    Math.abs(sunY) <= 1.1;
+  const globeEye = Matrix4.getColumn(state.view, 3, lensEyeScratch);
+  const globeClip = Matrix4.multiplyByVector(
+    state.projection,
+    globeEye,
+    lensClipScratch,
+  );
+  const globeX = globeClip.x / globeClip.w;
+  const globeY = globeClip.y / globeClip.w;
+  const globeRadius = Math.abs(
+    (uniforms.earthRadius() * 1.5 * state.projection[0]) / globeClip.w,
+  );
+  const viewport = state.viewport;
+  return new Float32Array([
+    sunX,
+    sunY,
+    state.view[2] + state.view[5],
+    Number(active),
+    globeX,
+    globeY,
+    globeRadius,
+    0.0,
+    viewport.width,
+    viewport.height,
+    state.pixelRatio,
+    0.0,
+    uniforms.distortion(),
+    uniforms.ghostDispersal(),
+    uniforms.haloWidth(),
+    uniforms.intensity(),
+    uniforms.dirtAmount(),
+    0.0,
+    0.0,
+    0.0,
+  ]);
+}
+
+function packDepthUniforms(context, values) {
+  const state = context.uniformState;
+  Matrix4.pack(state.inverseProjection, values, 0);
+  values[16] = state.currentFrustum.x;
+  values[17] = state.currentFrustum.y;
+  values[18] = state.log2FarDepthFromNearPlusOne;
+  values[19] = state.frameState.useLogDepth ? 1 : 0;
+  return values;
+}
+
+function packBlurUniforms(uniforms, context) {
+  const texture = uniforms.colorTexture();
+  const step = uniforms.stepSize() * context.uniformState.pixelRatio;
+  return new Float32Array([
+    uniforms.delta(),
+    uniforms.sigma(),
+    uniforms.direction(),
+    0,
+    step / texture.width,
+    step / texture.height,
+    0,
+    0,
+  ]);
+}
+
 function createBlur(name) {
   const delta = 1.0;
   const sigma = 2.0;
   const stepSize = 1.0;
 
-  const blurShader = `#define USE_STEP_SIZE\n${GaussianBlur1D}`;
   const blurX = new PostProcessStage({
     name: `${name}_x_direction`,
-    fragmentShader: blurShader,
+    fragmentShader: GaussianBlur1D,
+    textureBindings: colorBinding,
+    bindingKey: "postProcessGaussianBlur",
+    uniformBinding: packBlurUniforms,
     uniforms: {
       delta: delta,
       sigma: sigma,
@@ -51,7 +150,10 @@ function createBlur(name) {
   });
   const blurY = new PostProcessStage({
     name: `${name}_y_direction`,
-    fragmentShader: blurShader,
+    fragmentShader: GaussianBlur1D,
+    textureBindings: colorBinding,
+    bindingKey: "postProcessGaussianBlur",
+    uniformBinding: packBlurUniforms,
     uniforms: {
       delta: delta,
       sigma: sigma,
@@ -139,7 +241,18 @@ PostProcessStageLibrary.createDepthOfFieldStage = function () {
   const blur = createBlur("czm_depth_of_field_blur");
   const dof = new PostProcessStage({
     name: "czm_depth_of_field_composite",
-    fragmentShader: DepthOfField,
+    fragmentShader: `${PostProcessDepth}\n${DepthOfField}`,
+    textureBindings: [
+      ...colorBinding,
+      { texture: "blurTexture", sampler: true },
+      "depthTexture",
+    ],
+    bindingKey: "depthOfField",
+    uniformBinding: (uniforms, context) => {
+      const values = packDepthUniforms(context, new Float32Array(24));
+      values[20] = uniforms.focalDistance();
+      return values;
+    },
     uniforms: {
       focalDistance: 5.0,
       blurTexture: blur.name,
@@ -236,11 +349,43 @@ PostProcessStageLibrary.isDepthOfFieldSupported = function (scene) {
  * postProcessStages.add(Cesium.PostProcessStageLibrary.createSilhouetteStage([yellowEdge, greenEdge]);
  */
 PostProcessStageLibrary.createEdgeDetectionStage = function () {
-  // unique name generated on call so more than one effect can be added
   const name = createGuid();
+  const fragmentShader = EdgeDetection.replace("SELECTION_BINDINGS", "")
+    .replace("PARAMETER_BINDING", "1")
+    .replace("SELECTION_INITIALIZE", "")
+    .replace("SELECTION_SAMPLE", "")
+    .replace("SELECTION_RESULT", "");
+  const selectedFragmentShader = EdgeDetection.replace(
+    "SELECTION_BINDINGS",
+    `
+      @group(0) @binding(1) var idTexture: texture_2d<f32>;
+      @group(0) @binding(2) var selectedIds: texture_2d<f32>;
+      ${PostProcessSelection}
+    `,
+  )
+    .replace("PARAMETER_BINDING", "3")
+    .replace("SELECTION_INITIALIZE", "var selected = false;")
+    .replace(
+      "SELECTION_SAMPLE",
+      `
+      selected = selected || matchesSelectedId(west) || matchesSelectedId(east) ||
+        matchesSelectedId(north) || matchesSelectedId(south);
+    `,
+    )
+    .replace("SELECTION_RESULT", "&& selected");
   return new PostProcessStage({
     name: `czm_edge_detection_${name}`,
-    fragmentShader: EdgeDetection,
+    fragmentShader,
+    selectedFragmentShader,
+    textureBindings: ["depthTexture"],
+    uniformBinding(uniforms, context) {
+      const values = new Float32Array(8);
+      Color.pack(uniforms.color(), values);
+      values[4] = uniforms.length();
+      values[5] = context.uniformState.pixelRatio;
+      return values;
+    },
+    bindingKey: "edgeDetection",
     uniforms: {
       length: 0.25,
       color: Color.clone(Color.BLACK),
@@ -276,32 +421,34 @@ function getSilhouetteEdgeDetection(edgeDetectionStages) {
   });
 
   const compositeUniforms = {};
-  let fsDecl = "";
-  let fsLoop = "";
-  for (let i = 0; i < edgeDetectionStages.length; ++i) {
-    fsDecl += `uniform sampler2D edgeTexture${i}; \n`;
-    fsLoop +=
-      `        vec4 edge${i} = texture(edgeTexture${i}, v_textureCoordinates); \n` +
-      `        if (edge${i}.a > 0.0) \n` +
-      `        { \n` +
-      `            color = edge${i}; \n` +
-      `            break; \n` +
-      `        } \n`;
-    compositeUniforms[`edgeTexture${i}`] = edgeDetectionStages[i].name;
+  const textureBindings = [];
+  const declarations = [];
+  const samples = [];
+  for (const [index, edge] of edgeDetectionStages.entries()) {
+    const name = `edgeTexture${index}`;
+    compositeUniforms[name] = edge.name;
+    textureBindings.push(name);
+    declarations.push(
+      `@group(0) @binding(${index}) var ${name}: texture_2d<f32>;`,
+    );
+    samples.push(`
+      let edge${index} = textureLoad(${name}, vec2i(position.xy), 0);
+      if (edge${index}.a > 0.0) {
+        return edge${index};
+      }
+    `);
   }
-
-  const fs =
-    `${fsDecl}in vec2 v_textureCoordinates; \n` +
-    `void main() { \n` +
-    `    vec4 color = vec4(0.0); \n` +
-    `    for (int i = 0; i < ${edgeDetectionStages.length}; i++) \n` +
-    `    { \n${fsLoop}    } \n` +
-    `    out_FragColor = color; \n` +
-    `} \n`;
-
   const edgeComposite = new PostProcessStage({
     name: "czm_edge_detection_combine",
-    fragmentShader: fs,
+    fragmentShader: `
+      ${declarations.join("\n")}
+      @fragment fn main(@builtin(position) position: vec4f) -> @location(0) vec4f {
+        ${samples.join("\n")}
+        return vec4f(0.0);
+      }
+    `,
+    textureBindings,
+    bindingKey: "combineEdges",
     uniforms: compositeUniforms,
   });
   return new PostProcessStageComposite({
@@ -330,6 +477,11 @@ PostProcessStageLibrary.createSilhouetteStage = function (edgeDetectionStages) {
   const silhouetteProcess = new PostProcessStage({
     name: "czm_silhouette_color_edges",
     fragmentShader: Silhouette,
+    textureBindings: [
+      ...colorBinding,
+      { texture: "silhouetteTexture", sampler: true },
+    ],
+    bindingKey: "silhouette",
     uniforms: {
       silhouetteTexture: edgeDetection.name,
     },
@@ -386,6 +538,10 @@ PostProcessStageLibrary.createBloomStage = function () {
   const contrastBias = new PostProcessStage({
     name: "czm_bloom_contrast_bias",
     fragmentShader: ContrastBias,
+    textureBindings: colorBinding,
+    bindingKey: "bloomContrastBias",
+    uniformBinding: (uniforms) =>
+      new Float32Array([uniforms.contrast(), uniforms.brightness(), 0, 0]),
     uniforms: {
       contrast: 128.0,
       brightness: -0.3,
@@ -400,6 +556,13 @@ PostProcessStageLibrary.createBloomStage = function () {
   const bloomComposite = new PostProcessStage({
     name: "czm_bloom_generate_composite",
     fragmentShader: BloomComposite,
+    textureBindings: [
+      ...colorBinding,
+      { texture: "bloomTexture", sampler: true },
+    ],
+    bindingKey: "bloomComposite",
+    uniformBinding: (uniforms) =>
+      new Float32Array([uniforms.glowOnly() ? 1 : 0, 0, 0, 0]),
     uniforms: {
       glowOnly: false,
       bloomTexture: generateComposite.name,
@@ -493,7 +656,18 @@ PostProcessStageLibrary.createBloomStage = function () {
 PostProcessStageLibrary.createAmbientOcclusionStage = function () {
   const generate = new PostProcessStage({
     name: "czm_ambient_occlusion_generate",
-    fragmentShader: AmbientOcclusionGenerate,
+    fragmentShader: `${PostProcessDepth}\n${AmbientOcclusionGenerate}`,
+    textureBindings: ["depthTexture", "randomTexture"],
+    bindingKey: "ambientOcclusionGenerate",
+    uniformBinding: (uniforms, context) => {
+      const values = packDepthUniforms(context, new Float32Array(28));
+      values[20] = uniforms.intensity();
+      values[21] = uniforms.bias();
+      values[22] = uniforms.lengthCap();
+      values[23] = uniforms.directionCount();
+      values[24] = uniforms.stepCount();
+      return values;
+    },
     uniforms: {
       intensity: 3.0,
       bias: 0.1,
@@ -507,6 +681,13 @@ PostProcessStageLibrary.createAmbientOcclusionStage = function () {
   const ambientOcclusionModulate = new PostProcessStage({
     name: "czm_ambient_occlusion_composite",
     fragmentShader: AmbientOcclusionModulate,
+    textureBindings: [
+      ...colorBinding,
+      { texture: "ambientOcclusionTexture", sampler: true },
+    ],
+    bindingKey: "ambientOcclusionModulate",
+    uniformBinding: (uniforms) =>
+      new Float32Array([uniforms.ambientOcclusionOnly() ? 1 : 0, 0, 0, 0]),
     uniforms: {
       ambientOcclusionOnly: false,
       ambientOcclusionTexture: generate.name,
@@ -597,8 +778,6 @@ PostProcessStageLibrary.isAmbientOcclusionSupported = function (scene) {
   return scene.context.depthTexture;
 };
 
-const fxaaFS = `#define FXAA_QUALITY_PRESET 39 \n${FXAA3_11}\n${FXAA}`;
-
 /**
  * Creates a post-process stage that applies Fast Approximate Anti-aliasing (FXAA) to the input texture.
  * @return {PostProcessStage} A post-process stage that applies Fast Approximate Anti-aliasing to the input texture.
@@ -608,115 +787,87 @@ const fxaaFS = `#define FXAA_QUALITY_PRESET 39 \n${FXAA3_11}\n${FXAA}`;
 PostProcessStageLibrary.createFXAAStage = function () {
   return new PostProcessStage({
     name: "czm_FXAA",
-    fragmentShader: fxaaFS,
+    fragmentShader: FXAA,
+    textureBindings: [{ texture: "colorTexture", sampler: true }],
     sampleMode: PostProcessStageSampleMode.LINEAR,
   });
 };
 
-/**
- * Creates a post-process stage that applies ACES tonemapping operator.
- * @param {boolean} useAutoExposure Whether or not to use auto-exposure.
- * @return {PostProcessStage} A post-process stage that applies ACES tonemapping operator.
- * @private
- */
+function createTonemappingStage(name, operation, useAutoExposure, white) {
+  const source = ToneMapping.replace(
+    "AUTO_EXPOSURE_BINDING",
+    useAutoExposure
+      ? "@group(0) @binding(2) var autoExposure: texture_2d<f32>;"
+      : "",
+  )
+    .replace("UNIFORM_BINDING", useAutoExposure ? "3" : "2")
+    .replace(
+      "EXPOSURE",
+      useAutoExposure
+        ? "1.0 / max(textureLoad(autoExposure, vec2i(0), 0).r, 0.00001)"
+        : "settings.options.x",
+    );
+  const uniforms = { autoExposure: undefined, exposure: 1.0 };
+  if (white !== undefined) {
+    uniforms.white = white;
+  }
+  return new PostProcessStage({
+    name,
+    fragmentShader: source,
+    uniforms,
+    textureBindings: useAutoExposure
+      ? [...colorBinding, "autoExposure"]
+      : colorBinding,
+    bindingKey: name,
+    uniformBinding: (uniforms, context) => {
+      const values = new Float32Array(8);
+      values[0] = uniforms.exposure();
+      values[1] = context.uniformState.gamma;
+      values[2] = operation;
+      Color.pack(uniforms.white?.() ?? Color.WHITE, values, 4);
+      return values;
+    },
+  });
+}
+
+/** @private */
 PostProcessStageLibrary.createAcesTonemappingStage = function (
   useAutoExposure,
 ) {
-  let fs = useAutoExposure ? "#define AUTO_EXPOSURE\n" : "";
-  fs += AcesTonemapping;
-  return new PostProcessStage({
-    name: "czm_aces",
-    fragmentShader: fs,
-    uniforms: {
-      autoExposure: undefined,
-      exposure: 1.0,
-    },
-  });
+  return createTonemappingStage("czm_aces", 0, useAutoExposure);
 };
 
-/**
- * Creates a post-process stage that applies filmic tonemapping operator.
- * @param {boolean} useAutoExposure Whether or not to use auto-exposure.
- * @return {PostProcessStage} A post-process stage that applies filmic tonemapping operator.
- * @private
- */
+/** @private */
 PostProcessStageLibrary.createFilmicTonemappingStage = function (
   useAutoExposure,
 ) {
-  let fs = useAutoExposure ? "#define AUTO_EXPOSURE\n" : "";
-  fs += FilmicTonemapping;
-  return new PostProcessStage({
-    name: "czm_filmic",
-    fragmentShader: fs,
-    uniforms: {
-      autoExposure: undefined,
-      exposure: 1.0,
-    },
-  });
+  return createTonemappingStage("czm_filmic", 1, useAutoExposure);
 };
 
-/**
- * Creates a post-process stage that applies filmic tonemapping operator.
- * @param {boolean} useAutoExposure Whether or not to use auto-exposure.
- * @return {PostProcessStage} A post-process stage that applies filmic tonemapping operator.
- * @private
- */
+/** @private */
 PostProcessStageLibrary.createPbrNeutralTonemappingStage = function (
   useAutoExposure,
 ) {
-  let fs = useAutoExposure ? "#define AUTO_EXPOSURE\n" : "";
-  fs += PbrNeutralTonemapping;
-  return new PostProcessStage({
-    name: "czm_pbr_neutral",
-    fragmentShader: fs,
-    uniforms: {
-      autoExposure: undefined,
-      exposure: 1.0,
-    },
-  });
+  return createTonemappingStage("czm_pbr_neutral", 2, useAutoExposure);
 };
 
-/**
- * Creates a post-process stage that applies Reinhard tonemapping operator.
- * @param {boolean} useAutoExposure Whether or not to use auto-exposure.
- * @return {PostProcessStage} A post-process stage that applies Reinhard tonemapping operator.
- * @private
- */
+/** @private */
 PostProcessStageLibrary.createReinhardTonemappingStage = function (
   useAutoExposure,
 ) {
-  let fs = useAutoExposure ? "#define AUTO_EXPOSURE\n" : "";
-  fs += ReinhardTonemapping;
-  return new PostProcessStage({
-    name: "czm_reinhard",
-    fragmentShader: fs,
-    uniforms: {
-      autoExposure: undefined,
-      exposure: 1.0,
-    },
-  });
+  return createTonemappingStage("czm_reinhard", 3, useAutoExposure);
 };
 
-/**
- * Creates a post-process stage that applies modified Reinhard tonemapping operator.
- * @param {boolean} useAutoExposure Whether or not to use auto-exposure.
- * @return {PostProcessStage} A post-process stage that applies modified Reinhard tonemapping operator.
- * @private
- */
+/** @private */
 PostProcessStageLibrary.createModifiedReinhardTonemappingStage = function (
   useAutoExposure,
 ) {
-  let fs = useAutoExposure ? "#define AUTO_EXPOSURE\n" : "";
-  fs += ModifiedReinhardTonemapping;
-  return new PostProcessStage({
-    name: "czm_modified_reinhard",
-    fragmentShader: fs,
-    uniforms: {
-      white: Color.WHITE,
-      autoExposure: undefined,
-      exposure: 1.0,
-    },
-  });
+  return createTonemappingStage(
+    "czm_modified_reinhard",
+    4,
+    useAutoExposure,
+    Color.WHITE,
+  );
 };
 
 /**
@@ -736,9 +887,30 @@ PostProcessStageLibrary.createAutoExposureStage = function () {
  * @return {PostProcessStage} A post-process stage that renders the input texture with black and white gradations.
  */
 PostProcessStageLibrary.createBlackAndWhiteStage = function () {
+  const fragmentShader = BlackAndWhite.replace("SELECTION_BINDINGS", "")
+    .replace("SELECTION_TEST", "")
+    .replace("PARAMETER_BINDING", "2");
+  const selectedFragmentShader = BlackAndWhite.replace(
+    "SELECTION_BINDINGS",
+    `@group(0) @binding(2) var idTexture: texture_2d<f32>;
+       @group(0) @binding(3) var selectedIds: texture_2d<f32>;
+       ${PostProcessSelection}`,
+  )
+    .replace(
+      "SELECTION_TEST",
+      `if matchesSelectedId(vec2i(position.xy)) {
+         return vec4f(rgb, 1.0);
+       }`,
+    )
+    .replace("PARAMETER_BINDING", "4");
   return new PostProcessStage({
     name: "czm_black_and_white",
-    fragmentShader: BlackAndWhite,
+    fragmentShader,
+    selectedFragmentShader,
+    textureBindings: colorBinding,
+    bindingKey: "blackAndWhite",
+    uniformBinding: (uniforms) =>
+      new Float32Array([uniforms.gradations(), 0, 0, 0]),
     uniforms: {
       gradations: 5.0,
     },
@@ -756,6 +928,10 @@ PostProcessStageLibrary.createBrightnessStage = function () {
   return new PostProcessStage({
     name: "czm_brightness",
     fragmentShader: Brightness,
+    textureBindings: colorBinding,
+    bindingKey: "brightness",
+    uniformBinding: (uniforms) =>
+      new Float32Array([uniforms.brightness(), 0, 0, 0]),
     uniforms: {
       brightness: 0.5,
     },
@@ -770,6 +946,10 @@ PostProcessStageLibrary.createNightVisionStage = function () {
   return new PostProcessStage({
     name: "czm_night_vision",
     fragmentShader: NightVision,
+    textureBindings: colorBinding,
+    bindingKey: "nightVision",
+    uniformBinding: (uniforms, context) =>
+      new Float32Array([context.uniformState.frameState.frameNumber, 0, 0, 0]),
   });
 };
 
@@ -783,6 +963,17 @@ PostProcessStageLibrary.createDepthViewStage = function () {
   return new PostProcessStage({
     name: "czm_depth_view",
     fragmentShader: DepthView,
+    textureBindings: ["depthTexture"],
+    bindingKey: "depthView",
+    uniformBinding: (uniforms, context) => {
+      const state = context.uniformState;
+      return new Float32Array([
+        state.currentFrustum.x,
+        state.currentFrustum.y,
+        state.log2FarDepthFromNearPlusOne,
+        state.frameState.useLogDepth ? 1 : 0,
+      ]);
+    },
   });
 };
 
@@ -808,6 +999,13 @@ PostProcessStageLibrary.createLensFlareStage = function () {
   return new PostProcessStage({
     name: "czm_lens_flare",
     fragmentShader: LensFlare,
+    textureBindings: [
+      ...colorBinding,
+      { texture: "dirtTexture", sampler: true },
+      { texture: "starTexture", sampler: true },
+    ],
+    uniformBinding: packLensFlareUniforms,
+    bindingKey: "lensFlare",
     uniforms: {
       dirtTexture: buildModuleUrl("Assets/Textures/LensFlare/DirtMask.jpg"),
       starTexture: buildModuleUrl("Assets/Textures/LensFlare/StarBurst.jpg"),

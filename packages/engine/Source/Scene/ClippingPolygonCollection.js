@@ -558,12 +558,12 @@ ClippingPolygonCollection.prototype.removeAll = function () {
  * Do not call this function directly.
  * </p>
  * @private
- * @throws {RuntimeError} ClippingPolygonCollections are only supported for WebGL 2
+ * @throws {RuntimeError} Clipping polygon collections require floating-point textures.
  */
 ClippingPolygonCollection.prototype.update = function (frameState) {
   if (!ClippingPolygonCollection.isSupported(frameState)) {
     throw new RuntimeError(
-      "ClippingPolygonCollections are only supported for WebGL 2.",
+      "Clipping polygon collections require floating-point textures.",
     );
   }
 
@@ -744,7 +744,7 @@ ClippingPolygonCollection.releaseRectangleData = function (data) {
  * @returns {boolean} <code>true</code> if the context supports clipping polygons.
  */
 ClippingPolygonCollection.isSupported = function (scene) {
-  return scene?.context.webgl2;
+  return scene?.context?.floatingPointTexture === true;
 };
 
 /**

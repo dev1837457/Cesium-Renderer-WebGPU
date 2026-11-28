@@ -9,7 +9,14 @@ import {
   Material,
   ViewportQuad,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUScenePixels,
+} from "../../../../Specs/webgpu.js";
+
+const white =
+  "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }";
 
 describe(
   "Renderer/ComputeCommand",
@@ -17,17 +24,17 @@ describe(
     let scene;
     let context;
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
       context = scene.context;
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     afterEach(function () {
-      scene.primitives.removeAll();
+      scene?.primitives.removeAll();
     });
 
     function CommandMockPrimitive(command) {
@@ -59,7 +66,7 @@ describe(
 
     it("throws if no output texture is provided", function () {
       const computeCommand = new ComputeCommand({
-        fragmentShaderSource: "void main() { out_FragColor = vec4(1.0); }",
+        fragmentShaderSource: white,
       });
       scene.primitives.add(new CommandMockPrimitive(computeCommand));
 
@@ -69,9 +76,11 @@ describe(
     });
 
     it("renderer resources are preserved or destroyed based on the persists flag", function () {
-      const vertexShader =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fragmentShader = "void main() { out_FragColor = vec4(1.0); }";
+      const vertexShader = `
+        @vertex fn main(@location(0) position: vec4f) -> @builtin(position) vec4f {
+          return position;
+        }`;
+      const fragmentShader = white;
       const shaderProgram = ShaderProgram.fromCache({
         context: context,
         vertexShaderSource: vertexShader,
@@ -133,28 +142,30 @@ describe(
       expect(outputTexture.isDestroyed()).toEqual(false);
     });
 
-    it("renders to a texture and draws that texture to the screen", function () {
-      const outputTexture = new Texture({
-        context: context,
-        width: 1,
-        height: 1,
-        pixelFormat: PixelFormat.RGBA,
-      });
+    it("renders to a texture and draws that texture to the screen", async function () {
+      const outputTexture = new Texture({ context, width: 1, height: 1 });
       const computeCommand = new ComputeCommand({
-        fragmentShaderSource: "void main() { out_FragColor = vec4(1.0); }",
-        outputTexture: outputTexture,
+        fragmentShaderSource: white,
+        outputTexture,
       });
-
       const viewportQuad = new ViewportQuad();
       viewportQuad.rectangle = new BoundingRectangle(0, 0, 1, 1);
       viewportQuad.material = Material.fromType(Material.ImageType);
       viewportQuad.material.uniforms.image = outputTexture;
 
-      expect(scene).toRender([0, 0, 0, 255]);
-      scene.primitives.add(new CommandMockPrimitive(computeCommand));
-      scene.primitives.add(viewportQuad);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      try {
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
+        scene.primitives.add(new CommandMockPrimitive(computeCommand));
+        scene.primitives.add(viewportQuad);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 255, 255, 255],
+        );
+      } finally {
+        scene.primitives.remove(viewportQuad);
+        outputTexture.destroy();
+      }
     });
   },
-  "WebGL",
+  "WebGPU",
 );

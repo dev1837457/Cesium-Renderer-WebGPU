@@ -83,19 +83,19 @@ viewer.zoomTo(tileset);
 
 // ============================ Client-side snapping ===============================
 
-function clientSnap(screenPosition) {
+async function clientSnap(screenPosition) {
   // Hide the markers because they can occlude the model during snapping, even
   // though they are not snap targets.
   markers.show = false;
-  const hit = viewer.scene.snap(screenPosition);
+  const hit = await viewer.scene.snap(screenPosition);
   markers.show = true;
   return hit;
 }
 
 const scratchPickRay = new Cesium.Ray();
 
-viewer.screenSpaceEventHandler.setInputAction(function (movement) {
-  const hit = clientSnap(movement.endPosition);
+viewer.screenSpaceEventHandler.setInputAction(async function (movement) {
+  const hit = await clientSnap(movement.endPosition);
   if (Cesium.defined(hit)) {
     hoverPoint.show = true;
     hoverPoint.position = hit.position;
@@ -108,7 +108,7 @@ viewer.screenSpaceEventHandler.setInputAction(function (movement) {
   // Terrain and sky can provide hover feedback only, but they cannot
   // be used to trigger a server-side snap.
   markers.show = false;
-  let position = viewer.scene.pickPosition(movement.endPosition);
+  let position = await viewer.scene.pickPosition(movement.endPosition);
   markers.show = true;
   if (!Cesium.defined(position)) {
     position = viewer.camera.pickEllipsoid(
@@ -145,7 +145,7 @@ const MAX_SURFACE_RESULT_DISTANCE_PIXELS = 24;
 viewer.screenSpaceEventHandler.setInputAction(async function (movement) {
   const screenPosition = Cesium.Cartesian2.clone(movement.position);
   const sequence = ++clickSequence;
-  const clientHit = clientSnap(screenPosition);
+  const clientHit = await clientSnap(screenPosition);
 
   // IonSnapService snaps one source element at a time. Prefer the feature
   // returned by Scene.snap. If no snap was found, search the same 25-pixel
@@ -153,7 +153,7 @@ viewer.screenSpaceEventHandler.setInputAction(async function (movement) {
   let feature = clientHit?.object;
   if (!Cesium.defined(feature)) {
     markers.show = false;
-    feature = viewer.scene.pick(screenPosition, 25, 25);
+    feature = await viewer.scene.pick(screenPosition, 25, 25);
     markers.show = true;
   }
   if (!Cesium.defined(feature) || typeof feature.getProperty !== "function") {
@@ -171,7 +171,7 @@ viewer.screenSpaceEventHandler.setInputAction(async function (movement) {
   // The client result is shown immediately. If server snapping succeeds, its
   // authoritative result is added after the asynchronous request completes.
   const clientPosition =
-    clientHit?.position ?? viewer.scene.pickPosition(screenPosition);
+    clientHit?.position ?? (await viewer.scene.pickPosition(screenPosition));
   if (!Cesium.defined(clientPosition)) {
     console.warn("No position under the cursor");
     return;

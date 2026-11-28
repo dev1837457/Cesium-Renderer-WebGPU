@@ -489,11 +489,14 @@ function CesiumInspectorViewModel(scene, performanceContainer) {
       that._scene.requestRender();
     });
 
-  function pickPrimitive(e) {
-    const newPick = that._scene.pick({
+  async function pickPrimitive(e) {
+    const newPick = await that._scene.pick({
       x: e.position.x,
       y: e.position.y,
     });
+    if (that.isDestroyed()) {
+      return;
+    }
     if (defined(newPick)) {
       that.primitive = defined(newPick.collection)
         ? newPick.collection

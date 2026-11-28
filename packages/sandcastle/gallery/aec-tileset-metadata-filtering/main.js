@@ -265,11 +265,11 @@ document.body.appendChild(hoverLabel);
 // ─── Event Handlers ────────────────────────────────────────────────────────────
 
 // Click: identify category or hide it (in Hide by Pick mode)
-viewer.screenSpaceEventHandler.setInputAction(function (movement) {
+viewer.screenSpaceEventHandler.setInputAction(async function (movement) {
   if (!tileset) {
     return;
   }
-  const feature = viewer.scene.pick(movement.position);
+  const feature = await viewer.scene.pick(movement.position);
   if (
     !Cesium.defined(feature) ||
     !(feature instanceof Cesium.Cesium3DTileFeature)
@@ -290,7 +290,7 @@ viewer.screenSpaceEventHandler.setInputAction(function (movement) {
 }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
 // Hover: show tooltip in Hide by Pick mode
-viewer.screenSpaceEventHandler.setInputAction(function (movement) {
+viewer.screenSpaceEventHandler.setInputAction(async function (movement) {
   if (!hideByPickActive) {
     hoverLabel.style.display = "none";
     return;
@@ -298,7 +298,7 @@ viewer.screenSpaceEventHandler.setInputAction(function (movement) {
   if (!tileset) {
     return;
   }
-  const feature = viewer.scene.pick(movement.endPosition);
+  const feature = await viewer.scene.pick(movement.endPosition);
   if (
     Cesium.defined(feature) &&
     feature instanceof Cesium.Cesium3DTileFeature

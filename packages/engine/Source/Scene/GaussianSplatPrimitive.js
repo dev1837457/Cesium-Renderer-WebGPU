@@ -6,8 +6,6 @@ import {
   Event,
   FixedFrameTransforms,
   Frozen,
-  Geometry,
-  GeometryAttribute,
   Matrix3,
   Matrix4,
   PixelDatatype,
@@ -25,17 +23,15 @@ import GaussianSplatTextureGenerator from "./GaussianSplatTextureGenerator.js";
 import Sampler from "../Renderer/Sampler.js";
 import Texture from "../Renderer/Texture.js";
 import GaussianSplatRenderResources from "./GaussianSplatRenderResources.js";
+import createGaussianSplatShaderProgram from "./GaussianSplatShaderProgram.js";
+import Buffer from "../Renderer/Buffer.js";
 import BlendingState from "./BlendingState.js";
 import Pass from "../Renderer/Pass.js";
-import ShaderDestination from "../Renderer/ShaderDestination.js";
-import GaussianSplatVS from "../Shaders/PrimitiveGaussianSplatVS.js";
-import GaussianSplatFS from "../Shaders/PrimitiveGaussianSplatFS.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import VertexArray from "../Renderer/VertexArray.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
 import RenderState from "../Renderer/RenderState.js";
 import VertexAttributeSemantic from "./VertexAttributeSemantic.js";
-import ModelComponents from "./ModelComponents.js";
 import Axis from "./Axis.js";
 import SplitDirection from "./SplitDirection.js";
 import ContextLimits from "../Renderer/ContextLimits.js";
@@ -479,6 +475,13 @@ function commitSnapshot(primitive, snapshot, frameState) {
   primitive._needsGaussianSplatTexture = false;
   primitive._gaussianSplatTexturePending = false;
 
+  const context = frameState.context;
+  if (defined(primitive._vertexArray)) {
+    context.destroyAfterFrame(primitive._vertexArray);
+  }
+  if (defined(primitive._drawCommand?.shaderProgram)) {
+    context.destroyAfterFrame(primitive._drawCommand.shaderProgram);
+  }
   primitive._vertexArray = undefined;
   primitive._vertexArrayLen = -1;
   primitive._drawCommand = undefined;
@@ -807,7 +810,7 @@ function createSphericalHarmonicsTexture(context, shData) {
     skipColorSpaceConversion: true,
     pixelFormat: PixelFormat.RG_INTEGER,
     pixelDatatype: PixelDatatype.UNSIGNED_INT,
-    flipY: false,
+    flipY: true,
     sampler: Sampler.NEAREST,
   });
 
@@ -837,7 +840,7 @@ function createGaussianSplatTexture(context, splatTextureData) {
     skipColorSpaceConversion: true,
     pixelFormat: PixelFormat.RGBA_INTEGER,
     pixelDatatype: PixelDatatype.UNSIGNED_INT,
-    flipY: false,
+    flipY: true,
     sampler: Sampler.NEAREST,
   });
 }
@@ -885,7 +888,7 @@ function createFeatureIdTexture(context, allFeatureIds, numSplats) {
     skipColorSpaceConversion: true,
     pixelFormat: PixelFormat.RGBA_INTEGER,
     pixelDatatype: PixelDatatype.UNSIGNED_INT,
-    flipY: false,
+    flipY: true,
     sampler: Sampler.NEAREST,
   });
 }
@@ -1692,7 +1695,6 @@ GaussianSplatPrimitive.buildGSplatDrawCommand = function (
 ) {
   const tileset = primitive._tileset;
   const renderResources = new GaussianSplatRenderResources(primitive);
-  const { shaderBuilder } = renderResources;
   const renderStateOptions = renderResources.renderStateOptions;
 
   // Splats are inherently translucent, so TRANSLUCENT (like INHERIT) keeps the
@@ -1708,153 +1710,14 @@ GaussianSplatPrimitive.buildGSplatDrawCommand = function (
     renderStateOptions.depthMask = true;
   }
 
-  shaderBuilder.addAttribute("vec2", "a_screenQuadPosition");
-  shaderBuilder.addAttribute("float", "a_splatIndex");
-  shaderBuilder.addVarying("vec4", "v_splatColor");
-  shaderBuilder.addVarying("vec2", "v_vertPos");
-  shaderBuilder.addUniform(
-    "float",
-    "u_splitDirection",
-    ShaderDestination.VERTEX,
-  );
-  shaderBuilder.addVarying("float", "v_splitDirection");
-  shaderBuilder.addUniform(
-    "highp usampler2D",
-    "u_splatAttributeTexture",
-    ShaderDestination.VERTEX,
-  );
-
-  shaderBuilder.addUniform(
-    "float",
-    "u_sphericalHarmonicsDegree",
-    ShaderDestination.VERTEX,
-  );
-
-  shaderBuilder.addUniform("float", "u_splatScale", ShaderDestination.VERTEX);
-
-  shaderBuilder.addUniform(
-    "vec3",
-    "u_cameraPositionWC",
-    ShaderDestination.VERTEX,
-  );
-
-  shaderBuilder.addUniform(
-    "mat3",
-    "u_inverseModelRotation",
-    ShaderDestination.VERTEX,
-  );
-
   const uniformMap = renderResources.uniformMap;
-  // GaussianSplatRenderResources builds the combined (base + custom shader)
-  // uniform map without mutating the primitive; store it back here in the
-  // caller so later custom shader changes can prune stale uniform entries.
   primitive._uniformMap = uniformMap;
-
-  // Row-addressing uniforms: read from primitive each draw so they stay in sync
-  // with the texture width chosen for the current snapshot.
-  shaderBuilder.addUniform("int", "u_splatRowMask", ShaderDestination.VERTEX);
-  shaderBuilder.addUniform("int", "u_splatRowShift", ShaderDestination.VERTEX);
-
-  const textureCache = primitive.gaussianSplatTexture;
-  uniformMap.u_splatAttributeTexture = function () {
-    return textureCache;
-  };
-  uniformMap.u_splatRowMask = function () {
-    return primitive._splatRowMask;
-  };
-  uniformMap.u_splatRowShift = function () {
-    return primitive._splatRowShift;
-  };
-
-  if (primitive._sphericalHarmonicsDegree > 0) {
-    shaderBuilder.addDefine(
-      "HAS_SPHERICAL_HARMONICS",
-      "1",
-      ShaderDestination.VERTEX,
-    );
-    shaderBuilder.addUniform(
-      "highp usampler2D",
-      "u_sphericalHarmonicsTexture",
-      ShaderDestination.VERTEX,
-    );
-    uniformMap.u_sphericalHarmonicsTexture = function () {
-      return primitive.sphericalHarmonicsTexture;
-    };
-  }
-  uniformMap.u_sphericalHarmonicsDegree = function () {
-    return primitive._sphericalHarmonicsDegree;
-  };
-
-  uniformMap.u_cameraPositionWC = function () {
-    return Cartesian3.clone(frameState.camera.positionWC);
-  };
-
-  uniformMap.u_inverseModelRotation = function () {
-    // SH coefficients are encoded in the GLB Y-up training space. To evaluate
-    // them the world-space view direction must be rotated by
-    //   inverse(computedTransform × axisCorrectionMatrix × worldTransform).
-    // This matrix is pre-computed each snapshot rebuild and stored on the
-    // primitive so the uniform closure just returns the cached value.
-    return primitive._shInverseRotation;
-  };
-
-  uniformMap.u_splitDirection = function () {
-    return primitive.splitDirection;
-  };
-
-  // Feature ID support: declare varyings, texture uniform, and defines for
-  // each feature ID set so custom shaders can reference featureId_0..N.
-  const featureIdCount = primitive._featureIdCount;
-  if (primitive._hasFeatureIds && featureIdCount > 0) {
-    shaderBuilder.addDefine(
-      "HAS_FEATURE_IDS",
-      undefined,
-      ShaderDestination.BOTH,
-    );
-    shaderBuilder.addDefine(
-      "FEATURE_ID_COUNT",
-      `${featureIdCount}`,
-      ShaderDestination.BOTH,
-    );
-
-    // Declare one flat int varying per feature ID set.
-    for (let i = 0; i < featureIdCount; i++) {
-      shaderBuilder.addVarying("int", `v_featureId_${i}`, "flat");
-    }
-
-    // Feature ID texture uniform.
-    shaderBuilder.addUniform(
-      "highp usampler2D",
-      "u_featureIdTexture",
-      ShaderDestination.VERTEX,
-    );
-    uniformMap.u_featureIdTexture = function () {
-      return primitive._splatFeatureIdTexture;
-    };
-  }
-
-  const instanceCount = defined(primitive._indexes)
-    ? primitive._indexes.length
-    : primitive._numSplats;
-  renderResources.instanceCount = instanceCount;
-  renderResources.count = 4;
-  renderResources.primitiveType = PrimitiveType.TRIANGLE_STRIP;
-  shaderBuilder.addVertexLines(GaussianSplatVS);
-  shaderBuilder.addFragmentLines(GaussianSplatFS);
-  let shaderProgram;
-  try {
-    shaderProgram = shaderBuilder.buildShaderProgram(frameState.context);
-    // Shader programs are compiled lazily on first bind. Force compilation
-    // here so custom shader errors are reported through the compilation event.
-    shaderProgram._bind();
-  } catch (error) {
-    if (defined(shaderProgram)) {
-      shaderProgram.destroy();
-    }
-    primitive._customShaderCompilationEvent.raiseEvent(error);
-    throw error;
-  }
-  primitive._customShaderCompilationEvent.raiseEvent();
+  const instanceCount = primitive._indexes.length;
+  const previousProgram = primitive._drawCommand?.shaderProgram;
+  const shaderProgram =
+    previousProgram !== undefined && !primitive._shaderDirty
+      ? previousProgram
+      : createGaussianSplatShaderProgram(primitive, frameState);
   let renderState = clone(
     RenderState.fromCache(renderResources.renderStateOptions),
     true,
@@ -1866,53 +1729,41 @@ GaussianSplatPrimitive.buildGSplatDrawCommand = function (
   );
 
   renderState = RenderState.fromCache(renderState);
-  const splatQuadAttrLocations = {
-    screenQuadPosition: 0,
-    splatIndex: 2,
-  };
-
-  const idxAttr = new ModelComponents.Attribute();
-  idxAttr.name = "_SPLAT_INDEXES";
-  idxAttr.typedArray = primitive._indexes;
-  idxAttr.componentDatatype = ComponentDatatype.UNSIGNED_INT;
-  idxAttr.type = AttributeType.SCALAR;
-  idxAttr.normalized = false;
-  idxAttr.count = renderResources.instanceCount;
-  idxAttr.constant = 0;
-  idxAttr.instanceDivisor = 1;
-
   const needsRebuild =
     !defined(primitive._vertexArray) ||
-    primitive._indexes.length > primitive._vertexArrayLen;
+    instanceCount > primitive._vertexArrayLen;
   if (needsRebuild) {
-    const geometry = new Geometry({
-      attributes: {
-        screenQuadPosition: new GeometryAttribute({
-          componentDatatype: ComponentDatatype.FLOAT,
-          componentsPerAttribute: 2,
-          values: [-1, -1, 1, -1, 1, 1, -1, 1],
-          name: "_SCREEN_QUAD_POS",
-          variableName: "screenQuadPosition",
-        }),
-        splatIndex: { ...idxAttr, variableName: "splatIndex" },
-      },
-      primitiveType: PrimitiveType.TRIANGLE_STRIP,
+    const context = frameState.context;
+    const indexBuffer = Buffer.createVertexBuffer({
+      context,
+      typedArray: primitive._indexes,
+      usage: BufferUsage.DYNAMIC_DRAW,
     });
-
-    primitive._vertexArray = VertexArray.fromGeometry({
-      context: frameState.context,
-      geometry: geometry,
-      attributeLocations: splatQuadAttrLocations,
-      bufferUsage: BufferUsage.DYNAMIC_DRAW,
-      interleave: false,
+    if (defined(primitive._vertexArray)) {
+      context.destroyAfterFrame(primitive._vertexArray);
+    }
+    primitive._vertexArray = new VertexArray({
+      context,
+      attributes: [
+        {
+          index: 0,
+          vertexBuffer: indexBuffer,
+          componentDatatype: ComponentDatatype.UNSIGNED_INT,
+          componentsPerAttribute: 1,
+          instanceDivisor: 1,
+        },
+      ],
     });
   } else {
     primitive._vertexArray
-      .getAttribute(1)
+      .getAttribute(0)
       .vertexBuffer.copyFromArrayView(primitive._indexes);
   }
 
-  primitive._vertexArrayLen = primitive._indexes.length;
+  primitive._vertexArrayLen = Math.max(
+    primitive._vertexArrayLen,
+    instanceCount,
+  );
 
   // The draw command uses rootTransform as its modelMatrix. tileset.modelMatrix
   // is baked into the splat positions by transformTile and must not appear here
@@ -1933,25 +1784,45 @@ GaussianSplatPrimitive.buildGSplatDrawCommand = function (
     shaderProgram: shaderProgram,
     cull: renderStateOptions.cull.enabled,
     pass: drawPass,
-    count: renderResources.count,
+    count: 4,
     owner: primitive,
-    instanceCount: renderResources.instanceCount,
+    instanceCount: instanceCount,
     primitiveType: PrimitiveType.TRIANGLE_STRIP,
     debugShowBoundingVolume: tileset.debugShowBoundingVolume,
     castShadows: false,
     receiveShadows: false,
   });
 
-  // Release the previous draw command's shader program. Programs built by
-  // ShaderBuilder come from the ShaderCache, which defers the actual GL
-  // deletion, so a command already queued this frame can still render.
-  const previousCommand = primitive._drawCommand;
-  if (defined(previousCommand?.shaderProgram)) {
-    previousCommand.shaderProgram.destroy();
+  // Keep the previous program alive until all commands queued this frame finish.
+  if (defined(previousProgram) && previousProgram !== shaderProgram) {
+    frameState.context.destroyAfterFrame(previousProgram);
   }
 
   primitive._drawCommand = command;
   primitive._shaderDirty = false;
+  if (
+    previousProgram !== shaderProgram &&
+    primitive._customShader.fragmentShaderText !== undefined
+  ) {
+    void shaderProgram.fragmentModule
+      .getCompilationInfo()
+      .then(({ messages }) => {
+        if (
+          primitive.isDestroyed() ||
+          primitive._drawCommand?.shaderProgram !== shaderProgram
+        ) {
+          return;
+        }
+        const errors = messages.filter((message) => message.type === "error");
+        const error =
+          errors.length === 0
+            ? undefined
+            : new DeveloperError(
+                errors.map((message) => message.message).join("\n"),
+              );
+        primitive._customShaderCompilationEvent.raiseEvent(error);
+      });
+  }
 };
 
 /**

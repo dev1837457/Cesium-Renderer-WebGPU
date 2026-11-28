@@ -142,8 +142,8 @@ Sandcastle.addDefaultToolbarButton("Picking Example", function () {
   let lastColor;
 
   handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-  handler.setInputAction(function (movement) {
-    const pickedObject = scene.pick(movement.endPosition);
+  handler.setInputAction(async function (movement) {
+    const pickedObject = await scene.pick(movement.endPosition);
     if (Cesium.defined(pickedObject) && pickedObject !== currentObject) {
       if (Cesium.defined(currentObject)) {
         currentObject.primitive.getGeometryInstanceAttributes(
@@ -172,8 +172,8 @@ Sandcastle.addToolbarButton("Z-Order", function () {
   viewOverlappingPolygons();
 
   handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-  handler.setInputAction(function (movement) {
-    const pickedObject = scene.pick(movement.endPosition);
+  handler.setInputAction(async function (movement) {
+    const pickedObject = await scene.pick(movement.endPosition);
     if (Cesium.defined(pickedObject)) {
       scene.groundPrimitives.raiseToTop(pickedObject.primitive);
     }
@@ -268,8 +268,8 @@ Sandcastle.addToolbarButton("Batch Picking", function () {
   let currentObject;
 
   handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-  handler.setInputAction(function (movement) {
-    const pickedObject = scene.pick(movement.endPosition);
+  handler.setInputAction(async function (movement) {
+    const pickedObject = await scene.pick(movement.endPosition);
     if (
       Cesium.defined(pickedObject) &&
       pickedObject !== currentObject &&

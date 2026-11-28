@@ -1,5 +1,6 @@
 import {
-  Cartesian2,
+  OrthographicFrustum,
+  OrthographicOffCenterFrustum,
   Color,
   PrimitiveType,
   defined,
@@ -10,21 +11,18 @@ import DrawCommand from "../Renderer/DrawCommand.js";
 import FramebufferManager from "../Renderer/FramebufferManager.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import BlendingState from "../Scene/BlendingState.js";
 import StencilConstants from "../Scene/StencilConstants.js";
-import PointCloudEyeDomeLightingShader from "../Shaders/PostProcessStages/PointCloudEyeDomeLighting.js";
+import PointCloudEyeDomeLightingShader from "../Shaders/WebGPU/PointCloudEyeDomeLighting.js";
 
 /**
  * Eye dome lighting. Does not support points with per-point translucency, but does allow translucent styling against the globe.
- * Requires support for EXT_frag_depth and WEBGL_draw_buffers extensions in WebGL 1.0.
  *
  * @private
  */
 function PointCloudEyeDomeLighting() {
   this._framebuffer = new FramebufferManager({
-    colorAttachmentsLength: 2,
-    depth: true,
+    depthStencil: true,
     supportsDepthTexture: true,
   });
 
@@ -48,127 +46,79 @@ Object.defineProperties(PointCloudEyeDomeLighting.prototype, {
   },
   depthGBuffer: {
     get: function () {
-      return this._framebuffer.getColorTexture(1);
+      return this._framebuffer.getDepthStencilTexture();
     },
   },
 });
 
-function destroyFramebuffer(processor) {
-  processor._framebuffer.destroy();
-  processor._drawCommand = undefined;
-  processor._clearCommand = undefined;
-}
-
-const distanceAndEdlStrengthScratch = new Cartesian2();
-
-function createCommands(processor, context) {
-  const blendFS = new ShaderSource({
-    defines: ["LOG_DEPTH_WRITE"],
-    sources: [PointCloudEyeDomeLightingShader],
-  });
-
-  const blendUniformMap = {
-    u_pointCloud_colorGBuffer: function () {
-      return processor.colorGBuffer;
-    },
-    u_pointCloud_depthGBuffer: function () {
-      return processor.depthGBuffer;
-    },
-    u_distanceAndEdlStrength: function () {
-      distanceAndEdlStrengthScratch.x = processor._radius;
-      distanceAndEdlStrengthScratch.y = processor._strength;
-      return distanceAndEdlStrengthScratch;
-    },
-  };
-
+function createDrawCommand(processor, context) {
   const blendRenderState = RenderState.fromCache({
     blending: BlendingState.ALPHA_BLEND,
     depthMask: true,
-    depthTest: {
-      enabled: true,
-    },
+    depthTest: { enabled: true },
     stencilTest: StencilConstants.setCesium3DTileBit(),
     stencilMask: StencilConstants.CESIUM_3D_TILE_MASK,
   });
 
-  processor._drawCommand = context.createViewportQuadCommand(blendFS, {
-    uniformMap: blendUniformMap,
+  return context.createViewportQuadCommand(PointCloudEyeDomeLightingShader, {
+    textureBindings: ["colorTexture", "depthTexture"],
+    bindingKey: "pointCloudEyeDomeLighting",
+    uniformMap: {
+      colorTexture: () => processor.colorGBuffer,
+      depthTexture: () => processor.depthGBuffer,
+      parameters: () => [processor._radius, processor._strength],
+    },
+    uniformBinding: (uniforms, context) => {
+      const state = context.uniformState;
+      const frustum = state.frameState.camera.frustum;
+      const [radius, strength] = uniforms.parameters();
+      return new Float32Array([
+        state.currentFrustum.x,
+        state.currentFrustum.y,
+        state.log2FarDepthFromNearPlusOne,
+        state.frameState.useLogDepth ? 1 : 0,
+        radius,
+        strength,
+        frustum instanceof OrthographicFrustum ||
+        frustum instanceof OrthographicOffCenterFrustum
+          ? 1
+          : 0,
+        0,
+      ]);
+    },
     renderState: blendRenderState,
-    pass: Pass.CESIUM_3D_TILE,
-    owner: processor,
-  });
-
-  processor._clearCommand = new ClearCommand({
-    framebuffer: processor.framebuffer,
-    color: new Color(0.0, 0.0, 0.0, 0.0),
-    depth: 1.0,
-    renderState: RenderState.fromCache(),
     pass: Pass.CESIUM_3D_TILE,
     owner: processor,
   });
 }
 
 function createResources(processor, context) {
-  const width = context.drawingBufferWidth;
-  const height = context.drawingBufferHeight;
-  processor._framebuffer.update(context, width, height);
-  createCommands(processor, context);
-}
-
-function isSupported(context) {
-  return context.drawBuffers && context.fragmentDepth;
-}
-
-PointCloudEyeDomeLighting.isSupported = isSupported;
-
-function getECShaderProgram(context, shaderProgram) {
-  let shader = context.shaderCache.getDerivedShaderProgram(shaderProgram, "EC");
-  if (!defined(shader)) {
-    const attributeLocations = shaderProgram._attributeLocations;
-
-    const fs = shaderProgram.fragmentShaderSource.clone();
-
-    fs.sources.splice(
-      0,
-      0,
-      `layout (location = 0) out vec4 out_FragData_0;\nlayout (location = 1) out vec4 out_FragData_1;`,
-    );
-
-    fs.sources = fs.sources.map(function (source) {
-      source = ShaderSource.replaceMain(
-        source,
-        "czm_point_cloud_post_process_main",
-      );
-      source = source.replaceAll(/out_FragColor/g, "out_FragData_0");
-      return source;
-    });
-
-    fs.sources.push(
-      "void main() \n" +
-        "{ \n" +
-        "    czm_point_cloud_post_process_main(); \n" +
-        "#ifdef LOG_DEPTH\n" +
-        "    czm_writeLogDepth();\n" +
-        "    out_FragData_1 = czm_packDepth(gl_FragDepth); \n" +
-        "#else\n" +
-        "    out_FragData_1 = czm_packDepth(gl_FragCoord.z);\n" +
-        "#endif\n" +
-        "}",
-    );
-
-    shader = context.shaderCache.createDerivedShaderProgram(
-      shaderProgram,
-      "EC",
-      {
-        vertexShaderSource: shaderProgram.vertexShaderSource,
-        fragmentShaderSource: fs,
-        attributeLocations: attributeLocations,
-      },
-    );
+  const previous = processor.framebuffer;
+  processor._framebuffer.update(
+    context,
+    context.drawingBufferWidth,
+    context.drawingBufferHeight,
+  );
+  if (previous === processor.framebuffer) {
+    return;
   }
 
-  return shader;
+  processor._drawCommand ??= createDrawCommand(processor, context);
+  processor._clearCommand = new ClearCommand({
+    framebuffer: processor.framebuffer,
+    color: Color.TRANSPARENT,
+    depth: 1.0,
+    stencil: 0,
+    renderState: RenderState.fromCache(),
+    pass: Pass.CESIUM_3D_TILE,
+    owner: processor,
+  });
+  context.executeOffscreen(processor._clearCommand);
 }
+
+PointCloudEyeDomeLighting.isSupported = function (context) {
+  return context.depthTexture && context.fragmentDepth;
+};
 
 PointCloudEyeDomeLighting.prototype.update = function (
   frameState,
@@ -176,7 +126,7 @@ PointCloudEyeDomeLighting.prototype.update = function (
   pointCloudShading,
   boundingVolume,
 ) {
-  if (!isSupported(frameState.context)) {
+  if (!PointCloudEyeDomeLighting.isSupported(frameState.context)) {
     return;
   }
 
@@ -184,60 +134,41 @@ PointCloudEyeDomeLighting.prototype.update = function (
   this._radius =
     pointCloudShading.eyeDomeLightingRadius * frameState.pixelRatio;
 
-  createResources(this, frameState.context);
-
-  // Hijack existing point commands to render into an offscreen FBO.
-  let i;
   const commandList = frameState.commandList;
-  const commandEnd = commandList.length;
-
-  for (i = commandStart; i < commandEnd; ++i) {
+  let hasPointCommands = false;
+  for (let i = commandStart; i < commandList.length; i++) {
     const command = commandList[i];
-    if (
-      command.primitiveType !== PrimitiveType.POINTS ||
-      command.pass === Pass.TRANSLUCENT
-    ) {
+    const isPointCloud =
+      command.shaderProgram?.pointCloudQuads ||
+      (command.primitiveType === PrimitiveType.POINTS &&
+        typeof command.shaderProgram?.vertexShaderSource === "string");
+    if (!isPointCloud || command.pass === Pass.TRANSLUCENT) {
       continue;
     }
 
-    let derivedCommand;
-    let originalShaderProgram;
-
-    let derivedCommandObject = command.derivedCommands.pointCloudProcessor;
-    if (defined(derivedCommandObject)) {
-      derivedCommand = derivedCommandObject.command;
-      originalShaderProgram = derivedCommandObject.originalShaderProgram;
+    if (!hasPointCommands) {
+      createResources(this, frameState.context);
+      hasPointCommands = true;
     }
 
+    const derivedCommands = command.derivedCommands;
+    let derived = derivedCommands.pointCloudProcessor;
     if (
-      !defined(derivedCommand) ||
+      !defined(derived) ||
       command.dirty ||
-      originalShaderProgram !== command.shaderProgram ||
-      derivedCommand.framebuffer !== this.framebuffer
+      derived.shaderProgram !== command.shaderProgram ||
+      derived.framebuffer !== this.framebuffer
     ) {
-      // Prevent crash when tiles out-of-view come in-view during context size change or
-      // when the underlying shader changes while EDL is disabled
-      derivedCommand = DrawCommand.shallowClone(command, derivedCommand);
-      derivedCommand.framebuffer = this.framebuffer;
-      derivedCommand.shaderProgram = getECShaderProgram(
-        frameState.context,
-        command.shaderProgram,
-      );
-      derivedCommand.castShadows = false;
-      derivedCommand.receiveShadows = false;
-
-      if (!defined(derivedCommandObject)) {
-        derivedCommandObject = {
-          command: derivedCommand,
-          originalShaderProgram: command.shaderProgram,
-        };
-        command.derivedCommands.pointCloudProcessor = derivedCommandObject;
-      }
-
-      derivedCommandObject.originalShaderProgram = command.shaderProgram;
+      derived = DrawCommand.shallowClone(command, derived);
+      derived.framebuffer = this.framebuffer;
+      derived.castShadows = false;
+      derived.receiveShadows = false;
+      derivedCommands.pointCloudProcessor = derived;
     }
-
-    commandList[i] = derivedCommand;
+    commandList[i] = derived;
+  }
+  if (!hasPointCommands) {
+    return;
   }
 
   const clearCommand = this._clearCommand;
@@ -280,7 +211,8 @@ PointCloudEyeDomeLighting.prototype.isDestroyed = function () {
  * @see PointCloudEyeDomeLighting#isDestroyed
  */
 PointCloudEyeDomeLighting.prototype.destroy = function () {
-  destroyFramebuffer(this);
+  this._framebuffer.destroy();
+  this._drawCommand?.shaderProgram.destroy();
   return destroyObject(this);
 };
 export default PointCloudEyeDomeLighting;

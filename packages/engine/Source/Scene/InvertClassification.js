@@ -10,9 +10,11 @@ import FramebufferManager from "../Renderer/FramebufferManager.js";
 import Renderbuffer from "../Renderer/Renderbuffer.js";
 import RenderbufferFormat from "../Renderer/RenderbufferFormat.js";
 import RenderState from "../Renderer/RenderState.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import Texture from "../Renderer/Texture.js";
-import PassThrough from "../Shaders/PostProcessStages/PassThrough.js";
+import PassThrough from "../Shaders/WebGPU/PassThrough.js";
+import compositeInvertedClassification from "../Shaders/WebGPU/CompositeInvertedClassification.js";
+import invertClassification from "../Shaders/WebGPU/InvertClassification.js";
+import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
 import BlendingState from "./BlendingState.js";
 import StencilConstants from "./StencilConstants.js";
 import StencilFunction from "./StencilFunction.js";
@@ -90,7 +92,7 @@ const rsUnclassified = {
       zFail: StencilOperation.KEEP,
       zPass: StencilOperation.KEEP,
     },
-    backFunction: StencilFunction.NEVER,
+    backFunction: StencilFunction.EQUAL,
     reference: 0,
     mask: StencilConstants.CLASSIFICATION_MASK,
   },
@@ -107,7 +109,7 @@ const rsClassified = {
       zFail: StencilOperation.KEEP,
       zPass: StencilOperation.KEEP,
     },
-    backFunction: StencilFunction.NEVER,
+    backFunction: StencilFunction.NOT_EQUAL,
     reference: 0,
     mask: StencilConstants.CLASSIFICATION_MASK,
   },
@@ -127,52 +129,36 @@ const rsDefault = {
   blending: BlendingState.ALPHA_BLEND,
 };
 
-const translucentFS =
-  "uniform sampler2D colorTexture;\n" +
-  "uniform sampler2D depthTexture;\n" +
-  "uniform sampler2D classifiedTexture;\n" +
-  "in vec2 v_textureCoordinates;\n" +
-  "void main()\n" +
-  "{\n" +
-  "    vec4 color = texture(colorTexture, v_textureCoordinates);\n" +
-  "    if (color.a == 0.0)\n" +
-  "    {\n" +
-  "        discard;\n" +
-  "    }\n" +
-  "    bool isClassified = all(equal(texture(classifiedTexture, v_textureCoordinates), vec4(0.0)));\n" +
-  "#ifdef UNCLASSIFIED\n" +
-  "    vec4 highlightColor = czm_invertClassificationColor;\n" +
-  "    if (isClassified)\n" +
-  "    {\n" +
-  "        discard;\n" +
-  "    }\n" +
-  "#else\n" +
-  "    vec4 highlightColor = vec4(1.0);\n" +
-  "    if (!isClassified)\n" +
-  "    {\n" +
-  "        discard;\n" +
-  "    }\n" +
-  "#endif\n" +
-  "    out_FragColor = color * highlightColor;\n" +
-  "    gl_FragDepth = texture(depthTexture, v_textureCoordinates).r;\n" +
-  "}\n";
+const translucentSource = `${weightedTranslucency}\n${compositeInvertedClassification}`;
 
-const opaqueFS =
-  "uniform sampler2D colorTexture;\n" +
-  "in vec2 v_textureCoordinates;\n" +
-  "void main()\n" +
-  "{\n" +
-  "    vec4 color = texture(colorTexture, v_textureCoordinates);\n" +
-  "    if (color.a == 0.0)\n" +
-  "    {\n" +
-  "        discard;\n" +
-  "    }\n" +
-  "#ifdef UNCLASSIFIED\n" +
-  "    out_FragColor = color * czm_invertClassificationColor;\n" +
-  "#else\n" +
-  "    out_FragColor = color;\n" +
-  "#endif\n" +
-  "}\n";
+function bindTint(uniforms, context) {
+  return Color.pack(
+    context.uniformState.frameState.invertClassificationColor,
+    new Float32Array(4),
+  );
+}
+
+function createCompositeCommand(invert, context, drawUnclassified) {
+  return context.createViewportQuadCommand(translucentSource, {
+    renderState: invert._rsDefault,
+    uniformMap: invert._uniformMap,
+    textureBindings: ["colorTexture", "classifiedTexture", "depthTexture"],
+    uniformBinding: (uniforms, context) => {
+      const values = new Float32Array(8);
+      Color.pack(
+        context.uniformState.frameState.invertClassificationColor,
+        values,
+      );
+      values[4] = drawUnclassified ? 1.0 : 0.0;
+      return values;
+    },
+    bindingKey: drawUnclassified
+      ? "invertedUnclassified"
+      : "invertedClassified",
+    oitFragmentEntryPoint: drawUnclassified ? "oit" : undefined,
+    owner: invert,
+  });
+}
 
 InvertClassification.prototype.update = function (
   context,
@@ -269,46 +255,37 @@ InvertClassification.prototype.update = function (
         this._classifiedCommand.shaderProgram.destroy();
     }
 
-    const fs = defined(this._previousFramebuffer) ? opaqueFS : translucentFS;
-    const unclassifiedFSSource = new ShaderSource({
-      defines: ["UNCLASSIFIED"],
-      sources: [fs],
-    });
-    const classifiedFSSource = new ShaderSource({
-      sources: [fs],
-    });
-    this._unclassifiedCommand = context.createViewportQuadCommand(
-      unclassifiedFSSource,
-      {
-        renderState: defined(this._previousFramebuffer)
-          ? this._rsUnclassified
-          : this._rsDefault,
-        uniformMap: this._uniformMap,
-        owner: this,
-      },
-    );
-    this._classifiedCommand = context.createViewportQuadCommand(
-      classifiedFSSource,
-      {
-        renderState: defined(this._previousFramebuffer)
-          ? this._rsClassified
-          : this._rsDefault,
-        uniformMap: this._uniformMap,
-        owner: this,
-      },
-    );
+    this._translucentCommand?.shaderProgram.destroy();
+    this._translucentCommand = undefined;
 
-    if (defined(this._translucentCommand)) {
-      this._translucentCommand.shaderProgram =
-        this._translucentCommand.shaderProgram &&
-        this._translucentCommand.shaderProgram.destroy();
-    }
-    if (!defined(this._previousFramebuffer)) {
+    const uniformMap = this._uniformMap;
+    if (this._previousFramebuffer !== undefined) {
+      this._unclassifiedCommand = context.createViewportQuadCommand(
+        invertClassification,
+        {
+          renderState: this._rsUnclassified,
+          uniformMap,
+          textureBindings: ["colorTexture"],
+          uniformBinding: bindTint,
+          bindingKey: "invertClassification",
+          owner: this,
+        },
+      );
+      this._classifiedCommand = context.createViewportQuadCommand(PassThrough, {
+        renderState: this._rsClassified,
+        uniformMap,
+        textureBindings: ["colorTexture"],
+        owner: this,
+      });
+    } else {
+      this._unclassifiedCommand = createCompositeCommand(this, context, true);
+      this._classifiedCommand = createCompositeCommand(this, context, false);
       this._translucentCommand = context.createViewportQuadCommand(
         PassThrough,
         {
           renderState: this._rsUnclassified,
-          uniformMap: this._uniformMap,
+          uniformMap,
+          textureBindings: ["colorTexture"],
           owner: this,
         },
       );
@@ -378,6 +355,7 @@ InvertClassification.prototype.destroy = function () {
       this._classifiedCommand.shaderProgram.destroy();
   }
 
+  this._translucentCommand?.shaderProgram.destroy();
   return destroyObject(this);
 };
 export default InvertClassification;

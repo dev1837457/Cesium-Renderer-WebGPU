@@ -16,6 +16,7 @@ import PointCloudStylingStageVS from "../../Shaders/Model/PointCloudStylingStage
 import SceneMode from "../SceneMode.js";
 import ShaderDestination from "../../Renderer/ShaderDestination.js";
 import VertexAttributeSemantic from "../VertexAttributeSemantic.js";
+import { decodeMetadataAttribute } from "./ModelCustomShaderMetadata.js";
 
 const scratchUniform = new Cartesian4();
 
@@ -85,6 +86,7 @@ PointCloudStylingPipelineStage.process = function (
   if (defined(style) && !hasBatchTable) {
     const variableSubstitutionMap =
       getVariableSubstitutionMap(propertyAttributes);
+    renderResources.pointCloudStyle = style;
     const shaderFunctionInfo = getStyleShaderFunctionInfo(
       style,
       variableSubstitutionMap,
@@ -206,6 +208,121 @@ PointCloudStylingPipelineStage.process = function (
     }
 
     return vec4;
+  };
+};
+
+/**
+ * Compiles the existing 3D Tiles style expressions for a native point vertex.
+ * @private
+ */
+PointCloudStylingPipelineStage.createWebGPUStyle = function (
+  resources,
+  declare,
+  color,
+) {
+  const style = resources.pointCloudStyle;
+  if (!defined(style)) {
+    return undefined;
+  }
+
+  const { primitive } = resources.runtimePrimitive;
+  const properties = resources.model.structuralMetadata?.propertyAttributes;
+  const inputs = {
+    POSITION: { type: "vec3f", value: "positionMC" },
+    POSITION_ABSOLUTE: {
+      type: "vec3f",
+      value: "(uniforms.inverseView * vec4f(positionEC, 1.0)).xyz",
+    },
+    NORMAL: { type: "vec3f", value: "normalMC" },
+    COLOR: { type: "vec4f", value: color },
+  };
+  const metadata = new Map();
+  for (const id of primitive.propertyAttributeIds ?? []) {
+    for (const [name, property] of Object.entries(
+      properties?.[id]?.properties ?? {},
+    )) {
+      metadata.set(name, property);
+    }
+  }
+
+  const functions = [];
+  const state = { wgsl: true, translucent: false };
+  let usesWorldPosition = false;
+  function compile(expression, name, returnType) {
+    if (!defined(expression?.getShaderFunction)) {
+      return undefined;
+    }
+    const variables = Object.create(null);
+    const parameters = ["tiles3d_tileset_time: f32"];
+    const argumentsList = ["uniforms.renderOptions.x"];
+    for (const variable of expression.getVariables()) {
+      let input = Object.hasOwn(inputs, variable)
+        ? inputs[variable]
+        : undefined;
+      const property = metadata.get(variable);
+      if (!defined(input) && defined(property)) {
+        const gltfAttribute = ModelUtility.getAttributeByName(
+          primitive,
+          property.attribute,
+        );
+        const { variableName } = ModelUtility.getAttributeInfo(gltfAttribute);
+        const attribute = declare(
+          `a_${variableName}`,
+          `pointStyle_${variableName}`,
+        );
+        if (defined(attribute)) {
+          const decoded = decodeMetadataAttribute(
+            property,
+            `input.${attribute.field}`,
+            attribute,
+          );
+          // Style expressions represent numeric properties as floats.
+          const type = decoded.count === 1 ? "f32" : `vec${decoded.count}f`;
+          input = { type, value: `${type}(${decoded.value})` };
+        }
+      }
+      if (!defined(input)) {
+        continue;
+      }
+      usesWorldPosition ||= variable === "POSITION_ABSOLUTE";
+      const parameter = `property${argumentsList.length}`;
+      variables[variable] = parameter;
+      parameters.push(`${parameter}: ${input.type}`);
+      argumentsList.push(input.value);
+    }
+    const source = expression.getShaderFunction(
+      `${name}(${parameters.join(", ")})`,
+      variables,
+      state,
+      returnType,
+    );
+    if (!defined(source)) {
+      return undefined;
+    }
+    functions.push(source);
+    return `${name}(${argumentsList.join(", ")})`;
+  }
+
+  const styledColor = compile(style.color, "pointStyleColor", "vec4f");
+  const show = compile(style.show, "pointStyleShow", "bool");
+  const size = compile(style.pointSize, "pointStyleSize", "f32");
+  if (functions.some((source) => source.includes("pointStyleHslToRgb"))) {
+    functions.unshift(`
+      fn pointStyleHslToRgb(hsl: vec3f) -> vec3f {
+        let hue = hsl.x * 6.0;
+        let rgb = clamp(vec3f(abs(hue - 3.0) - 1.0, 2.0 - abs(hue - 2.0), 2.0 - abs(hue - 4.0)),
+          vec3f(0.0), vec3f(1.0));
+        let chroma = (1.0 - abs(2.0 * hsl.z - 1.0)) * hsl.y;
+        return (rgb - 0.5) * chroma + hsl.z;
+      }`);
+  }
+  return {
+    source: functions.join("\n"),
+    color: styledColor,
+    show,
+    size,
+    translucent: state.translucent,
+    usesWorldPosition,
   };
 };
 

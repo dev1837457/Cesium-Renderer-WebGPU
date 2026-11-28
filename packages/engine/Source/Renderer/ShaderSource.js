@@ -1,7 +1,6 @@
 import { DeveloperError, Frozen, defined } from "@cesium/core";
 import CzmBuiltins from "../Shaders/Builtin/CzmBuiltins.js";
 import AutomaticUniforms from "./AutomaticUniforms.js";
-import demodernizeShader from "./demodernizeShader.js";
 
 function removeComments(source) {
   // remove inline comments
@@ -240,9 +239,7 @@ function combineShader(shaderSource, isFragmentShader, context) {
 `;
   }
 
-  if (context.webgl2) {
-    result += `precision highp sampler3D;\n\n`;
-  }
+  result += "precision highp sampler3D;\n\n";
 
   // Prepend #defines for uber-shaders
   const defines = shaderSource.defines;
@@ -277,7 +274,6 @@ function combineShader(shaderSource, isFragmentShader, context) {
   // append actual source
   const combinedShader = builtinSources + combinedSources;
   if (
-    context.webgl2 &&
     isFragmentShader &&
     !/layout\s*\(location\s*=\s*0\)\s*out\s+vec4\s+out_FragColor;/g.test(
       combinedShader,
@@ -291,14 +287,7 @@ function combineShader(shaderSource, isFragmentShader, context) {
   result += builtinSources;
   result += combinedSources;
 
-  // modernize the source
-  if (!context.webgl2) {
-    result = demodernizeShader(result, isFragmentShader);
-  } else {
-    result = `#version 300 es\n${result}`;
-  }
-
-  return result;
+  return `#version 300 es\n${result}`;
 }
 
 /**

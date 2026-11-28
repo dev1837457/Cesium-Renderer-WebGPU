@@ -17,7 +17,6 @@ import ContextLimits from "../Renderer/ContextLimits.js";
 import PassState from "../Renderer/PassState.js";
 import RenderState from "../Renderer/RenderState.js";
 import Sampler from "../Renderer/Sampler.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import Texture from "../Renderer/Texture.js";
 import TextureMagnificationFilter from "../Renderer/TextureMagnificationFilter.js";
 import TextureMinificationFilter from "../Renderer/TextureMinificationFilter.js";
@@ -31,7 +30,10 @@ import PostProcessStageSampleMode from "./PostProcessStageSampleMode.js";
  * @constructor
  *
  * @param {object} options An object with the following properties:
- * @param {string} options.fragmentShader The fragment shader to use. The default <code>sampler2D</code> uniforms are <code>colorTexture</code> and <code>depthTexture</code>. The color texture is the output of rendering the scene or the previous stage. The depth texture is the output from rendering the scene. The shader should contain one or both uniforms. There is also a <code>vec2</code> varying named <code>v_textureCoordinates</code> that can be used to sample the textures.
+ * @param {string} options.fragmentShader A WGSL fragment shader with a `main` entry point. Texture coordinates are available at location 0.
+ * @param {Array<string|object>} [options.textureBindings] Texture uniform names in binding order for group 0. Use `{ texture: name, sampler: true }` to bind a sampler after a texture.
+ * @param {Function} [options.uniformBinding] Returns typed uniform buffer data from the uniform map and context. The buffer binding follows the textures and samplers.
+ * @param {string} [options.selectedFragmentShader] A WGSL variant used when features are selected. The feature ID and selected ID textures follow the other texture bindings.
  * @param {object} [options.uniforms] An object whose properties will be used to set the shaders uniforms. The properties can be constant values or a function. A constant value can also be a URI, data URI, or HTML element to use as a texture.
  * @param {number} [options.textureScale=1.0] A number in the range (0.0, 1.0] used to scale the texture dimensions. A scale of 1.0 will render this post-process stage  to a texture the size of the viewport.
  * @param {boolean} [options.forcePowerOfTwo=false] Whether or not to force the texture dimensions to be both equal powers of two. The power of two will be the next power of two of the minimum of the dimensions.
@@ -44,62 +46,35 @@ import PostProcessStageSampleMode from "./PostProcessStageSampleMode.js";
  *
  * @exception {DeveloperError} options.textureScale must be greater than 0.0 and less than or equal to 1.0.
  * @exception {DeveloperError} options.pixelFormat must be a color format.
- * @exception {DeveloperError} When options.pixelDatatype is FLOAT, this WebGL implementation must support floating point textures. Check context.floatingPointTexture.
+ * @exception {DeveloperError} When options.pixelDatatype is FLOAT, the WebGPU adapter must support floating point textures. Check context.floatingPointTexture.
  *
  * @see PostProcessStageComposite
  *
  * @example
- * // Simple stage to change the color
- * const fs =`
- *     uniform sampler2D colorTexture;
- *     in vec2 v_textureCoordinates;
- *     uniform float scale;
- *     uniform vec3 offset;
- *     void main() {
- *         vec4 color = texture(colorTexture, v_textureCoordinates);
- *         out_FragColor = vec4(color.rgb * scale + offset, 1.0);
- *     }`;
- * scene.postProcessStages.add(new Cesium.PostProcessStage({
- *     fragmentShader : fs,
- *     uniforms : {
- *         scale : 1.1,
- *         offset : function() {
- *             return new Cesium.Cartesian3(0.1, 0.2, 0.3);
- *         }
- *     }
- * }));
- *
- * @example
- * // Simple stage to change the color of what is selected.
- * // If czm_selected returns true, the current fragment belongs to geometry in the selected array.
- * const fs =`
- *     uniform sampler2D colorTexture;
- *     in vec2 v_textureCoordinates;
- *     uniform vec4 highlight;
- *     void main() {
- *         vec4 color = texture(colorTexture, v_textureCoordinates);
- *         if (czm_selected()) {
- *             vec3 highlighted = highlight.a * highlight.rgb + (1.0 - highlight.a) * color.rgb;
- *             out_FragColor = vec4(highlighted, 1.0);
- *         } else {
- *             out_FragColor = color;
- *         }
- *     }`;
- * const stage = scene.postProcessStages.add(new Cesium.PostProcessStage({
- *     fragmentShader : fs,
- *     uniforms : {
- *         highlight : function() {
- *             return new Cesium.Color(1.0, 0.0, 0.0, 0.5);
- *         }
- *     }
- * }));
- * stage.selected = [cesium3DTileFeature];
+ * const stage = new Cesium.PostProcessStage({
+ *   fragmentShader: [
+ *     "@group(0) @binding(0) var colorTexture: texture_2d<f32>;",
+ *     "@group(0) @binding(1) var colorSampler: sampler;",
+ *     "@group(0) @binding(2) var<uniform> tint: vec4f;",
+ *     "@fragment fn main(@location(0) uv: vec2f) -> @location(0) vec4f {",
+ *     "  return textureSample(colorTexture, colorSampler, uv) * tint;",
+ *     "}",
+ *   ].join("\n"),
+ *   textureBindings: [{ texture: "colorTexture", sampler: true }],
+ *   uniforms: { tint: Cesium.Color.YELLOW },
+ *   uniformBinding: (uniforms) => Cesium.Color.pack(uniforms.tint(), new Float32Array(4)),
+ * });
+ * scene.postProcessStages.add(stage);
  */
 function PostProcessStage(options) {
   options = options ?? Frozen.EMPTY_OBJECT;
   const {
     name = createGuid(),
     fragmentShader,
+    selectedFragmentShader,
+    textureBindings,
+    uniformBinding,
+    bindingKey,
     uniforms,
     textureScale = 1.0,
     forcePowerOfTwo = false,
@@ -124,6 +99,11 @@ function PostProcessStage(options) {
   //>>includeEnd('debug');
 
   this._fragmentShader = fragmentShader;
+  this._selectedFragmentShader = selectedFragmentShader;
+  this._textureBindings = textureBindings;
+  this._uniformBinding = uniformBinding;
+  this._bindingKey =
+    bindingKey ?? (uniformBinding === undefined ? undefined : createGuid());
   this._uniforms = uniforms;
   this._textureScale = textureScale;
   this._forcePowerOfTwo = forcePowerOfTwo;
@@ -396,13 +376,16 @@ Object.defineProperties(PostProcessStage.prototype, {
   },
 });
 
-const depthTextureRegex = /uniform\s+sampler2D\s+depthTexture/g;
-
 /**
  * @private
  */
 PostProcessStage.prototype._isSupported = function (context) {
-  return !depthTextureRegex.test(this._fragmentShader) || context.depthTexture;
+  const usesDepth = this._textureBindings?.some(
+    (binding) =>
+      (typeof binding === "string" ? binding : binding.texture) ===
+      "depthTexture",
+  );
+  return !usesDepth || context.depthTexture;
 };
 
 function getUniformValueGetterAndSetter(stage, uniforms, name) {
@@ -543,35 +526,6 @@ function createUniformMap(stage) {
   });
 }
 
-function addSelectedIdToShader(shaderSource, idTextureWidth) {
-  shaderSource = shaderSource.replace(/in\s+vec2\s+v_textureCoordinates;/g, "");
-  return `#define CZM_SELECTED_FEATURE
-uniform sampler2D czm_idTexture;
-uniform sampler2D czm_selectedIdTexture;
-uniform float czm_selectedIdTextureStep;
-in vec2 v_textureCoordinates;
-bool czm_selected(vec2 offset)
-{
-    bool selected = false;
-    vec4 id = texture(czm_idTexture, v_textureCoordinates + offset);
-    for (int i = 0; i < ${idTextureWidth}; ++i)
-    {
-        vec4 selectedId = texture(czm_selectedIdTexture, vec2((float(i) + 0.5) * czm_selectedIdTextureStep, 0.5));
-        if (all(equal(id, selectedId)))
-        {
-            return true;
-        }
-    }
-    return false;
-}
-bool czm_selected()
-{
-    return czm_selected(vec2(0.0));
-}
-
-${shaderSource}`;
-}
-
 function createDrawCommand(stage, context) {
   if (
     defined(stage._command) &&
@@ -582,19 +536,28 @@ function createDrawCommand(stage, context) {
   }
 
   let fragmentShaderSource = stage._fragmentShader;
-  if (defined(stage._selectedIdTexture)) {
-    const width = stage._selectedIdTexture.width;
-    fragmentShaderSource = addSelectedIdToShader(fragmentShaderSource, width);
+  let textureBindings = stage._textureBindings;
+  if (
+    defined(stage._selectedIdTexture) &&
+    stage._selectedFragmentShader !== undefined
+  ) {
+    fragmentShaderSource = stage._selectedFragmentShader;
+    textureBindings = [
+      ...(textureBindings ?? []),
+      "czm_idTexture",
+      "czm_selectedIdTexture",
+    ];
   }
 
-  const fragmentShader = new ShaderSource({
-    defines: [stage._useLogDepth ? "LOG_DEPTH" : ""],
-    sources: [fragmentShaderSource],
-  });
-  stage._command = context.createViewportQuadCommand(fragmentShader, {
+  const previous = stage._command;
+  stage._command = context.createViewportQuadCommand(fragmentShaderSource, {
     uniformMap: stage._uniformMap,
+    textureBindings,
+    uniformBinding: stage._uniformBinding,
+    bindingKey: stage._bindingKey,
     owner: stage,
   });
+  previous?.shaderProgram.destroy();
 }
 
 function createSampler(stage) {

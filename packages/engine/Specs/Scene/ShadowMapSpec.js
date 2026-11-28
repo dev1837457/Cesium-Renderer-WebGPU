@@ -1,6 +1,7 @@
 import {
   BoundingSphere,
   BoxGeometry,
+  Cartesian2,
   Cartesian3,
   Color,
   ColorGeometryInstanceAttribute,
@@ -13,17 +14,13 @@ import {
   Math as CesiumMath,
   Matrix4,
   OrthographicOffCenterFrustum,
-  PixelDatatype,
   PixelFormat,
-  WebGLConstants,
   defined,
 } from "@cesium/core";
 import {
   EllipsoidTerrainProvider,
   HeightmapTerrainData,
   Context,
-  Framebuffer,
-  Texture,
   Camera,
   DirectionalLight,
   Globe,
@@ -33,7 +30,12 @@ import {
   ShadowMap,
   ShadowMode,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  readWebGPUScenePixels,
+  withWebGPUCanvasSize,
+  withWebGPUValidation,
+} from "../../../../Specs/webgpu.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 
 describe(
@@ -75,8 +77,8 @@ describe(
     let primitiveFloor;
     let primitiveFloorRTC;
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
       scene.frameState.scene3DOnly = true;
       Color.unpack(backgroundColor, 0, scene.backgroundColor);
 
@@ -311,7 +313,7 @@ describe(
     }
 
     afterAll(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     afterEach(function () {
@@ -424,73 +426,75 @@ describe(
       });
     }
 
-    function renderAndExpect(rgba, time) {
-      expect({
-        scene: scene,
-        time: time,
-        primeShadowMap: true,
-      }).toRender(rgba);
+    async function renderAndExpect(rgba, time) {
+      await expectAsync(
+        Promise.resolve({
+          scene: scene,
+          time: time,
+          primeShadowMap: true,
+        }),
+      ).toRender(rgba);
     }
 
-    function renderAndReadPixels() {
+    async function renderAndReadPixels(time) {
       let color;
 
-      expect({
-        scene: scene,
-        primeShadowMap: true,
-      }).toRenderAndCall(function (rgba) {
+      await expectAsync(
+        Promise.resolve({
+          scene: scene,
+          primeShadowMap: true,
+          time,
+        }),
+      ).toRenderAndCall(function (rgba) {
         color = rgba;
       });
 
       return color;
     }
 
-    function renderAndCall(expectationCallback, time, customScene) {
-      expect({
-        scene: defined(customScene) ? customScene : scene,
-        time: time,
-        primeShadowMap: true,
-      }).toRenderAndCall(function (rgba) {
+    async function renderAndCall(expectationCallback, time, customScene) {
+      await expectAsync(
+        Promise.resolve({
+          scene: defined(customScene) ? customScene : scene,
+          time: time,
+          primeShadowMap: true,
+        }),
+      ).toRenderAndCall(function (rgba) {
         expectationCallback(rgba);
       });
     }
 
-    function verifyShadows(caster, receiver) {
+    async function readShadowPixels() {
+      await withWebGPUValidation(scene.context, () => scene.renderForSpecs());
+      return readWebGPUScenePixels(scene);
+    }
+
+    async function verifyShadows(caster, receiver) {
       caster.shadows = ShadowMode.ENABLED;
       receiver.shadows = ShadowMode.ENABLED;
 
-      // Render without shadows
       scene.shadowMap.enabled = false;
-      let unshadowedColor;
-      renderAndCall(function (rgba) {
-        unshadowedColor = rgba;
-        expect(unshadowedColor).not.toEqual(backgroundColor);
-      });
+      const unshadowedColor = await readShadowPixels();
+      const background = new Uint8Array(backgroundColor);
+      expect(unshadowedColor).not.toEqual(background);
 
-      // Render with shadows
       scene.shadowMap.enabled = true;
-      let shadowedColor;
-      renderAndCall(function (rgba) {
-        shadowedColor = rgba;
-        expect(rgba).not.toEqual(backgroundColor);
-        expect(rgba).not.toEqual(unshadowedColor);
-      });
+      const shadowedColor = await readShadowPixels();
+      expect(shadowedColor).not.toEqual(background);
+      expect(shadowedColor).not.toEqual(unshadowedColor);
 
-      // Turn shadow casting off/on
       caster.shadows = ShadowMode.DISABLED;
-      renderAndExpect(unshadowedColor);
+      expect(await readShadowPixels()).toEqual(unshadowedColor);
       caster.shadows = ShadowMode.ENABLED;
-      renderAndExpect(shadowedColor);
+      expect(await readShadowPixels()).toEqual(shadowedColor);
 
-      // Turn shadow receiving off/on
       receiver.shadows = ShadowMode.DISABLED;
-      renderAndExpect(unshadowedColor);
+      expect(await readShadowPixels()).toEqual(unshadowedColor);
       receiver.shadows = ShadowMode.ENABLED;
-      renderAndExpect(shadowedColor);
+      expect(await readShadowPixels()).toEqual(shadowedColor);
 
-      // Move the camera away from the shadow
       scene.camera.moveRight(0.5);
-      renderAndExpect(unshadowedColor);
+      expect(await readShadowPixels()).toEqual(unshadowedColor);
     }
 
     it("sets default shadow map properties", function () {
@@ -534,28 +538,28 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("Model casts shadows onto another model", function () {
+    it("Model casts shadows onto another model", async function () {
       box.show = true;
       floor.show = true;
       createCascadedShadowMap();
-      verifyShadows(box, floor);
+      await verifyShadows(box, floor);
     });
 
-    it("translucent Model casts shadows onto another model", function () {
+    it("translucent Model casts shadows onto another model", async function () {
       boxTranslucent.show = true;
       floor.show = true;
       createCascadedShadowMap();
-      verifyShadows(boxTranslucent, floor);
+      await verifyShadows(boxTranslucent, floor);
     });
 
-    it("Model without normals casts shadows onto another model", function () {
+    it("Model without normals casts shadows onto another model", async function () {
       boxNoNormals.show = true;
       floor.show = true;
       createCascadedShadowMap();
-      verifyShadows(boxNoNormals, floor);
+      await verifyShadows(boxNoNormals, floor);
     });
 
-    it("Model with cutout texture casts shadows onto another model", function () {
+    it("Model with cutout texture casts shadows onto another model", async function () {
       boxCutout.show = true;
       floor.show = true;
       createCascadedShadowMap();
@@ -563,59 +567,66 @@ describe(
       // Render without shadows
       scene.shadowMap.enabled = false;
 
-      let unshadowedColor;
-      renderAndCall(function (rgba) {
-        unshadowedColor = rgba;
-        expect(rgba).not.toEqual(backgroundColor);
-      });
+      const unshadowedColor = await readShadowPixels();
+      const background = new Uint8Array(backgroundColor);
+      expect(unshadowedColor).not.toEqual(background);
 
       // Render with shadows. The area should not be shadowed because the box's texture is transparent in the center.
       scene.shadowMap.enabled = true;
-      renderAndExpect(unshadowedColor);
+      expect(await readShadowPixels()).toEqual(unshadowedColor);
 
-      // Move the camera into the shadowed area
-      scene.camera.moveRight(0.2);
+      const { canvas } = scene;
+      const originalSize = [canvas.width, canvas.height];
+      canvas.width = 64;
+      canvas.height = 64;
+      scene.shadowMap.size = 128;
+      try {
+        const shadowed = await readShadowPixels();
+        boxCutout.shadows = ShadowMode.DISABLED;
+        const lit = await readShadowPixels();
 
-      renderAndCall(function (rgba) {
-        expect(rgba).not.toEqual(backgroundColor);
-        expect(rgba).not.toEqual(unshadowedColor);
-      });
-
-      // Move the camera away from the shadow
-      scene.camera.moveRight(0.3);
-      renderAndExpect(unshadowedColor);
+        let shadedPixels = 0;
+        for (let offset = 0; offset < lit.length; offset += 4) {
+          if (shadowed[offset] < lit[offset]) {
+            shadedPixels++;
+          }
+        }
+        expect(shadedPixels).toBeGreaterThan(0);
+      } finally {
+        boxCutout.shadows = ShadowMode.ENABLED;
+        [canvas.width, canvas.height] = originalSize;
+      }
     });
 
-    it("primitive casts shadows onto another primitive", function () {
+    it("primitive casts shadows onto another primitive", async function () {
       primitiveBox.show = true;
       primitiveFloor.show = true;
       createCascadedShadowMap();
-      verifyShadows(primitiveBox, primitiveFloor);
+      await verifyShadows(primitiveBox, primitiveFloor);
     });
 
-    it("RTC primitive casts shadows onto another RTC primitive", function () {
+    it("RTC primitive casts shadows onto another RTC primitive", async function () {
       primitiveBoxRTC.show = true;
       primitiveFloorRTC.show = true;
       createCascadedShadowMap();
-      verifyShadows(primitiveBoxRTC, primitiveFloorRTC);
+      await verifyShadows(primitiveBoxRTC, primitiveFloorRTC);
     });
 
-    it("translucent primitive casts shadows onto another primitive", function () {
+    it("translucent primitive casts shadows onto another primitive", async function () {
       primitiveBoxTranslucent.show = true;
       primitiveFloor.show = true;
       createCascadedShadowMap();
-      verifyShadows(primitiveBoxTranslucent, primitiveFloor);
+      await verifyShadows(primitiveBoxTranslucent, primitiveFloor);
     });
 
-    it("Model casts shadow onto globe", function () {
+    it("Model casts shadow onto globe", async function () {
       box.show = true;
       scene.globe = new Globe();
       scene.camera.frustum._sseDenominator = 0.005;
       createCascadedShadowMap();
 
-      return loadGlobe().then(function () {
-        verifyShadows(box, scene.globe);
-      });
+      await loadGlobe();
+      await verifyShadows(box, scene.globe);
     });
 
     it("globe casts shadow onto globe", function () {
@@ -658,12 +669,12 @@ describe(
         });
       });
 
-      return loadGlobe().then(function () {
+      return loadGlobe().then(async function () {
         // Render without shadows
         scene.shadowMap.enabled = false;
 
         let unshadowedColor;
-        renderAndCall(function (rgba) {
+        await renderAndCall(function (rgba) {
           unshadowedColor = rgba;
           expect(rgba).not.toEqual(backgroundColor);
         });
@@ -671,18 +682,18 @@ describe(
         // Render with globe casting off
         scene.shadowMap.enabled = true;
         scene.globe.shadows = ShadowMode.DISABLED;
-        renderAndExpect(unshadowedColor);
+        await renderAndExpect(unshadowedColor);
 
         // Render with globe casting on
         scene.globe.shadows = ShadowMode.ENABLED;
-        renderAndCall(function (rgba) {
+        await renderAndCall(function (rgba) {
           expect(rgba).not.toEqual(backgroundColor);
           expect(rgba).not.toEqual(unshadowedColor);
         });
       });
     });
 
-    it("changes light direction", function () {
+    it("changes light direction", async function () {
       box.show = true;
       floor.show = true;
 
@@ -702,21 +713,21 @@ describe(
       });
 
       // Render with shadows
-      const shadowedColor = renderAndReadPixels();
+      const shadowedColor = await renderAndReadPixels();
 
       // Move the camera away from the shadow
       scene.camera.moveLeft(0.5);
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(rgba).not.toEqual(backgroundColor);
         expect(rgba).not.toEqual(shadowedColor);
       });
 
       // Change the light direction so the unshadowed area is now shadowed
       lightCamera.lookAt(center, new Cartesian3(0.1, 0.0, 1.0));
-      renderAndExpect(shadowedColor);
+      await renderAndExpect(shadowedColor);
     });
 
-    it("sun shadow map works", function () {
+    it("sun shadow map works", async function () {
       box.show = true;
       floor.show = true;
 
@@ -736,7 +747,7 @@ describe(
       scene.shadowMap.enabled = false;
 
       let unshadowedColor;
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         unshadowedColor = rgba;
         expect(rgba).not.toEqual(backgroundColor);
       }, startTime);
@@ -744,7 +755,7 @@ describe(
       // Render with shadows
       let shadowedColor;
       scene.shadowMap.enabled = true;
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         shadowedColor = rgba;
         expect(rgba).not.toEqual(backgroundColor);
         expect(rgba).not.toEqual(unshadowedColor);
@@ -757,7 +768,7 @@ describe(
       }, startTime);
 
       // Change the time so that the shadows are no longer pointing straight down
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(rgba).not.toEqual(backgroundColor);
         expect(rgba).not.toEqual(shadowedColor);
         expect(rgba).not.toEqual(unshadowedColor);
@@ -774,7 +785,7 @@ describe(
       scene.shadowMap = undefined;
     });
 
-    it("uses scene's light source", function () {
+    it("uses scene's light source", async function () {
       const originalLight = scene.light;
 
       box.show = true;
@@ -807,7 +818,7 @@ describe(
       scene.shadowMap.enabled = false;
 
       let unshadowedColor;
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         unshadowedColor = rgba;
         expect(rgba).not.toEqual(backgroundColor);
       });
@@ -815,7 +826,7 @@ describe(
       // Render with shadows
       scene.shadowMap.enabled = true;
       let shadowedColor;
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         shadowedColor = rgba;
         expect(rgba).not.toEqual(backgroundColor);
         expect(rgba).not.toEqual(unshadowedColor);
@@ -831,7 +842,7 @@ describe(
       scene.light = new DirectionalLight({
         direction: lightDirectionAngle,
       });
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(rgba).not.toEqual(backgroundColor);
         expect(rgba).not.toEqual(shadowedColor);
         expect(rgba).not.toEqual(unshadowedColor);
@@ -849,28 +860,28 @@ describe(
       scene.light = originalLight;
     });
 
-    it("single cascade shadow map", function () {
+    it("single cascade shadow map", async function () {
       box.show = true;
       floor.show = true;
       createSingleCascadeShadowMap();
-      verifyShadows(box, floor);
+      await verifyShadows(box, floor);
     });
 
-    it("directional shadow map", function () {
+    it("directional shadow map", async function () {
       box.show = true;
       floor.show = true;
       createShadowMapForDirectionalLight();
-      verifyShadows(box, floor);
+      await verifyShadows(box, floor);
     });
 
-    it("spot light shadow map", function () {
+    it("spot light shadow map", async function () {
       box.show = true;
       floor.show = true;
       createShadowMapForSpotLight();
-      verifyShadows(box, floor);
+      await verifyShadows(box, floor);
     });
 
-    it("point light shadows", function () {
+    it("point light shadows", async function () {
       boxPointLights.show = true;
 
       // Check that shadows are cast from all directions.
@@ -913,42 +924,38 @@ describe(
 
         // Render without shadows
         scene.shadowMap.enabled = false;
-        let unshadowedColor;
-        renderAndCall(function (rgba) {
-          unshadowedColor = rgba;
-          expect(rgba).not.toEqual(backgroundColor);
-        });
+        const unshadowedColor = await readShadowPixels();
+        const background = new Uint8Array(backgroundColor);
+        expect(unshadowedColor).not.toEqual(background);
 
-        // Render with shadows
         scene.shadowMap.enabled = true;
-        renderAndCall(function (rgba) {
-          expect(rgba).not.toEqual(backgroundColor);
-          expect(rgba).not.toEqual(unshadowedColor);
-        });
+        const shadowed = await readShadowPixels();
+        expect(shadowed).not.toEqual(background);
+        expect(shadowed).not.toEqual(unshadowedColor);
 
         // Check that setting a smaller radius works
         const radius = scene.shadowMap._pointLightRadius;
         scene.shadowMap._pointLightRadius = 3.0;
-        renderAndExpect(unshadowedColor);
+        expect(await readShadowPixels()).toEqual(unshadowedColor);
         scene.shadowMap._pointLightRadius = radius;
 
         // Move the camera away from the shadow
         scene.camera.moveRight(0.5);
-        renderAndExpect(unshadowedColor);
+        expect(await readShadowPixels()).toEqual(unshadowedColor);
       }
     });
 
-    it("changes size", function () {
+    it("changes size", async function () {
       box.show = true;
       floor.show = true;
       createCascadedShadowMap();
 
       // Render with shadows
-      const shadowedColor = renderAndReadPixels();
+      const shadowedColor = await renderAndReadPixels();
 
       // Change size
       scene.shadowMap.size = 256;
-      renderAndExpect(shadowedColor);
+      await renderAndExpect(shadowedColor);
 
       // Cascaded shadows combine four maps into one texture
       expect(scene.shadowMap._shadowMapTexture.width).toBe(512);
@@ -956,189 +963,126 @@ describe(
       expect(scene.shadowMap.size).toBe(256);
     });
 
-    it("enable debugCascadeColors", function () {
+    it("enable debugCascadeColors", async function () {
       box.show = true;
       floor.show = true;
       createCascadedShadowMap();
 
       // Render with shadows
       const startTime = new JulianDate(2457561.211806); // Sun pointing straight above
-      const shadowedColor = renderAndReadPixels();
+      const shadowedColor = await renderAndReadPixels();
 
       // Render cascade colors
       scene.shadowMap.debugCascadeColors = true;
       expect(scene.shadowMap.dirty).toBe(true);
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(rgba).not.toEqual(backgroundColor);
         expect(rgba).not.toEqual(shadowedColor);
       }, startTime);
     });
 
-    it("enable soft shadows", function () {
-      box.show = true;
-      floor.show = true;
-      createCascadedShadowMap();
+    it("enable soft shadows", async function () {
+      await withWebGPUCanvasSize(scene, 65, 65, async () => {
+        box.show = true;
+        floor.show = true;
+        box.shadows = ShadowMode.ENABLED;
+        floor.shadows = ShadowMode.ENABLED;
+        createCascadedShadowMap();
+        scene.shadowMap.size = 256;
+        const time = new JulianDate(2457561.211806);
 
-      // Render without shadows
-      scene.shadowMap.enabled = false;
-      const unshadowedColor = renderAndReadPixels();
+        scene.shadowMap.enabled = false;
+        const unshadowed = await renderAndReadPixels(time);
+        scene.shadowMap.enabled = true;
+        const hard = await renderAndReadPixels(time);
+        scene.shadowMap.softShadows = true;
+        const soft = await renderAndReadPixels(time);
 
-      // Render with shadows
-      scene.shadowMap.enabled = true;
-      expect(scene.shadowMap.dirty).toBe(true);
-      const shadowedColor = renderAndReadPixels();
-
-      // Render with soft shadows
-      scene.shadowMap.softShadows = true;
-      scene.shadowMap.size = 256; // Make resolution smaller to more easily verify soft edges
-      scene.camera.moveRight(0.25);
-      renderAndCall(function (rgba) {
-        expect(rgba).not.toEqual(backgroundColor);
-        expect(rgba).not.toEqual(unshadowedColor);
-        expect(rgba).not.toEqual(shadowedColor);
+        // An edge pixel should receive partial light when percentage-closer filtering is on.
+        const darkness = scene.shadowMap.darkness;
+        expect(
+          soft.some(
+            (channel, i) =>
+              i % 4 === 0 &&
+              channel !== hard[i] &&
+              channel > Math.round(unshadowed[i] * darkness) &&
+              channel < unshadowed[i],
+          ),
+        ).toBeTrue();
       });
     });
 
-    it("changes darkness", function () {
+    it("changes darkness", async function () {
       box.show = true;
       floor.show = true;
       createCascadedShadowMap();
 
       // Render without shadows
       scene.shadowMap.enabled = false;
-      const unshadowedColor = renderAndReadPixels();
+      const unshadowedColor = await renderAndReadPixels();
 
       // Render with shadows
       scene.shadowMap.enabled = true;
-      const shadowedColor = renderAndReadPixels();
+      const shadowedColor = await renderAndReadPixels();
 
       scene.shadowMap.darkness = 0.5;
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(rgba).not.toEqual(backgroundColor);
         expect(rgba).not.toEqual(unshadowedColor);
         expect(rgba).not.toEqual(shadowedColor);
       });
     });
 
-    it("disables shadow fading", function () {
-      box.show = true;
-      floor.show = true;
+    it("disables shadow fading", async function () {
+      await withWebGPUCanvasSize(scene, 65, 65, async () => {
+        box.show = true;
+        floor.show = true;
+        box.shadows = ShadowMode.ENABLED;
+        floor.shadows = ShadowMode.ENABLED;
+        createCascadedShadowMap();
 
-      const center = Cartesian3.fromRadians(longitude, latitude, height);
-      scene.camera.lookAt(
-        center,
-        new HeadingPitchRange(0.0, CesiumMath.toRadians(-70.0), 5.0),
-      );
+        const center = Cartesian3.fromRadians(longitude, latitude, height);
+        const lightCamera = scene.shadowMap._lightCamera;
+        lightCamera.lookAt(center, new Cartesian3(1.0, 0.0, 0.08));
+        const time = new JulianDate(2457561.211806);
 
-      // Create light camera pointing straight down
-      const lightCamera = new Camera(scene);
-      lightCamera.lookAt(center, new Cartesian3(0.0, 0.0, 1.0));
+        // Keep the grazing light's shadow inside the floor's footprint.
+        const originalMatrix = Matrix4.clone(box.modelMatrix);
+        box.modelMatrix = FixedFrameTransforms.eastNorthUpToFixedFrame(
+          Cartesian3.fromRadians(longitude, latitude, 0.27),
+        );
+        try {
+          const faded = await renderAndReadPixels(time);
+          expect(scene.shadowMap._darkness).toBeGreaterThan(
+            scene.shadowMap.darkness,
+          );
 
-      scene.shadowMap = new ShadowMap({
-        context: scene.context,
-        lightCamera: lightCamera,
-      });
-
-      // Render with light looking straight down
-      const shadowedColor = renderAndReadPixels();
-
-      // Move the light close to the horizon
-      lightCamera.lookAt(center, new Cartesian3(1.0, 0.0, 0.01));
-
-      // Render with faded shadows
-      const horizonShadowedColor = renderAndReadPixels();
-
-      // Render with unfaded shadows
-      scene.shadowMap.fadingEnabled = false;
-      renderAndCall(function (rgba) {
-        expect(horizonShadowedColor).not.toEqual(shadowedColor);
-        expect(rgba).not.toEqual(horizonShadowedColor);
+          scene.shadowMap.fadingEnabled = false;
+          const unfaded = await renderAndReadPixels(time);
+          expect(unfaded.some((channel, i) => channel < faded[i])).toBeTrue();
+        } finally {
+          box.modelMatrix = originalMatrix;
+        }
       });
     });
 
-    function depthFramebufferSupported(scene) {
-      const framebuffer = new Framebuffer({
-        context: scene.context,
-        depthStencilTexture: new Texture({
-          context: scene.context,
-          width: 1,
-          height: 1,
-          pixelFormat: PixelFormat.DEPTH_STENCIL,
-          pixelDatatype: PixelDatatype.UNSIGNED_INT_24_8,
-        }),
-      });
-
-      return framebuffer.status === WebGLConstants.FRAMEBUFFER_COMPLETE;
-    }
-
-    it("defaults to color texture if depth texture extension is not supported", function () {
-      box.show = true;
-      floor.show = true;
-
-      // Create a WebGL 1 scene
-      const sceneWithWebgl1 = createScene({
-        contextOptions: {
-          requestWebgl1: true,
-        },
-      });
-      const lightCamera = new Camera(scene);
-      sceneWithWebgl1.shadowMap = new ShadowMap({
-        context: sceneWithWebgl1.context,
-        lightCamera: lightCamera,
-      });
-
-      renderAndCall(
-        function (rgba) {
-          if (sceneWithWebgl1.context.depthTexture) {
-            if (depthFramebufferSupported(sceneWithWebgl1)) {
-              expect(sceneWithWebgl1.shadowMap._usesDepthTexture).toBe(true);
-              expect(
-                sceneWithWebgl1.shadowMap._shadowMapTexture.pixelFormat,
-              ).toEqual(PixelFormat.DEPTH_STENCIL);
-            } else {
-              // Depth texture extension is supported, but it fails to create create a depth-only FBO
-              expect(sceneWithWebgl1.shadowMap._usesDepthTexture).toBe(false);
-              expect(
-                sceneWithWebgl1.shadowMap._shadowMapTexture.pixelFormat,
-              ).toEqual(PixelFormat.RGBA);
-            }
-          }
-        },
-        undefined,
-        sceneWithWebgl1,
-      );
-
-      sceneWithWebgl1.shadowMap =
-        sceneWithWebgl1.shadowMap && sceneWithWebgl1.shadowMap.destroy();
-
-      // Disable extension
-      sceneWithWebgl1.context._depthTexture = false;
-
-      sceneWithWebgl1.shadowMap = new ShadowMap({
-        context: sceneWithWebgl1.context,
-        lightCamera: lightCamera,
-      });
-
-      renderAndCall(
-        function (rgba) {
-          expect(sceneWithWebgl1.shadowMap._usesDepthTexture).toBe(false);
-          expect(
-            sceneWithWebgl1.shadowMap._shadowMapTexture.pixelFormat,
-          ).toEqual(PixelFormat.RGBA);
-        },
-        undefined,
-        sceneWithWebgl1,
-      );
-
-      sceneWithWebgl1.destroyForSpecs();
-    });
-
-    it("does not render shadows when the camera is far away from any shadow receivers", function () {
+    it("uses a depth texture for the cascaded shadow map", async function () {
       box.show = true;
       floor.show = true;
       createCascadedShadowMap();
 
-      renderAndCall(function (rgba) {
+      await verifyShadows(box, floor);
+      expect(scene.shadowMap._shadowMapTexture.pixelFormat).toEqual(
+        PixelFormat.DEPTH_STENCIL,
+      );
+    });
+
+    it("does not render shadows when the camera is far away from any shadow receivers", async function () {
+      box.show = true;
+      floor.show = true;
+      createCascadedShadowMap();
+
+      await renderAndCall(function (rgba) {
         expect(scene.shadowMap.outOfView).toBe(false);
       });
 
@@ -1148,12 +1092,12 @@ describe(
         new HeadingPitchRange(0.0, CesiumMath.toRadians(-70.0), 5.0),
       );
 
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(scene.shadowMap.outOfView).toBe(true);
       });
     });
 
-    it("does not render shadows when the light direction is below the horizon", function () {
+    it("does not render shadows when the light direction is below the horizon", async function () {
       box.show = true;
       floor.show = true;
 
@@ -1172,64 +1116,62 @@ describe(
         lightCamera: lightCamera,
       });
 
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(scene.shadowMap.outOfView).toBe(false);
       });
 
       // Change light direction
       lightCamera.lookAt(center, new Cartesian3(0.0, 0.0, -1.0));
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(scene.shadowMap.outOfView).toBe(true);
       });
     });
 
-    it("enable debugShow for cascaded shadow map", function () {
-      createCascadedShadowMap();
+    async function verifyDebugOverlay(commandCount) {
+      const { canvas, shadowMap } = scene;
+      const originalSize = [canvas.width, canvas.height];
+      canvas.width = 64;
+      canvas.height = 64;
+      const pixel = { x: 56, y: 6, width: 1, height: 1 };
+      try {
+        const before = await readWebGPUScenePixels(scene, pixel);
+        shadowMap.debugShow = true;
+        await withWebGPUValidation(scene.context, () => scene.renderForSpecs());
+        const overlay = await readWebGPUScenePixels(scene, pixel);
+        expect(scene.frameState.commandList.length).toBe(commandCount);
+        expect(overlay).not.toEqual(before);
 
-      // Shadow overlay command, shadow volume outline, camera outline, four cascade outlines, four cascade planes
-      scene.shadowMap.debugShow = true;
-      scene.shadowMap.debugFreezeFrame = true;
-      renderAndCall(function (rgba) {
-        expect(scene.frameState.commandList.length).toBe(13);
-      });
-
-      scene.shadowMap.debugShow = false;
-      renderAndCall(function (rgba) {
+        shadowMap.debugShow = false;
+        expect(await readWebGPUScenePixels(scene, pixel)).toEqual(before);
         expect(scene.frameState.commandList.length).toBe(0);
-      });
+      } finally {
+        [canvas.width, canvas.height] = originalSize;
+      }
+    }
+
+    it("enable debugShow for cascaded shadow map", async function () {
+      createCascadedShadowMap();
+      scene.shadowMap.debugFreezeFrame = true;
+
+      // Shadow overlay, shadow volume, camera, and four pairs of cascade outlines and planes.
+      await verifyDebugOverlay(13);
     });
 
-    it("enable debugShow for fixed shadow map", function () {
+    it("enable debugShow for fixed shadow map", async function () {
       createShadowMapForDirectionalLight();
 
-      // Overlay command, shadow volume outline, shadow volume planes
-      scene.shadowMap.debugShow = true;
-      renderAndCall(function (rgba) {
-        expect(scene.frameState.commandList.length).toBe(3);
-      });
-
-      scene.shadowMap.debugShow = false;
-      renderAndCall(function (rgba) {
-        expect(scene.frameState.commandList.length).toBe(0);
-      });
+      // Overlay, shadow volume outline, and shadow volume planes.
+      await verifyDebugOverlay(3);
     });
 
-    it("enable debugShow for point light shadow map", function () {
+    it("enable debugShow for point light shadow map", async function () {
       createShadowMapForPointLight();
 
-      // Overlay command and shadow volume outline
-      scene.shadowMap.debugShow = true;
-      renderAndCall(function (rgba) {
-        expect(scene.frameState.commandList.length).toBe(2);
-      });
-
-      scene.shadowMap.debugShow = false;
-      renderAndCall(function (rgba) {
-        expect(scene.frameState.commandList.length).toBe(0);
-      });
+      // Overlay and shadow volume outline.
+      await verifyDebugOverlay(2);
     });
 
-    it("enable fitNearFar", function () {
+    it("enable fitNearFar", async function () {
       box.show = true;
       floor.show = true;
       createShadowMapForDirectionalLight();
@@ -1237,13 +1179,13 @@ describe(
 
       let shadowNearFit;
       let shadowFarFit;
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         shadowNearFit = scene.shadowMap._sceneCamera.frustum.near;
         shadowFarFit = scene.shadowMap._sceneCamera.frustum.far;
       });
 
       scene.shadowMap._fitNearFar = false;
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         const shadowNear = scene.shadowMap._sceneCamera.frustum.near;
         const shadowFar = scene.shadowMap._sceneCamera.frustum.far;
 
@@ -1264,7 +1206,7 @@ describe(
       expect(shadowMap._pointBias.normalOffset).toBe(false);
     });
 
-    it("set maximumDistance", function () {
+    it("set maximumDistance", async function () {
       box.show = true;
       floor.show = true;
       createCascadedShadowMap();
@@ -1272,74 +1214,57 @@ describe(
       // Render without shadows
       scene.shadowMap.enabled = false;
       let unshadowedColor;
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(rgba).not.toEqual(backgroundColor);
         unshadowedColor = rgba;
       });
 
       // Render with shadows
       scene.shadowMap.enabled = true;
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(rgba).not.toEqual(backgroundColor);
         expect(rgba).not.toEqual(unshadowedColor);
       });
 
       // Set a maximum distance where the shadows start to fade out
       scene.shadowMap.maximumDistance = 6.0;
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(rgba).not.toEqual(backgroundColor);
         expect(rgba).not.toEqual(unshadowedColor);
       });
 
       // Set a maximimum distance where the shadows are not visible
       scene.shadowMap.maximumDistance = 3.0;
-      renderAndExpect(unshadowedColor);
+      await renderAndExpect(unshadowedColor);
     });
 
-    it("shadows are disabled during the pick pass", function () {
+    it("picks the same model with shadow maps enabled and disabled", async function () {
       const spy = spyOn(Context.prototype, "draw").and.callThrough();
-
       boxTranslucent.show = true;
       floorTranslucent.show = true;
-
       createCascadedShadowMap();
 
-      // Render normally and expect every model shader program to be shadow related.
-      renderAndCall(function (rgba) {
-        const count = spy.calls.count();
-        for (let i = 0; i < count; ++i) {
-          const drawCommand = spy.calls.argsFor(i)[0];
-          const owner = drawCommand.owner;
-          if (defined(owner) && owner instanceof Model) {
-            expect(
-              drawCommand.shaderProgram._fragmentShaderText.indexOf(
-                "czm_shadow",
-              ) !== -1,
-            ).toBe(true);
-          }
-        }
-      });
+      scene.shadowMap.enabled = false;
+      await renderAndReadPixels();
+      const unshadowedPick = await scene.pickAsync(Cartesian2.ZERO);
+      expect(unshadowedPick).toBeDefined();
 
-      // Do the pick pass and expect every model shader program to not be shadow related. This also checks
-      // that there are no shadow cast commands.
+      scene.shadowMap.enabled = true;
       spy.calls.reset();
-      expect(scene).toPickAndCall(function (result) {
-        const count = spy.calls.count();
-        for (let i = 0; i < count; ++i) {
-          const drawCommand = spy.calls.argsFor(i)[0];
-          const owner = drawCommand.owner;
-          if (defined(owner) && owner instanceof Model) {
-            expect(
-              drawCommand.shaderProgram._fragmentShaderText.indexOf(
-                "czm_shadow",
-              ) !== -1,
-            ).toBe(false);
-          }
-        }
-      });
+      await renderAndReadPixels();
+      const isShadowCommand = (args) =>
+        /^(cast|receive).*shadow/i.test(
+          args[0].shaderProgram?.fragmentShaderEntryPoint,
+        );
+      expect(spy.calls.allArgs().some(isShadowCommand)).toBeTrue();
+
+      spy.calls.reset();
+      const shadowedPick = await scene.pickAsync(Cartesian2.ZERO);
+      expect(shadowedPick.primitive).toBe(unshadowedPick.primitive);
+      expect(spy.calls.allArgs().some(isShadowCommand)).toBeFalse();
     });
 
-    it("Model updates derived commands when the shadow map is dirty", function () {
+    it("Model updates derived commands when the shadow map is dirty", async function () {
       const spy1 = spyOn(
         ShadowMap,
         "createReceiveDerivedCommand",
@@ -1356,7 +1281,7 @@ describe(
       // Render without shadows
       scene.shadowMap.enabled = false;
       let unshadowedColor;
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         unshadowedColor = rgba;
         expect(rgba).not.toEqual(backgroundColor);
       });
@@ -1364,7 +1289,7 @@ describe(
       // Render with shadows
       scene.shadowMap.enabled = true;
       let shadowedColor;
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         shadowedColor = rgba;
         expect(rgba).not.toEqual(backgroundColor);
         expect(rgba).not.toEqual(unshadowedColor);
@@ -1384,7 +1309,7 @@ describe(
 
       // Show the floor and render. The receive shadows shader should now be up-to-date.
       floor.show = true;
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(rgba).not.toEqual(backgroundColor);
         expect(rgba).not.toEqual(unshadowedColor);
         expect(rgba).not.toEqual(shadowedColor);
@@ -1403,7 +1328,7 @@ describe(
       floor.show = false;
     });
 
-    it("does not receive shadows if fromLightSource is false", function () {
+    it("does not receive shadows if fromLightSource is false", async function () {
       box.show = true;
       floorTranslucent.show = true;
       createCascadedShadowMap();
@@ -1412,20 +1337,20 @@ describe(
       // Render without shadows
       scene.shadowMap.enabled = false;
       let unshadowedColor;
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         unshadowedColor = rgba;
         expect(rgba).not.toEqual(backgroundColor);
       });
 
       // Render with shadows
       scene.shadowMap.enabled = true;
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(rgba).not.toEqual(backgroundColor);
         expect(rgba).toEqual(unshadowedColor);
       });
     });
 
-    it("tweaking shadow bias parameters works", function () {
+    it("tweaking shadow bias parameters works", async function () {
       box.show = true;
       floor.show = true;
       createCascadedShadowMap();
@@ -1433,7 +1358,7 @@ describe(
       // Render without shadows
       scene.shadowMap.enabled = false;
       let unshadowedColor;
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         unshadowedColor = rgba;
         expect(rgba).not.toEqual(backgroundColor);
       });
@@ -1441,7 +1366,7 @@ describe(
       // Render with shadows
       scene.shadowMap.enabled = true;
       let shadowedColor;
-      renderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         shadowedColor = rgba;
         expect(rgba).not.toEqual(backgroundColor);
         expect(rgba).not.toEqual(unshadowedColor);
@@ -1453,14 +1378,14 @@ describe(
       scene.shadowMap._primitiveBias.normalShadingSmooth = 0.4;
       scene.shadowMap.debugCreateRenderStates();
       scene.shadowMap.dirty = true;
-      renderAndExpect(shadowedColor);
+      await renderAndExpect(shadowedColor);
 
       scene.shadowMap._primitiveBias.normalOffset = false;
       scene.shadowMap._primitiveBias.normalShading = false;
       scene.shadowMap._primitiveBias.polygonOffset = false;
       scene.shadowMap.debugCreateRenderStates();
       scene.shadowMap.dirty = true;
-      renderAndExpect(shadowedColor);
+      await renderAndExpect(shadowedColor);
     });
 
     it("destroys", function () {

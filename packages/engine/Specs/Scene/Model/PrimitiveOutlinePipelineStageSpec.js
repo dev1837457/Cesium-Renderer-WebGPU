@@ -8,7 +8,10 @@ import {
   Resource,
   ResourceCache,
 } from "../../../index.js";
-import createScene from "../../../../../Specs/createScene.js";
+import createCanvas from "../../../../../Specs/createCanvas.js";
+import { createWebGPUScene } from "../../../../../Specs/createScene.js";
+import { readWebGPUScenePixels } from "../../../../../Specs/webgpu.js";
+import loadAndZoomToModelAsync from "./loadAndZoomToModelAsync.js";
 import ShaderBuilderTester from "../../../../../Specs/ShaderBuilderTester.js";
 import waitForLoaderProcess from "../../../../../Specs/waitForLoaderProcess.js";
 
@@ -22,12 +25,12 @@ describe(
     const gltfLoaders = [];
     const resources = [];
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene({ canvas: createCanvas(64, 64) });
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     function cleanup(resourcesArray) {
@@ -41,6 +44,7 @@ describe(
     }
 
     afterEach(function () {
+      scene.primitives.removeAll();
       cleanup(resources);
       cleanup(gltfLoaders);
       ResourceCache.clearForSpecs();
@@ -77,6 +81,36 @@ describe(
         attributeIndex: 1,
       };
     }
+
+    it("draws the outline color on the model edges", async function () {
+      const model = await loadAndZoomToModelAsync(
+        { gltf: boxWithPrimitiveOutline, outlineColor: Color.RED },
+        scene,
+      );
+      const outlined = await readWebGPUScenePixels(scene);
+      model.showOutline = false;
+      const plain = await readWebGPUScenePixels(scene);
+
+      let coloredEdges = 0;
+      let unchangedFaces = 0;
+      for (let offset = 0; offset < outlined.length; offset += 4) {
+        if (
+          outlined[offset] > plain[offset] &&
+          outlined[offset + 1] < plain[offset + 1]
+        ) {
+          coloredEdges++;
+        }
+        if (
+          plain[offset] > 0 &&
+          plain[offset] === outlined[offset] &&
+          plain[offset + 1] === outlined[offset + 1]
+        ) {
+          unchangedFaces++;
+        }
+      }
+      expect(coloredEdges).toBeGreaterThan(0);
+      expect(unchangedFaces).toBeGreaterThan(coloredEdges);
+    });
 
     it("Processes model with CESIUM_primitive_outline extension", function () {
       return loadGltf(boxWithPrimitiveOutline).then(function (gltfLoader) {

@@ -2,7 +2,7 @@
 
 import * as Cesium from "cesium";
 
-const viewer = new Cesium.Viewer("cesiumContainer", {
+const viewer = await Cesium.Viewer.create("cesiumContainer", {
   infoBox: false,
   selectionIndicator: false,
   shadows: true,
@@ -27,8 +27,12 @@ const entity = viewer.entities.add({
   },
 });
 
+const clampedPosition = Cesium.Cartesian3.fromRadians(longitude, latitude);
 const point = viewer.entities.add({
-  position: new Cesium.CallbackProperty(updatePosition, false),
+  position: new Cesium.CallbackPositionProperty(
+    (time, result) => Cesium.Cartesian3.clone(clampedPosition, result),
+    false,
+  ),
   point: {
     pixelSize: 10,
     color: Cesium.Color.YELLOW,
@@ -48,29 +52,38 @@ const point = viewer.entities.add({
 const objectsToExclude = [point];
 const cartographic = new Cesium.Cartographic();
 
-function updatePosition(time, result) {
-  const offset = (time.secondsOfDay % duration) / duration;
-  cartographic.longitude = longitude - range + offset * range * 2.0;
-  cartographic.latitude = latitude;
-
-  let height;
-  if (scene.sampleHeightSupported) {
-    height = scene.sampleHeight(cartographic, objectsToExclude);
+let sampling = false;
+scene.postRender.addEventListener(async (scene, time) => {
+  if (sampling) {
+    return;
   }
+  sampling = true;
+  try {
+    const offset = (time.secondsOfDay % duration) / duration;
+    cartographic.longitude = longitude - range + offset * range * 2.0;
+    cartographic.latitude = latitude;
 
-  if (Cesium.defined(height)) {
-    cartographic.height = height;
-    point.label.text = `${Math.abs(height).toFixed(2).toString()} m`;
-    point.label.show = true;
-  } else {
-    cartographic.height = 0.0;
-    point.label.show = false;
+    let height;
+    if (scene.sampleHeightSupported) {
+      height = await scene.sampleHeight(cartographic, objectsToExclude);
+    }
+
+    if (Cesium.defined(height)) {
+      cartographic.height = height;
+      point.label.text = `${Math.abs(height).toFixed(2).toString()} m`;
+      point.label.show = true;
+    } else {
+      cartographic.height = 0.0;
+      point.label.show = false;
+    }
+
+    Cesium.Cartographic.toCartesian(
+      cartographic,
+      Cesium.Ellipsoid.WGS84,
+      clampedPosition,
+    );
+  } finally {
+    sampling = false;
   }
-
-  return Cesium.Cartographic.toCartesian(
-    cartographic,
-    Cesium.Ellipsoid.WGS84,
-    result,
-  );
-}
+});
 viewer.trackedEntity = entity;

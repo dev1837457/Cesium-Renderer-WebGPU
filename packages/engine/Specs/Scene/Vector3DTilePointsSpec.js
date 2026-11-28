@@ -174,8 +174,10 @@ describe(
           );
           return allPrimitivesReady(points);
         })
-        .then(function () {
-          expect(scene).toRender([255, 255, 255, 255]);
+        .then(async function () {
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
         });
     });
 
@@ -223,18 +225,20 @@ describe(
           scene.camera.lookAt(position, new Cartesian3(0.0, 0.0, 50.0));
           return allPrimitivesReady(points);
         })
-        .then(function () {
+        .then(async function () {
           for (let i = 0; i < cartoPositions.length; ++i) {
             const position = ellipsoid.cartographicToCartesian(
               cartoPositions[i],
             );
             scene.camera.lookAt(position, new Cartesian3(0.0, 0.0, 50.0));
-            expect(scene).toRenderAndCall(function (rgba) {
-              expect(rgba[0]).toBeGreaterThan(0);
-              expect(rgba[0]).toEqual(rgba[1]);
-              expect(rgba[0]).toEqual(rgba[2]);
-              expect(rgba[3]).toEqual(255);
-            });
+            await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+              function (rgba) {
+                expect(rgba[0]).toBeGreaterThan(0);
+                expect(rgba[0]).toEqual(rgba[1]);
+                expect(rgba[0]).toEqual(rgba[2]);
+                expect(rgba[3]).toEqual(255);
+              },
+            );
           }
         });
     });
@@ -282,10 +286,12 @@ describe(
           batchTable.update(mockTileset, scene.frameState);
           return allPrimitivesReady(points);
         })
-        .then(function () {
-          expect(scene).toPickAndCall(function (result) {
-            expect(result).toBe(features[0]);
-          });
+        .then(async function () {
+          await expectAsync(Promise.resolve(scene)).toPickAndCall(
+            function (result) {
+              expect(result).toBe(features[0]);
+            },
+          );
           scene.frameState.passes.pick = false;
 
           mockTileset.getFeature = getFeature;
@@ -413,17 +419,19 @@ describe(
           scene.camera.lookAt(position, new Cartesian3(0.0, 0.0, 50.0));
           return allPrimitivesReady(points);
         })
-        .then(function () {
+        .then(async function () {
           let position;
           for (let i = 0; i < cartoPositions.length; ++i) {
             position = ellipsoid.cartographicToCartesian(cartoPositions[i]);
             scene.camera.lookAt(position, new Cartesian3(0.0, 0.0, 50.0));
-            expect(scene).toRenderAndCall(function (rgba) {
-              expect(rgba[0]).toBeGreaterThan(0);
-              expect(rgba[1]).toBeGreaterThan(0);
-              expect(rgba[2]).toEqual(0);
-              expect(rgba[3]).toEqual(255);
-            });
+            await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+              function (rgba) {
+                expect(rgba[0]).toBeGreaterThan(0);
+                expect(rgba[1]).toBeGreaterThan(0);
+                expect(rgba[2]).toEqual(0);
+                expect(rgba[3]).toEqual(255);
+              },
+            );
           }
         });
     });
@@ -623,7 +631,7 @@ describe(
         return billboard.ready;
       });
 
-      expect(scene).toRender([0, 0, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
       expect(billboard.heightReference).toEqual(heightReference);
     });
 
@@ -686,7 +694,7 @@ describe(
         return label.ready;
       });
 
-      expect(scene).toRender([0, 0, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
       expect(label.heightReference).toEqual(heightReference);
     });
 
@@ -738,24 +746,28 @@ describe(
       for (let i = 0; i < cartoPositions.length; ++i) {
         position = ellipsoid.cartographicToCartesian(cartoPositions[i]);
         scene.camera.lookAt(position, new Cartesian3(0.0, 0.0, 50.0));
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba[0]).toBeGreaterThan(0);
-          expect(rgba[1]).toBeGreaterThan(0);
-          expect(rgba[2]).toEqual(0);
-          expect(rgba[3]).toEqual(255);
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba[0]).toBeGreaterThan(0);
+            expect(rgba[1]).toBeGreaterThan(0);
+            expect(rgba[2]).toEqual(0);
+            expect(rgba[3]).toEqual(255);
+          },
+        );
       }
 
       points.applyDebugSettings(false);
       for (let i = 0; i < cartoPositions.length; ++i) {
         position = ellipsoid.cartographicToCartesian(cartoPositions[i]);
         scene.camera.lookAt(position, new Cartesian3(0.0, 0.0, 50.0));
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba[0]).toBeGreaterThan(0);
-          expect(rgba[0]).toEqual(rgba[1]);
-          expect(rgba[0]).toEqual(rgba[2]);
-          expect(rgba[3]).toEqual(255);
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba[0]).toBeGreaterThan(0);
+            expect(rgba[0]).toEqual(rgba[1]);
+            expect(rgba[0]).toEqual(rgba[2]);
+            expect(rgba[3]).toEqual(255);
+          },
+        );
       }
     });
 

@@ -1,6 +1,8 @@
 import {
   BoundingSphere,
   Cartesian3,
+  Cartesian4,
+  Matrix4,
   ComponentDatatype,
   Ellipsoid,
   Geometry,
@@ -10,15 +12,14 @@ import {
   defined,
 } from "@cesium/core";
 import FeatureDetection from "../Core/FeatureDetection.js";
+import Buffer from "../Renderer/Buffer.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import VertexArray from "../Renderer/VertexArray.js";
-import DepthPlaneFS from "../Shaders/DepthPlaneFS.js";
-import DepthPlaneVS from "../Shaders/DepthPlaneVS.js";
+import depthPlaneShader from "../Shaders/WebGPU/DepthPlane.js";
 import SceneMode from "./SceneMode.js";
 
 /**
@@ -118,6 +119,34 @@ function computeDepthQuad(ellipsoid, frameState) {
   return depthQuadScratch;
 }
 
+const depthPlaneUniforms = new Float32Array(64);
+
+function bindDepthPlane(pipeline, command, context) {
+  const { uniformState } = context;
+  const values = depthPlaneUniforms;
+  Matrix4.pack(uniformState.modelView, values, 0);
+  Matrix4.pack(uniformState.projection, values, 16);
+  Matrix4.pack(uniformState.inverseModelView, values, 32);
+  Cartesian3.pack(command.owner._inverseRadii, values, 48);
+  values[51] = uniformState.orthographicIn3D ? 1 : 0;
+  Cartesian4.pack(uniformState.viewportCartesian4, values, 52);
+  values[53] = context.drawingBufferHeight - values[53] - values[55];
+  Cartesian4.pack(uniformState.frustumPlanes, values, 56);
+  values[60] = uniformState.currentFrustum.x;
+  values[61] = uniformState.farDepthFromNearPlusOne;
+  values[62] = uniformState.oneOverLog2FarDepthFromNearPlusOne;
+  values[63] = command.owner._useLogDepth ? 1 : 0;
+
+  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
+  context.destroyAfterFrame(buffer);
+  return [
+    context.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: { buffer: buffer._getBuffer() } }],
+    }),
+  ];
+}
+
 DepthPlane.prototype.update = function (frameState) {
   this._mode = frameState.mode;
   if (frameState.mode !== SceneMode.SCENE3D) {
@@ -134,7 +163,8 @@ DepthPlane.prototype.update = function (frameState) {
     radii.z + this._ellipsoidOffset,
   );
 
-  const useLogDepth = frameState.useLogDepth;
+  this._useLogDepth = frameState.useLogDepth;
+  this._inverseRadii = ellipsoid.oneOverRadii;
 
   if (!defined(this._command)) {
     this._rs = RenderState.fromCache({
@@ -164,28 +194,15 @@ DepthPlane.prototype.update = function (frameState) {
     });
   }
 
-  if (!defined(this._sp) || this._useLogDepth !== useLogDepth) {
-    this._useLogDepth = useLogDepth;
-
-    const vs = new ShaderSource({
-      sources: [DepthPlaneVS],
-    });
-    const fs = new ShaderSource({
-      sources: [DepthPlaneFS],
-    });
-    if (useLogDepth) {
-      fs.defines.push("LOG_DEPTH");
-      vs.defines.push("LOG_DEPTH");
-    }
-
-    this._sp = ShaderProgram.replaceCache({
-      shaderProgram: this._sp,
-      context: context,
-      vertexShaderSource: vs,
-      fragmentShaderSource: fs,
-      attributeLocations: {
-        position: 0,
-      },
+  if (!defined(this._sp)) {
+    this._sp = ShaderProgram.fromCache({
+      context,
+      vertexShaderSource: depthPlaneShader,
+      fragmentShaderSource: depthPlaneShader,
+      vertexShaderEntryPoint: "vertex",
+      fragmentShaderEntryPoint: "fragment",
+      bindingKey: "depth-plane",
+      getBindGroups: bindDepthPlane,
     });
 
     this._command.shaderProgram = this._sp;

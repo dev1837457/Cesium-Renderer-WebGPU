@@ -1,12 +1,14 @@
 import {
   Cartesian3,
+  Color,
   FixedFrameTransforms,
   HeadingPitchRange,
   HeadingPitchRoll,
 } from "@cesium/core";
-import { PostProcessStageLibrary } from "../../index.js";
+import { PostProcessStageLibrary, RenderState } from "../../index.js";
 import createCanvas from "../../../../Specs/createCanvas.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import { readWebGPUScenePixels } from "../../../../Specs/webgpu.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 import ViewportPrimitive from "../../../../Specs/ViewportPrimitive.js";
 import loadAndZoomToModelAsync from "./Model/loadAndZoomToModelAsync.js";
@@ -20,8 +22,8 @@ describe(
     let scene;
     let originalBloomBrightness;
 
-    beforeAll(function () {
-      scene = createScene({
+    beforeAll(async function () {
+      scene = await createWebGPUScene({
         canvas: createCanvas(3, 3),
       });
 
@@ -30,10 +32,13 @@ describe(
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     afterEach(function () {
+      if (scene === undefined) {
+        return;
+      }
       scene.postProcessStages.removeAll();
       scene.primitives.removeAll();
 
@@ -45,14 +50,11 @@ describe(
       scene.renderForSpecs();
     });
 
-    it("black and white", function () {
-      const fs =
-        "void main() { \n" +
-        "    out_FragColor = vec4(1.0, 0.0, 0.0, 1.0); \n" +
-        "} \n";
+    it("black and white", async function () {
+      const fs = `@fragment fn main() -> @location(0) vec4f { return vec4f(1.0, 0.0, 0.0, 1.0); }`;
       scene.primitives.add(new ViewportPrimitive(fs));
 
-      expect(scene).toRenderAndCall(function (rgba) {
+      await readWebGPUScenePixels(scene).then(function (rgba) {
         for (let i = 0; i < 3; ++i) {
           for (let j = 0; j < 3; ++j) {
             const k = i * 4 * 3 + 4 * j;
@@ -68,7 +70,7 @@ describe(
         PostProcessStageLibrary.createBlackAndWhiteStage(),
       );
       scene.renderForSpecs();
-      expect(scene).toRenderAndCall(function (rgba) {
+      await readWebGPUScenePixels(scene).then(function (rgba) {
         expect(rgba[0]).toBeGreaterThan(0);
         expect(rgba[1]).toEqual(rgba[0]);
         expect(rgba[2]).toEqual(rgba[0]);
@@ -86,13 +88,13 @@ describe(
       });
     });
 
-    it("per-feature black and white", function () {
+    it("per-feature black and white", async function () {
       return loadAndZoomToModelAsync(
         {
           url: boxTexturedUrl,
         },
         scene,
-      ).then(function (model) {
+      ).then(async function (model) {
         const stage = scene.postProcessStages.add(
           PostProcessStageLibrary.createBlackAndWhiteStage(),
         );
@@ -101,9 +103,9 @@ describe(
         return pollToPromise(function () {
           scene.renderForSpecs();
           return stage.ready;
-        }).then(function () {
+        }).then(async function () {
           let color;
-          expect(scene).toRenderAndCall(function (rgba) {
+          await readWebGPUScenePixels(scene).then(function (rgba) {
             color = rgba;
             expect(rgba[1]).toEqual(rgba[0]);
             expect(rgba[2]).toEqual(rgba[0]);
@@ -111,24 +113,21 @@ describe(
           });
 
           stage.selected = [model];
-          expect(scene).toRenderAndCall(function (rgba) {
+          await readWebGPUScenePixels(scene).then(function (rgba) {
             expect(rgba).not.toEqual(color);
           });
         });
       });
     });
 
-    it("brightness", function () {
-      const fs =
-        "void main() { \n" +
-        "    out_FragColor = vec4(vec3(0.25), 1.0); \n" +
-        "} \n";
+    it("brightness", async function () {
+      const fs = `@fragment fn main() -> @location(0) vec4f { return vec4f(vec3f(0.25), 1.0); }`;
       scene.primitives.add(new ViewportPrimitive(fs));
 
       let red;
       let green;
       let blue;
-      expect(scene).toRenderAndCall(function (rgba) {
+      await readWebGPUScenePixels(scene).then(function (rgba) {
         for (let i = 0; i < 3; ++i) {
           for (let j = 0; j < 3; ++j) {
             const k = i * 4 * 3 + 4 * j;
@@ -148,7 +147,7 @@ describe(
         PostProcessStageLibrary.createBrightnessStage(),
       );
       scene.renderForSpecs();
-      expect(scene).toRenderAndCall(function (rgba) {
+      await readWebGPUScenePixels(scene).then(function (rgba) {
         expect(rgba[0]).not.toEqual(red);
         expect(rgba[1]).not.toEqual(green);
         expect(rgba[2]).not.toEqual(blue);
@@ -166,14 +165,11 @@ describe(
       });
     });
 
-    it("night vision", function () {
-      const fs =
-        "void main() { \n" +
-        "    out_FragColor = vec4(1.0, 0.0, 0.0, 1.0); \n" +
-        "} \n";
+    it("night vision", async function () {
+      const fs = `@fragment fn main() -> @location(0) vec4f { return vec4f(1.0, 0.0, 0.0, 1.0); }`;
       scene.primitives.add(new ViewportPrimitive(fs));
 
-      expect(scene).toRenderAndCall(function (rgba) {
+      await readWebGPUScenePixels(scene).then(function (rgba) {
         for (let i = 0; i < 3; ++i) {
           for (let j = 0; j < 3; ++j) {
             const k = i * 4 * 3 + 4 * j;
@@ -189,7 +185,7 @@ describe(
         PostProcessStageLibrary.createNightVisionStage(),
       );
       scene.renderForSpecs();
-      expect(scene).toRenderAndCall(function (rgba) {
+      await readWebGPUScenePixels(scene).then(function (rgba) {
         for (let i = 0; i < 3; ++i) {
           for (let j = 0; j < 3; ++j) {
             const k = i * 4 * 3 + 4 * j;
@@ -202,18 +198,15 @@ describe(
       });
     });
 
-    it("depth view", function () {
+    it("depth view", async function () {
       if (!scene.context.depthTexture) {
         return;
       }
 
-      const fs =
-        "void main() { \n" +
-        "    out_FragColor = vec4(1.0, 0.0, 0.0, 1.0); \n" +
-        "} \n";
+      const fs = `@fragment fn main() -> @location(0) vec4f { return vec4f(1.0, 0.0, 0.0, 1.0); }`;
       scene.primitives.add(new ViewportPrimitive(fs));
 
-      expect(scene).toRenderAndCall(function (rgba) {
+      await readWebGPUScenePixels(scene).then(function (rgba) {
         for (let i = 0; i < 3; ++i) {
           for (let j = 0; j < 3; ++j) {
             const k = i * 4 * 3 + 4 * j;
@@ -229,7 +222,7 @@ describe(
         PostProcessStageLibrary.createDepthViewStage(),
       );
       scene.renderForSpecs();
-      expect(scene).toRenderAndCall(function (rgba) {
+      await readWebGPUScenePixels(scene).then(function (rgba) {
         for (let i = 0; i < 3; ++i) {
           for (let j = 0; j < 3; ++j) {
             const k = i * 4 * 3 + 4 * j;
@@ -242,14 +235,41 @@ describe(
       });
     });
 
-    it("blur", function () {
-      const fs =
-        "void main() { \n" +
-        "    out_FragColor = all(equal(floor(gl_FragCoord.xy), vec2(1.0, 1.0))) ? vec4(1.0, 0.0, 0.0, 1.0) : vec4(0.0, 0.0, 1.0, 1.0); \n" +
-        "} \n";
+    it("draws a silhouette at a depth discontinuity", async function () {
+      const shader = `
+        struct Surface {
+          @location(0) color: vec4f,
+          @builtin(frag_depth) depth: f32,
+        }
+        @fragment fn main(@builtin(position) position: vec4f) -> Surface {
+          return Surface(vec4f(1.0, 0.0, 0.0, 1.0), select(0.75, 0.25, position.x < 1.0));
+        }
+      `;
+      const renderState = RenderState.fromCache({
+        depthTest: { enabled: true },
+        depthMask: true,
+      });
+      scene.primitives.add(new ViewportPrimitive(shader, renderState));
+      const stage = PostProcessStageLibrary.createSilhouetteStage();
+      stage.uniforms.color = Color.LIME;
+      scene.postProcessStages.add(stage);
+
+      const pixels = await readWebGPUScenePixels(scene);
+      expect(pixels.slice(4, 8)).toEqual(new Uint8Array([0, 255, 0, 255]));
+      expect(pixels.slice(8, 12)).toEqual(new Uint8Array([255, 0, 0, 255]));
+    });
+
+    it("blur", async function () {
+      const fs = `
+        @fragment fn main(@builtin(position) position: vec4f) -> @location(0) vec4f {
+          if (all(floor(position.xy) == vec2f(1.0))) {
+            return vec4f(1.0, 0.0, 0.0, 1.0);
+          }
+          return vec4f(0.0, 0.0, 1.0, 1.0);
+        }`;
       scene.primitives.add(new ViewportPrimitive(fs));
 
-      expect(scene).toRenderAndCall(function (rgba) {
+      await readWebGPUScenePixels(scene).then(function (rgba) {
         for (let i = 0; i < 3; ++i) {
           for (let j = 0; j < 3; ++j) {
             if (i === 1 && j === 1) {
@@ -271,7 +291,7 @@ describe(
 
       scene.postProcessStages.add(PostProcessStageLibrary.createBlurStage());
       scene.renderForSpecs();
-      expect(scene).toRenderAndCall(function (rgba) {
+      await readWebGPUScenePixels(scene).then(function (rgba) {
         expect(rgba[16]).toBeGreaterThan(0);
         expect(rgba[17]).toEqual(0);
         expect(rgba[18]).toBeGreaterThan(0);
@@ -294,7 +314,7 @@ describe(
       expect(blur.uniforms.stepSize).toEqual(2.0);
     });
 
-    it("depth of field", function () {
+    it("depth of field", async function () {
       if (!scene.context.depthTexture) {
         return;
       }
@@ -313,7 +333,7 @@ describe(
           modelMatrix: modelMatrix,
         },
         scene,
-      ).then(function () {
+      ).then(async function () {
         // The range is chosen carefully here. If it's too small and log depth
         // is off, the model may clip out of view. If it is too large, the
         // background will be visible in the 3x3 canvas and the color checks
@@ -322,7 +342,7 @@ describe(
 
         // Render without depth of field
         let originalColor;
-        expect(scene).toRenderAndCall(function (rgba) {
+        await readWebGPUScenePixels(scene).then(function (rgba) {
           originalColor = rgba;
           for (let i = 0; i < rgba.length; i += 4) {
             expect(rgba[i]).toBeGreaterThan(0);
@@ -337,7 +357,7 @@ describe(
           PostProcessStageLibrary.createDepthOfFieldStage(),
         );
         scene.renderForSpecs();
-        expect(scene).toRenderAndCall(function (rgba) {
+        await readWebGPUScenePixels(scene).then(function (rgba) {
           expect(rgba).not.toEqual(originalColor);
           for (let i = 0; i < rgba.length; i += 4) {
             expect(rgba[i]).toBeGreaterThan(0);
@@ -367,7 +387,7 @@ describe(
       expect(dof.uniforms.stepSize).toEqual(2.0);
     });
 
-    it("ambient occlusion", function () {
+    it("ambient occlusion", async function () {
       if (!scene.context.depthTexture) {
         return;
       }
@@ -375,7 +395,7 @@ describe(
       scene.postProcessStages.ambientOcclusion.enabled = true;
       scene.postProcessStages.ambientOcclusion.uniforms.ambientOcclusionOnly = true;
       scene.renderForSpecs();
-      expect(scene).toRenderAndCall(function (rgba) {
+      await readWebGPUScenePixels(scene).then(function (rgba) {
         for (let i = 0; i < rgba.length; i += 4) {
           expect(rgba[i]).toEqual(255);
           expect(rgba[i + 1]).toEqual(255);
@@ -410,56 +430,39 @@ describe(
       expect(ao.uniforms.stepCount).toEqual(33);
     });
 
-    it("bloom", function () {
+    it("bloom", async function () {
       const origin = Cartesian3.fromDegrees(-123.0744619, 44.0503706, 100.0);
       const modelMatrix = FixedFrameTransforms.headingPitchRollToFixedFrame(
         origin,
         new HeadingPitchRoll(),
       );
-
-      return loadAndZoomToModelAsync(
+      await loadAndZoomToModelAsync(
         {
           url: boxTexturedUrl,
-          // Ensure the texture loads every time
           incrementallyLoadTextures: false,
           modelMatrix: modelMatrix,
         },
         scene,
-      ).then(function () {
-        // The range is chosen carefully here. If it's too small and log depth
-        // is off, the model may clip out of view. If it is too large, the
-        // background will be visible in the 3x3 canvas and the color checks
-        // below will fail.
-        scene.camera.lookAt(origin, new HeadingPitchRange(0.0, 0.0, 1.5));
+      );
 
-        // Render without bloom
-        let originalColor;
-        expect(scene).toRenderAndCall(function (rgba) {
-          originalColor = rgba;
-          for (let i = 0; i < rgba.length; i += 4) {
-            expect(rgba[i]).toBeGreaterThan(0);
-            expect(rgba[i + 1]).toBeGreaterThan(0);
-            expect(rgba[i + 2]).toBeGreaterThan(0);
-            expect(rgba[i + 3]).toEqual(255);
-          }
-        });
+      // Keep the model in view across all nine pixels.
+      scene.camera.lookAt(origin, new HeadingPitchRange(0.0, 0.0, 1.5));
+      const originalColor = await readWebGPUScenePixels(scene);
+      const bloom = scene.postProcessStages.bloom;
+      bloom.enabled = true;
+      bloom.uniforms.brightness = 0.5;
+      scene.renderForSpecs();
+      const withBloom = await readWebGPUScenePixels(scene);
 
-        // Render with bloom and compare
-        const bloom = scene.postProcessStages.bloom;
-        bloom.enabled = true;
-        // increase the brightness to make the difference more noticeable
-        bloom.uniforms.brightness = 0.5;
-        scene.renderForSpecs();
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual(originalColor);
-          for (let i = 0; i < rgba.length; i += 4) {
-            expect(rgba[i]).toBeGreaterThan(0);
-            expect(rgba[i + 1]).toBeGreaterThan(0);
-            expect(rgba[i + 2]).toBeGreaterThan(0);
-            expect(rgba[i + 3]).toEqual(255);
-          }
-        });
-      });
+      expect(withBloom).not.toEqual(originalColor);
+      for (const pixels of [originalColor, withBloom]) {
+        for (let i = 0; i < pixels.length; i += 4) {
+          expect(pixels[i]).toBeGreaterThan(0);
+          expect(pixels[i + 1]).toBeGreaterThan(0);
+          expect(pixels[i + 2]).toBeGreaterThan(0);
+          expect(pixels[i + 3]).toEqual(255);
+        }
+      }
     });
 
     it("bloom uniforms", function () {

@@ -161,13 +161,13 @@ let activeShapePoints = [];
 let activeShape;
 let floatingPoint;
 const handler = new Cesium.ScreenSpaceEventHandler(viewer.canvas);
-handler.setInputAction(function (event) {
+handler.setInputAction(async function (event) {
   // We use `viewer.scene.globe.pick here instead of `viewer.camera.pickEllipsoid` so that
   // we get the correct point when mousing over terrain.
   const ray = viewer.camera.getPickRay(event.position);
   const earthPosition = scene.globe.show
     ? scene.globe.pick(ray, scene)
-    : scene.pickPosition(event.position);
+    : await scene.pickPosition(event.position);
 
   // `earthPosition` will be undefined if our mouse is not over the globe.
   if (Cesium.defined(earthPosition)) {
@@ -183,12 +183,12 @@ handler.setInputAction(function (event) {
   }
 }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
-handler.setInputAction(function (event) {
+handler.setInputAction(async function (event) {
   if (Cesium.defined(floatingPoint)) {
     const ray = viewer.camera.getPickRay(event.endPosition);
     const newPosition = scene.globe.show
       ? scene.globe.pick(ray, scene)
-      : viewer.scene.pickPosition(event.endPosition);
+      : await viewer.scene.pickPosition(event.endPosition);
     if (Cesium.defined(newPosition)) {
       floatingPoint.position.setValue(newPosition);
       activeShapePoints.pop();

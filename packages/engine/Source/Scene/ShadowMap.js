@@ -21,7 +21,6 @@ import {
   PixelFormat,
   Quaternion,
   SphereOutlineGeometry,
-  WebGLConstants,
   clone,
   combine,
   defined,
@@ -45,7 +44,9 @@ import CullFace from "./CullFace.js";
 import DebugCameraPrimitive from "./DebugCameraPrimitive.js";
 import PerInstanceColorAppearance from "./PerInstanceColorAppearance.js";
 import Primitive from "./Primitive.js";
-import ShadowMapShader from "./ShadowMapShader.js";
+import debugShadowDepth from "../Shaders/WebGPU/DebugShadowDepth.js";
+import debugShadowPoint from "../Shaders/WebGPU/DebugShadowPoint.js";
+import ShadowMapShaderProgram from "./ShadowMapShaderProgram.js";
 
 /**
  * <div class="notice">
@@ -262,12 +263,6 @@ function ShadowMap(options) {
   this._debugCascadeFrustums = new Array(this._numberOfCascades);
   this._debugShadowViewCommand = undefined;
 
-  this._usesDepthTexture = context.depthTexture;
-
-  if (this._isPointLight) {
-    this._usesDepthTexture = false;
-  }
-
   // Create render states for shadow casters
   this._primitiveRenderState = undefined;
   this._terrainRenderState = undefined;
@@ -328,8 +323,8 @@ function createRenderState(colorMask, bias) {
 }
 
 function createRenderStates(shadowMap) {
-  // Enable the color mask if the shadow map is backed by a color texture, e.g. when depth textures aren't supported
-  const colorMask = !shadowMap._usesDepthTexture;
+  // Point lights store radial distance in a packed color cube map.
+  const colorMask = shadowMap._isPointLight;
   shadowMap._primitiveRenderState = createRenderState(
     colorMask,
     shadowMap._primitiveBias,
@@ -515,42 +510,6 @@ function destroyFramebuffer(shadowMap) {
     shadowMap._colorAttachment && shadowMap._colorAttachment.destroy();
 }
 
-function createFramebufferColor(shadowMap, context) {
-  const depthRenderbuffer = new Renderbuffer({
-    context: context,
-    width: shadowMap._textureSize.x,
-    height: shadowMap._textureSize.y,
-    format: RenderbufferFormat.DEPTH_COMPONENT16,
-  });
-
-  const colorTexture = new Texture({
-    context: context,
-    width: shadowMap._textureSize.x,
-    height: shadowMap._textureSize.y,
-    pixelFormat: PixelFormat.RGBA,
-    pixelDatatype: PixelDatatype.UNSIGNED_BYTE,
-    sampler: Sampler.NEAREST,
-  });
-
-  const framebuffer = new Framebuffer({
-    context: context,
-    depthRenderbuffer: depthRenderbuffer,
-    colorTextures: [colorTexture],
-    destroyAttachments: false,
-  });
-
-  const length = shadowMap._passes.length;
-  for (let i = 0; i < length; ++i) {
-    const pass = shadowMap._passes[i];
-    pass.framebuffer = framebuffer;
-    pass.passState.framebuffer = framebuffer;
-  }
-
-  shadowMap._shadowMapTexture = colorTexture;
-  shadowMap._depthAttachment = depthRenderbuffer;
-  shadowMap._colorAttachment = colorTexture;
-}
-
 function createFramebufferDepth(shadowMap, context) {
   const depthStencilTexture = new Texture({
     context: context,
@@ -624,24 +583,8 @@ function createFramebufferCube(shadowMap, context) {
 function createFramebuffer(shadowMap, context) {
   if (shadowMap._isPointLight) {
     createFramebufferCube(shadowMap, context);
-  } else if (shadowMap._usesDepthTexture) {
-    createFramebufferDepth(shadowMap, context);
   } else {
-    createFramebufferColor(shadowMap, context);
-  }
-}
-
-function checkFramebuffer(shadowMap, context) {
-  // Attempt to make an FBO with only a depth texture. If it fails, fallback to a color texture.
-  if (
-    shadowMap._usesDepthTexture &&
-    shadowMap._passes[0].framebuffer.status !==
-      WebGLConstants.FRAMEBUFFER_COMPLETE
-  ) {
-    shadowMap._usesDepthTexture = false;
-    createRenderStates(shadowMap);
-    destroyFramebuffer(shadowMap);
-    createFramebuffer(shadowMap, context);
+    createFramebufferDepth(shadowMap, context);
   }
 }
 
@@ -652,7 +595,6 @@ function updateFramebuffer(shadowMap, context) {
   ) {
     destroyFramebuffer(shadowMap);
     createFramebuffer(shadowMap, context);
-    checkFramebuffer(shadowMap, context);
     clearFramebuffer(shadowMap, context);
   }
 }
@@ -760,86 +702,14 @@ function resize(shadowMap, size) {
 const scratchViewport = new BoundingRectangle();
 
 function createDebugShadowViewCommand(shadowMap, context) {
-  let fs;
-  if (shadowMap._isPointLight) {
-    fs =
-      "uniform samplerCube shadowMap_textureCube; \n" +
-      "in vec2 v_textureCoordinates; \n" +
-      "void main() \n" +
-      "{ \n" +
-      "    vec2 uv = v_textureCoordinates; \n" +
-      "    vec3 dir; \n" +
-      " \n" +
-      "    if (uv.y < 0.5) \n" +
-      "    { \n" +
-      "        if (uv.x < 0.333) \n" +
-      "        { \n" +
-      "            dir.x = -1.0; \n" +
-      "            dir.y = uv.x * 6.0 - 1.0; \n" +
-      "            dir.z = uv.y * 4.0 - 1.0; \n" +
-      "        } \n" +
-      "        else if (uv.x < 0.666) \n" +
-      "        { \n" +
-      "            dir.y = -1.0; \n" +
-      "            dir.x = uv.x * 6.0 - 3.0; \n" +
-      "            dir.z = uv.y * 4.0 - 1.0; \n" +
-      "        } \n" +
-      "        else \n" +
-      "        { \n" +
-      "            dir.z = -1.0; \n" +
-      "            dir.x = uv.x * 6.0 - 5.0; \n" +
-      "            dir.y = uv.y * 4.0 - 1.0; \n" +
-      "        } \n" +
-      "    } \n" +
-      "    else \n" +
-      "    { \n" +
-      "        if (uv.x < 0.333) \n" +
-      "        { \n" +
-      "            dir.x = 1.0; \n" +
-      "            dir.y = uv.x * 6.0 - 1.0; \n" +
-      "            dir.z = uv.y * 4.0 - 3.0; \n" +
-      "        } \n" +
-      "        else if (uv.x < 0.666) \n" +
-      "        { \n" +
-      "            dir.y = 1.0; \n" +
-      "            dir.x = uv.x * 6.0 - 3.0; \n" +
-      "            dir.z = uv.y * 4.0 - 3.0; \n" +
-      "        } \n" +
-      "        else \n" +
-      "        { \n" +
-      "            dir.z = 1.0; \n" +
-      "            dir.x = uv.x * 6.0 - 5.0; \n" +
-      "            dir.y = uv.y * 4.0 - 3.0; \n" +
-      "        } \n" +
-      "    } \n" +
-      " \n" +
-      "    float shadow = czm_unpackDepth(czm_textureCube(shadowMap_textureCube, dir)); \n" +
-      "    out_FragColor = vec4(vec3(shadow), 1.0); \n" +
-      "} \n";
-  } else {
-    fs =
-      `${
-        "uniform sampler2D shadowMap_texture; \n" +
-        "in vec2 v_textureCoordinates; \n" +
-        "void main() \n" +
-        "{ \n"
-      }${
-        shadowMap._usesDepthTexture
-          ? "    float shadow = texture(shadowMap_texture, v_textureCoordinates).r; \n"
-          : "    float shadow = czm_unpackDepth(texture(shadowMap_texture, v_textureCoordinates)); \n"
-      }    out_FragColor = vec4(vec3(shadow), 1.0); \n` + `} \n`;
-  }
-
-  const drawCommand = context.createViewportQuadCommand(fs, {
-    uniformMap: {
-      shadowMap_texture: function () {
-        return shadowMap._shadowMapTexture;
-      },
-      shadowMap_textureCube: function () {
-        return shadowMap._shadowMapTexture;
-      },
+  const pointLight = shadowMap._isPointLight;
+  const drawCommand = context.createViewportQuadCommand(
+    pointLight ? debugShadowPoint : debugShadowDepth,
+    {
+      uniformMap: { shadowTexture: () => shadowMap._shadowMapTexture },
+      textureBindings: [{ texture: "shadowTexture", sampler: pointLight }],
     },
-  });
+  );
   drawCommand.pass = Pass.OVERLAY;
   return drawCommand;
 }
@@ -849,7 +719,10 @@ function updateDebugShadowViewCommand(shadowMap, frameState) {
   const context = frameState.context;
   const screenWidth = frameState.context.drawingBufferWidth;
   const screenHeight = frameState.context.drawingBufferHeight;
-  const size = Math.min(screenWidth, screenHeight) * 0.3;
+  const size = Math.max(
+    1,
+    Math.floor(Math.min(screenWidth, screenHeight) * 0.3),
+  );
 
   const viewport = scratchViewport;
   viewport.x = screenWidth - size;
@@ -1634,6 +1507,8 @@ function combineUniforms(shadowMap, uniforms, isTerrain) {
       : shadowMap._primitiveBias;
 
   const mapUniforms = {
+    shadowMap_source: () => shadowMap,
+    shadowMap_isTerrain: () => isTerrain,
     shadowMap_texture: function () {
       return shadowMap._shadowMapTexture;
     },
@@ -1692,7 +1567,6 @@ function createCastDerivedCommand(
   shadowMap,
   shadowsDirty,
   command,
-  context,
   oldShaderId,
   result,
 ) {
@@ -1717,51 +1591,13 @@ function createCastDerivedCommand(
     const shaderProgram = command.shaderProgram;
 
     const isTerrain = command.pass === Pass.GLOBE;
-    const isOpaque = command.pass !== Pass.TRANSLUCENT;
     const isPointLight = shadowMap._isPointLight;
-    const usesDepthTexture = shadowMap._usesDepthTexture;
-
-    const vertexShaderSource = shaderProgram.vertexShaderSource;
-    const fragmentShaderSource = shaderProgram.fragmentShaderSource;
-
-    const hasClipping =
-      isOpaque &&
-      ShadowMapShader.hasClippingForShadowCast(fragmentShaderSource);
-
-    const keyword = ShadowMapShader.getShadowCastShaderKeyword(
-      isPointLight,
-      isTerrain,
-      usesDepthTexture,
-      isOpaque,
-      hasClipping,
-    );
-    castShader = context.shaderCache.getDerivedShaderProgram(
+    castShader = ShadowMapShaderProgram.getShadowCaster(
       shaderProgram,
-      keyword,
+      shadowMap,
     );
-    if (!defined(castShader)) {
-      const castVS = ShadowMapShader.createShadowCastVertexShader(
-        vertexShaderSource,
-        isPointLight,
-        isTerrain,
-      );
-      const castFS = ShadowMapShader.createShadowCastFragmentShader(
-        fragmentShaderSource,
-        isPointLight,
-        usesDepthTexture,
-        isOpaque,
-        hasClipping,
-      );
-
-      castShader = context.shaderCache.createDerivedShaderProgram(
-        shaderProgram,
-        keyword,
-        {
-          vertexShaderSource: castVS,
-          fragmentShaderSource: castFS,
-          attributeLocations: shaderProgram._attributeLocations,
-        },
-      );
+    if (castShader === undefined) {
+      return undefined;
     }
 
     castRenderState = shadowMap._primitiveRenderState;
@@ -1794,7 +1630,6 @@ ShadowMap.createReceiveDerivedCommand = function (
   lightShadowMaps,
   command,
   shadowsDirty,
-  context,
   result,
 ) {
   if (!defined(result)) {
@@ -1803,15 +1638,7 @@ ShadowMap.createReceiveDerivedCommand = function (
 
   const lightShadowMapsEnabled = lightShadowMaps.length > 0;
   const shaderProgram = command.shaderProgram;
-  const vertexShaderSource = shaderProgram.vertexShaderSource;
-  const fragmentShaderSource = shaderProgram.fragmentShaderSource;
   const isTerrain = command.pass === Pass.GLOBE;
-
-  let hasTerrainNormal = false;
-  if (isTerrain) {
-    hasTerrainNormal =
-      command.owner.data.renderedMesh.encoding.hasVertexNormals;
-  }
 
   if (command.receiveShadows && lightShadowMapsEnabled) {
     // Only generate a receiveCommand if there is a shadow map originating from a light source.
@@ -1842,41 +1669,10 @@ ShadowMap.createReceiveDerivedCommand = function (
       shadowsDirty ||
       castShadowsDirty
     ) {
-      const keyword = ShadowMapShader.getShadowReceiveShaderKeyword(
-        lightShadowMaps[0],
-        command.castShadows,
-        isTerrain,
-        hasTerrainNormal,
-      );
-      receiveShader = context.shaderCache.getDerivedShaderProgram(
+      receiveShader = ShadowMapShaderProgram.getShadowReceiver(
         shaderProgram,
-        keyword,
+        lightShadowMaps[0],
       );
-      if (!defined(receiveShader)) {
-        const receiveVS = ShadowMapShader.createShadowReceiveVertexShader(
-          vertexShaderSource,
-          isTerrain,
-          hasTerrainNormal,
-        );
-        const receiveFS = ShadowMapShader.createShadowReceiveFragmentShader(
-          fragmentShaderSource,
-          lightShadowMaps[0],
-          command.castShadows,
-          isTerrain,
-          hasTerrainNormal,
-        );
-
-        receiveShader = context.shaderCache.createDerivedShaderProgram(
-          shaderProgram,
-          keyword,
-          {
-            vertexShaderSource: receiveVS,
-            fragmentShaderSource: receiveFS,
-            attributeLocations: shaderProgram._attributeLocations,
-          },
-        );
-      }
-
       receiveUniformMap = combineUniforms(
         lightShadowMaps[0],
         command.uniformMap,
@@ -1897,7 +1693,6 @@ ShadowMap.createCastDerivedCommand = function (
   shadowMaps,
   command,
   shadowsDirty,
-  context,
   result,
 ) {
   if (!defined(result)) {
@@ -1920,7 +1715,6 @@ ShadowMap.createCastDerivedCommand = function (
         shadowMaps[i],
         shadowsDirty,
         command,
-        context,
         oldShaderId,
         castCommands[i],
       );

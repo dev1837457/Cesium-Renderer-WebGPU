@@ -94,8 +94,8 @@ function parseUncompressed(header, result) {
     result[i] = level;
     const levelBuffer = header.levels[i].levelData;
 
-    const width = header.pixelWidth >> i;
-    const height = header.pixelHeight >> i;
+    const width = Math.max(1, header.pixelWidth >> i);
+    const height = Math.max(1, header.pixelHeight >> i);
     const faceLength =
       width * height * PixelFormat.componentsLength(internalFormat);
 
@@ -159,8 +159,13 @@ function transcodeCompressed(
   const dfd = header.dataFormatDescriptor[0];
   const BasisFormat = transcoderModule.transcoder_texture_format;
 
-  // Determine target format based on platform support
-  if (dfd.colorModel === colorModelETC1S) {
+  // WebGPU compressed base dimensions must be whole compression blocks.
+  const useUncompressed =
+    supportedTargetFormats.rgba && (width % 4 !== 0 || height % 4 !== 0);
+  if (useUncompressed) {
+    internalFormat = PixelFormat.RGBA;
+    transcoderFormat = BasisFormat.cTFRGBA32;
+  } else if (dfd.colorModel === colorModelETC1S) {
     if (supportedTargetFormats.etc) {
       internalFormat = hasAlpha
         ? PixelFormat.RGBA8_ETC2_EAC
@@ -189,7 +194,12 @@ function transcodeCompressed(
     } else if (supportedTargetFormats.bc7) {
       internalFormat = PixelFormat.RGBA_BC7;
       transcoderFormat = BasisFormat.cTFBC7_RGBA;
+    } else if (supportedTargetFormats.rgba) {
+      internalFormat = PixelFormat.RGBA;
+      transcoderFormat = BasisFormat.cTFRGBA32;
     } else {
+      ktx2File.close();
+      ktx2File.delete();
       throw new RuntimeError(
         "No transcoding format target available for ETC1S compressed ktx2.",
       );
@@ -223,7 +233,12 @@ function transcodeCompressed(
       transcoderFormat = hasAlpha
         ? BasisFormat.cTFPVRTC1_4_RGBA
         : BasisFormat.cTFPVRTC1_4_RGB;
+    } else if (supportedTargetFormats.rgba) {
+      internalFormat = PixelFormat.RGBA;
+      transcoderFormat = BasisFormat.cTFRGBA32;
     } else {
+      ktx2File.close();
+      ktx2File.delete();
       throw new RuntimeError(
         "No transcoding format target available for UASTC compressed ktx2.",
       );
@@ -239,8 +254,8 @@ function transcodeCompressed(
   for (let i = 0; i < header.levels.length; ++i) {
     const level = {};
     result[i] = level;
-    width = header.pixelWidth >> i;
-    height = header.pixelHeight >> i;
+    width = Math.max(1, header.pixelWidth >> i);
+    height = Math.max(1, header.pixelHeight >> i);
 
     // Since supercompressed cubemaps are unsupported, this function
     // does not iterate over KTX2 faces and assumes faceCount = 1.
@@ -264,7 +279,9 @@ function transcodeCompressed(
       -1, // channel1
     );
 
-    if (!defined(transcoded)) {
+    if (!transcoded) {
+      ktx2File.close();
+      ktx2File.delete();
       throw new RuntimeError("transcodeImage() failed.");
     }
 

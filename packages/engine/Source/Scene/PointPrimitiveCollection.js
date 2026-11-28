@@ -1,6 +1,7 @@
 import {
   AttributeCompression,
   BoundingSphere,
+  Cartesian3,
   Color,
   ComponentDatatype,
   DeveloperError,
@@ -13,16 +14,16 @@ import {
   defined,
   destroyObject,
 } from "@cesium/core";
+import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
+import shaderMath from "../Shaders/WebGPU/ShaderMath.js";
+import Buffer from "../Renderer/Buffer.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
-import ContextLimits from "../Renderer/ContextLimits.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import VertexArrayFacade from "../Renderer/VertexArrayFacade.js";
-import PointPrimitiveCollectionFS from "../Shaders/PointPrimitiveCollectionFS.js";
-import PointPrimitiveCollectionVS from "../Shaders/PointPrimitiveCollectionVS.js";
+import PointPrimitiveCollectionShader from "../Shaders/WebGPU/PointPrimitiveCollection.js";
 import BlendingState from "./BlendingState.js";
 import BlendOption from "./BlendOption.js";
 import PointPrimitive from "./PointPrimitive.js";
@@ -107,18 +108,6 @@ function PointPrimitiveCollection(options) {
   this._pointPrimitivesToUpdateIndex = 0;
   this._pointPrimitivesRemoved = false;
   this._createVertexArray = false;
-
-  this._shaderScaleByDistance = false;
-  this._compiledShaderScaleByDistance = false;
-
-  this._shaderTranslucencyByDistance = false;
-  this._compiledShaderTranslucencyByDistance = false;
-
-  this._shaderDistanceDisplayCondition = false;
-  this._compiledShaderDistanceDisplayCondition = false;
-
-  this._shaderDisableDepthDistance = false;
-  this._compiledShaderDisableDepthDistance = false;
 
   this._propertiesChanged = new Uint32Array(NUMBER_OF_PROPERTIES);
 
@@ -213,13 +202,6 @@ function PointPrimitiveCollection(options) {
     BufferUsage.STATIC_DRAW, // TRANSLUCENCY_BY_DISTANCE_INDEX
     BufferUsage.STATIC_DRAW, // DISTANCE_DISPLAY_CONDITION_INDEX
   ];
-
-  const that = this;
-  this._uniforms = {
-    u_maxTotalPointSize: function () {
-      return that._maxTotalPointSize;
-    },
-  };
 }
 
 Object.defineProperties(PointPrimitiveCollection.prototype, {
@@ -452,6 +434,51 @@ PointPrimitiveCollection.prototype.computeNewBuffersUsage = function () {
   return usageChanged;
 };
 
+function createPointBindings(pipeline, command, context) {
+  const state = context.uniformState;
+  const values = new Float32Array(52);
+  Matrix4.pack(state.projection, values, 0);
+  Matrix4.pack(state.modelViewRelativeToEye, values, 16);
+  Cartesian3.pack(state.encodedCameraPositionMCHigh, values, 32);
+  Cartesian3.pack(state.encodedCameraPositionMCLow, values, 36);
+  values[40] = state.viewport.width;
+  values[41] = state.viewport.height;
+  values[42] = state.pixelRatio;
+  values[43] = state.splitPosition;
+  values[44] = state.minimumDisableDepthTestDistance;
+  values[45] =
+    state.frameState.mode === SceneMode.SCENE2D ? state.eyeHeight2D.y : -1;
+  values[46] = state.currentFrustum.x;
+  values[47] = state.farDepthFromNearPlusOne;
+  values[48] = state.oneOverLog2FarDepthFromNearPlusOne;
+  values[49] = state.frameState.useLogDepth ? 1 : 0;
+  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
+  context.destroyAfterFrame(buffer);
+  return [
+    context.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: { buffer: buffer._getBuffer() } }],
+    }),
+  ];
+}
+
+function createPointShader(context, shaderProgram, fragmentShaderEntryPoint) {
+  const source = `${shaderMath}\n${PointPrimitiveCollectionShader}\n${weightedTranslucency}`;
+  return ShaderProgram.replaceCache({
+    context,
+    shaderProgram,
+    vertexShaderSource: source,
+    fragmentShaderSource: source,
+    vertexShaderEntryPoint: "vertex",
+    fragmentShaderEntryPoint,
+    pickFragmentEntryPoint: "pick",
+    oitFragmentEntryPoint:
+      fragmentShaderEntryPoint === "translucent" ? "oitTranslucent" : "oit",
+    bindingKey: "pointPrimitiveCollection",
+    getBindGroups: createPointBindings,
+  });
+}
+
 function createVAF(context, numberOfPointPrimitives, buffersUsage) {
   return new VertexArrayFacade(
     context,
@@ -463,7 +490,7 @@ function createVAF(context, numberOfPointPrimitives, buffersUsage) {
         usage: buffersUsage[POSITION_INDEX],
       },
       {
-        index: attributeLocations.positionLowAndShow,
+        index: attributeLocations.positionLowAndOutline,
         componentsPerAttribute: 4,
         componentDatatype: ComponentDatatype.FLOAT,
         usage: buffersUsage[POSITION_INDEX],
@@ -495,7 +522,8 @@ function createVAF(context, numberOfPointPrimitives, buffersUsage) {
       },
     ],
     numberOfPointPrimitives,
-  ); // 1 vertex per pointPrimitive
+    true,
+  );
 }
 
 ///////////////////////////////////////////////////////////////////////////
@@ -591,12 +619,6 @@ function writeCompressedAttrib1(
     nearValue = translucency.nearValue;
     far = translucency.far;
     farValue = translucency.farValue;
-
-    if (nearValue !== 1.0 || farValue !== 1.0) {
-      // translucency by distance calculation in shader need not be enabled
-      // until a pointPrimitive with near and far !== 1.0 is found
-      pointPrimitiveCollection._shaderTranslucencyByDistance = true;
-    }
   }
 
   let show = pointPrimitive.show && pointPrimitive.clusterShow;
@@ -641,12 +663,6 @@ function writeScaleByDistance(
     nearValue = scale.nearValue;
     far = scale.far;
     farValue = scale.farValue;
-
-    if (nearValue !== 1.0 || farValue !== 1.0) {
-      // scale by distance calculation in shader need not be enabled
-      // until a pointPrimitive with near and far !== 1.0 is found
-      pointPrimitiveCollection._shaderScaleByDistance = true;
-    }
   }
 
   writer(i, near, nearValue, far, farValue);
@@ -674,17 +690,12 @@ function writeDistanceDisplayConditionAndDepthDisableAndSplitDirection(
 
     near *= near;
     far *= far;
-
-    pointPrimitiveCollection._shaderDistanceDisplayCondition = true;
   }
 
   let disableDepthTestDistance = pointPrimitive.disableDepthTestDistance;
   disableDepthTestDistance *= disableDepthTestDistance;
-  if (disableDepthTestDistance > 0.0) {
-    pointPrimitiveCollection._shaderDisableDepthDistance = true;
-    if (disableDepthTestDistance === Number.POSITIVE_INFINITY) {
-      disableDepthTestDistance = -1.0;
-    }
+  if (disableDepthTestDistance === Number.POSITIVE_INFINITY) {
+    disableDepthTestDistance = -1.0;
   }
 
   let direction = 0.0;
@@ -848,8 +859,6 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
   if (!this.show) {
     return;
   }
-
-  this._maxTotalPointSize = ContextLimits.maximumAliasedPointSize;
 
   updateMode(this, frameState);
 
@@ -1034,96 +1043,18 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
     }
   }
 
-  this._shaderDisableDepthDistance =
-    this._shaderDisableDepthDistance ||
-    frameState.minimumDisableDepthTestDistance !== 0.0;
-  let vs;
-  let fs;
-
-  if (
-    blendOptionChanged ||
-    (this._shaderScaleByDistance && !this._compiledShaderScaleByDistance) ||
-    (this._shaderTranslucencyByDistance &&
-      !this._compiledShaderTranslucencyByDistance) ||
-    (this._shaderDistanceDisplayCondition &&
-      !this._compiledShaderDistanceDisplayCondition) ||
-    this._shaderDisableDepthDistance !==
-      this._compiledShaderDisableDepthDistance
-  ) {
-    vs = new ShaderSource({
-      sources: [PointPrimitiveCollectionVS],
-    });
-    if (this._shaderScaleByDistance) {
-      vs.defines.push("EYE_DISTANCE_SCALING");
-    }
-    if (this._shaderTranslucencyByDistance) {
-      vs.defines.push("EYE_DISTANCE_TRANSLUCENCY");
-    }
-    if (this._shaderDistanceDisplayCondition) {
-      vs.defines.push("DISTANCE_DISPLAY_CONDITION");
-    }
-    if (this._shaderDisableDepthDistance) {
-      vs.defines.push("DISABLE_DEPTH_DISTANCE");
-    }
-
-    if (this._blendOption === BlendOption.OPAQUE_AND_TRANSLUCENT) {
-      fs = new ShaderSource({
-        defines: ["OPAQUE"],
-        sources: [PointPrimitiveCollectionFS],
-      });
-      this._sp = ShaderProgram.replaceCache({
-        context: context,
-        shaderProgram: this._sp,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: attributeLocations,
-      });
-
-      fs = new ShaderSource({
-        defines: ["TRANSLUCENT"],
-        sources: [PointPrimitiveCollectionFS],
-      });
-      this._spTranslucent = ShaderProgram.replaceCache({
-        context: context,
-        shaderProgram: this._spTranslucent,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: attributeLocations,
-      });
-    }
-
-    if (this._blendOption === BlendOption.OPAQUE) {
-      fs = new ShaderSource({
-        sources: [PointPrimitiveCollectionFS],
-      });
-      this._sp = ShaderProgram.replaceCache({
-        context: context,
-        shaderProgram: this._sp,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: attributeLocations,
-      });
-    }
-
-    if (this._blendOption === BlendOption.TRANSLUCENT) {
-      fs = new ShaderSource({
-        sources: [PointPrimitiveCollectionFS],
-      });
-      this._spTranslucent = ShaderProgram.replaceCache({
-        context: context,
-        shaderProgram: this._spTranslucent,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: attributeLocations,
-      });
-    }
-
-    this._compiledShaderScaleByDistance = this._shaderScaleByDistance;
-    this._compiledShaderTranslucencyByDistance =
-      this._shaderTranslucencyByDistance;
-    this._compiledShaderDistanceDisplayCondition =
-      this._shaderDistanceDisplayCondition;
-    this._compiledShaderDisableDepthDistance = this._shaderDisableDepthDistance;
+  if (blendOptionChanged) {
+    const mixed = this._blendOption === BlendOption.OPAQUE_AND_TRANSLUCENT;
+    this._sp = this._rsOpaque
+      ? createPointShader(context, this._sp, mixed ? "opaque" : "fragment")
+      : this._sp?.destroy();
+    this._spTranslucent = this._rsTranslucent
+      ? createPointShader(
+          context,
+          this._spTranslucent,
+          mixed ? "translucent" : "fragment",
+        )
+      : this._spTranslucent?.destroy();
   }
 
   let va;
@@ -1153,7 +1084,9 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
         command = colorList[j] = new DrawCommand();
       }
 
-      command.primitiveType = PrimitiveType.POINTS;
+      command.primitiveType = PrimitiveType.TRIANGLES;
+      command.count = 6;
+      command.instanceCount = pointPrimitivesLength;
       command.pass =
         opaqueCommand || !opaqueAndTranslucent ? Pass.OPAQUE : Pass.TRANSLUCENT;
       command.owner = this;
@@ -1162,13 +1095,12 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
       command.boundingVolume = boundingVolume;
       command.modelMatrix = modelMatrix;
       command.shaderProgram = opaqueCommand ? this._sp : this._spTranslucent;
-      command.uniformMap = this._uniforms;
       command.vertexArray = va[index].va;
       command.renderState = opaqueCommand
         ? this._rsOpaque
         : this._rsTranslucent;
       command.debugShowBoundingVolume = this.debugShowBoundingVolume;
-      command.pickId = "v_pickColor";
+      command.pickId = "pick";
 
       commandList.push(command);
     }

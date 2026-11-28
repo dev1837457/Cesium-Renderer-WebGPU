@@ -7,7 +7,7 @@ import {
 } from "@cesium/core";
 import { pickModel, Model, SceneMode } from "../../../index.js";
 import loadAndZoomToModelAsync from "./loadAndZoomToModelAsync.js";
-import createScene from "../../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../../Specs/createScene.js";
 
 describe("Scene/Model/pickModel", function () {
   const boxTexturedGltfUrl =
@@ -30,12 +30,12 @@ describe("Scene/Model/pickModel", function () {
     "./Data/Models/glTF-2.0/BoxInterleaved/glTF/BoxInterleaved.gltf";
 
   let scene;
-  beforeAll(function () {
-    scene = createScene();
+  beforeAll(async function () {
+    scene = await createWebGPUScene();
   });
 
   afterAll(function () {
-    scene.destroyForSpecs();
+    scene?.destroyForSpecs();
   });
 
   afterEach(function () {
@@ -57,7 +57,6 @@ describe("Scene/Model/pickModel", function () {
   it("throws without frameState", async function () {
     const model = await Model.fromGltfAsync({
       url: boxTexturedGltfUrl,
-      enablePick: !scene.frameState.context.webgl2,
     });
     const ray = new Ray();
     expect(() => pickModel(model, ray)).toThrowDeveloperError();
@@ -66,7 +65,6 @@ describe("Scene/Model/pickModel", function () {
   it("returns undefined if model is not ready", async function () {
     const model = await Model.fromGltfAsync({
       url: boxTexturedGltfUrl,
-      enablePick: !scene.frameState.context.webgl2,
     });
     const ray = new Ray();
     expect(pickModel(model, ray, scene.frameState)).toBeUndefined();
@@ -76,7 +74,6 @@ describe("Scene/Model/pickModel", function () {
     const model = await loadAndZoomToModelAsync(
       {
         url: boxTexturedGltfUrl,
-        enablePick: !scene.frameState.context.webgl2,
       },
       scene,
     );
@@ -88,7 +85,6 @@ describe("Scene/Model/pickModel", function () {
     const model = await loadAndZoomToModelAsync(
       {
         url: boxTexturedGltfUrl,
-        enablePick: !scene.frameState.context.webgl2,
       },
       scene,
     );
@@ -106,41 +102,32 @@ describe("Scene/Model/pickModel", function () {
     );
   });
 
-  it("returns position of intersection between ray and model surface with enablePick in WebGL 1", async function () {
-    const sceneWithWebgl1 = createScene({
-      contextOptions: {
-        requestWebgl1: true,
-      },
-    });
-
+  it("returns position of intersection between ray and model surface using the retained CPU mesh", async function () {
     const model = await loadAndZoomToModelAsync(
       {
         url: boxTexturedGltfUrl,
         enablePick: true,
       },
-      sceneWithWebgl1,
+      scene,
     );
-    const ray = sceneWithWebgl1.camera.getPickRay(
+    const ray = scene.camera.getPickRay(
       new Cartesian2(
-        sceneWithWebgl1.drawingBufferWidth / 2.0,
-        sceneWithWebgl1.drawingBufferHeight / 2.0,
+        scene.drawingBufferWidth / 2.0,
+        scene.drawingBufferHeight / 2.0,
       ),
     );
 
     const expected = new Cartesian3(0.5, 0, 0.5);
-    expect(pickModel(model, ray, sceneWithWebgl1.frameState)).toEqualEpsilon(
+    expect(pickModel(model, ray, scene.frameState)).toEqualEpsilon(
       expected,
       CesiumMath.EPSILON12,
     );
-
-    sceneWithWebgl1.destroyForSpecs();
   });
 
   it("returns position of intersection accounting for node transforms", async function () {
     const model = await loadAndZoomToModelAsync(
       {
         url: boxWithOffsetUrl,
-        enablePick: !scene.frameState.context.webgl2,
       },
       scene,
     );
@@ -162,7 +149,6 @@ describe("Scene/Model/pickModel", function () {
     const model = await loadAndZoomToModelAsync(
       {
         url: boxCesiumRtcUrl,
-        enablePick: !scene.frameState.context.webgl2,
       },
       scene,
     );
@@ -180,11 +166,10 @@ describe("Scene/Model/pickModel", function () {
     );
   });
 
-  it("returns position of intersection with quantzed model", async function () {
+  it("returns position of intersection with quantized model", async function () {
     const model = await loadAndZoomToModelAsync(
       {
         url: boxWithQuantizedAttributes,
-        enablePick: !scene.frameState.context.webgl2,
       },
       scene,
     );
@@ -206,7 +191,6 @@ describe("Scene/Model/pickModel", function () {
     const model = await loadAndZoomToModelAsync(
       {
         url: boxWithMixedCompression,
-        enablePick: !scene.frameState.context.webgl2,
       },
       scene,
     );
@@ -228,7 +212,6 @@ describe("Scene/Model/pickModel", function () {
     const model = await loadAndZoomToModelAsync(
       {
         url: boxInterleaved,
-        enablePick: !scene.frameState.context.webgl2,
       },
       scene,
     );
@@ -255,7 +238,6 @@ describe("Scene/Model/pickModel", function () {
     const model = await loadAndZoomToModelAsync(
       {
         url: boxInstanced,
-        enablePick: !scene.frameState.context.webgl2,
       },
       scene,
     );
@@ -307,7 +289,6 @@ describe("Scene/Model/pickModel", function () {
     const model = await loadAndZoomToModelAsync(
       {
         url: pointCloudUrl,
-        enablePick: !scene.frameState.context.webgl2,
       },
       scene,
     );
@@ -325,7 +306,6 @@ describe("Scene/Model/pickModel", function () {
     const model = await loadAndZoomToModelAsync(
       {
         url: boxTexturedGltfUrl,
-        enablePick: !scene.frameState.context.webgl2,
       },
       scene,
     );
@@ -344,7 +324,6 @@ describe("Scene/Model/pickModel", function () {
     const model = await loadAndZoomToModelAsync(
       {
         url: boxBackFaceCullingUrl,
-        enablePick: !scene.frameState.context.webgl2,
         backFaceCulling: false,
       },
       scene,
@@ -373,7 +352,6 @@ describe("Scene/Model/pickModel", function () {
     const model = await loadAndZoomToModelAsync(
       {
         url: boxTexturedGltfUrl,
-        enablePick: !scene.frameState.context.webgl2,
       },
       scene,
     );
@@ -403,7 +381,6 @@ describe("Scene/Model/pickModel", function () {
     const model = await loadAndZoomToModelAsync(
       {
         url: boxTexturedGltfUrl,
-        enablePick: !scene.frameState.context.webgl2,
       },
       scene,
     );
@@ -422,7 +399,6 @@ describe("Scene/Model/pickModel", function () {
     const model = await loadAndZoomToModelAsync(
       {
         url: boxTexturedGltfUrl,
-        enablePick: !scene.frameState.context.webgl2,
       },
       scene,
     );

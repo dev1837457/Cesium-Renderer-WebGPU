@@ -1,4 +1,4 @@
-import { Cartesian3, Color, Matrix4 } from "@cesium/core";
+import { Cartesian2, Cartesian3, Color, Matrix4 } from "@cesium/core";
 import {
   BlendOption,
   BufferPoint,
@@ -7,7 +7,11 @@ import {
   Camera,
   SceneMode,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUScenePixels,
+} from "../../../../Specs/webgpu.js";
 
 describe(
   "Scene/renderBufferPointCollection",
@@ -15,13 +19,13 @@ describe(
     let scene;
     let collection;
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
       scene.primitives.destroyPrimitives = false;
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     beforeEach(function () {
@@ -30,12 +34,12 @@ describe(
     });
 
     afterEach(function () {
-      scene.primitives.removeAll();
+      scene?.primitives.removeAll();
       collection?.destroy();
       collection = undefined;
     });
 
-    it("renders points", function () {
+    it("renders points", async function () {
       collection = new BufferPointCollection({
         blendOption: BlendOption.OPAQUE,
       });
@@ -43,13 +47,16 @@ describe(
       const point = new BufferPoint();
       collection.add({ position: new Cartesian3(0, -1000, 0) }, point);
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(collection);
-      expect(scene).toRender([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 255, 255, 255],
+      );
     });
 
-    it("renders points after blendOption changes", function () {
+    it("renders points after blendOption changes", async function () {
       collection = new BufferPointCollection({
         blendOption: BlendOption.OPAQUE,
       });
@@ -66,16 +73,16 @@ describe(
       scene.primitives.add(collection);
 
       // Blending is disabled in the opaque pass, so alpha has no effect.
-      expect(scene).toRender([255, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [255, 0, 0, 255]);
 
       collection.blendOption = BlendOption.TRANSLUCENT;
-      expect(scene).toRender([128, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [128, 0, 0, 255]);
 
       collection.blendOption = BlendOption.OPAQUE;
-      expect(scene).toRender([255, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [255, 0, 0, 255]);
     });
 
-    it("renders points with color", function () {
+    it("renders points with color", async function () {
       collection = new BufferPointCollection({
         blendOption: BlendOption.TRANSLUCENT,
       });
@@ -89,25 +96,33 @@ describe(
       );
 
       scene.primitives.add(collection);
-      expect(scene).toRender([255, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [255, 0, 0, 255]);
 
       Color.clone(Color.GREEN, material.color);
       point.setMaterial(material);
-      expect(scene).toRender([0, 128, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 128, 0, 255]);
 
       material.color.alpha = 0.5;
       point.setMaterial(material);
-      expect(scene).toRender([0, 64, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 64, 0, 255]);
     });
 
-    it("renders points with updated positions", function () {
+    it("renders points with updated positions", async function () {
+      scene.camera.setView({
+        destination: new Cartesian3(0, 0, 10000),
+        orientation: {
+          direction: new Cartesian3(0, 0, -1),
+          up: Cartesian3.UNIT_Y,
+        },
+      });
+
       collection = new BufferPointCollection({
         blendOption: BlendOption.OPAQUE,
       });
 
       const point = new BufferPoint();
       const material = new BufferPointMaterial({ size: 8 });
-      const position = new Cartesian3(0, -1000, 0);
+      const position = Cartesian3.ZERO;
 
       Color.fromBytes(255, 0, 0, 255, material.color);
       collection.add({ position, material }, point);
@@ -118,14 +133,14 @@ describe(
       collection.add({ position, material }, point);
 
       scene.primitives.add(collection);
-      expect(scene).toRender([255, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [255, 0, 0, 255]);
 
       collection.get(0, point);
-      point.setPosition(new Cartesian3(1e6, 1e6, 1e6));
-      expect(scene).toRender([0, 0, 255, 255]);
+      point.setPosition(new Cartesian3(0, 0, 20000));
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 255, 255]);
     });
 
-    it("renders points after GPU resources are destroyed", function () {
+    it("renders points after GPU resources are destroyed", async function () {
       collection = new BufferPointCollection({
         blendOption: BlendOption.OPAQUE,
       });
@@ -138,13 +153,13 @@ describe(
       );
 
       scene.primitives.add(collection);
-      expect(scene).toRender([255, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [255, 0, 0, 255]);
 
       collection.destroy();
-      expect(scene).toRender([255, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [255, 0, 0, 255]);
     });
 
-    it("renders points with sort order", function () {
+    it("renders points with sort order", async function () {
       collection = new BufferPointCollection({
         blendOption: BlendOption.OPAQUE,
       });
@@ -160,13 +175,13 @@ describe(
       );
 
       scene.primitives.add(collection);
-      expect(scene).toRender([255, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [255, 0, 0, 255]);
 
       collection.sort((a, b) => b.featureId - a.featureId);
-      expect(scene).toRender([0, 0, 255, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 255, 255]);
     });
 
-    it("renders points with updated modelMatrix", function () {
+    it("renders points with updated modelMatrix", async function () {
       collection = new BufferPointCollection({
         blendOption: BlendOption.OPAQUE,
       });
@@ -175,14 +190,18 @@ describe(
       collection.add({ position: new Cartesian3(0, -1000, 0) }, point);
 
       scene.primitives.add(collection);
-      expect(scene).toRender([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 255, 255, 255],
+      );
 
       Matrix4.fromUniformScale(0.0, collection.modelMatrix);
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("draws a nearer translucent point over a farther one without OIT", function () {
-      const sceneWithoutOIT = createScene({
+    it("draws a nearer translucent point over a farther one without OIT", async function () {
+      const sceneWithoutOIT = await createWebGPUScene({
+        contextOptions: { device: scene.context.device },
         orderIndependentTranslucency: false,
       });
       sceneWithoutOIT.camera.position = new Cartesian3(10.0, 0.0, 0.0);
@@ -203,24 +222,27 @@ describe(
       );
       sceneWithoutOIT.primitives.add(collection);
 
-      expect(sceneWithoutOIT).toRender([255, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(sceneWithoutOIT),
+        [255, 0, 0, 255],
+      );
 
       sceneWithoutOIT.primitives.removeAll();
       sceneWithoutOIT.destroyForSpecs();
     });
 
-    it("does not render if empty", function () {
+    it("does not render if empty", async function () {
       collection = new BufferPointCollection({
         blendOption: BlendOption.OPAQUE,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(collection);
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("does not render if collection.show = false", function () {
+    it("does not render if collection.show = false", async function () {
       collection = new BufferPointCollection({
         blendOption: BlendOption.OPAQUE,
       });
@@ -229,13 +251,16 @@ describe(
       collection.add({ position: new Cartesian3(0, -1000, 0) }, point);
 
       scene.primitives.add(collection);
-      expect(scene).toRender([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 255, 255, 255],
+      );
 
       collection.show = false;
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("does not render if point.show = false", function () {
+    it("does not render if point.show = false", async function () {
       collection = new BufferPointCollection({
         blendOption: BlendOption.OPAQUE,
       });
@@ -244,13 +269,16 @@ describe(
       collection.add({ position: new Cartesian3(0, -1000, 0) }, point);
 
       scene.primitives.add(collection);
-      expect(scene).toRender([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 255, 255, 255],
+      );
 
       point.show = false;
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("picks points", () => {
+    it("picks points", async () => {
       collection = new BufferPointCollection({ allowPicking: true });
 
       const point = new BufferPoint();
@@ -261,13 +289,12 @@ describe(
       scene.primitives.add(collection);
 
       // Points drawn and picked in collection order.
-      expect(scene).toPickAndCall((result) => {
-        expect(result.collection).toBe(collection);
-        expect(result.index).toBe(0);
-      });
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toEqual(
+        jasmine.objectContaining({ collection, index: 0 }),
+      );
     });
 
-    it("drill picks points", () => {
+    it("drill picks points", async () => {
       collection = new BufferPointCollection({ allowPicking: true });
 
       const point = new BufferPoint();
@@ -280,12 +307,11 @@ describe(
       scene.primitives.add(collection);
 
       // Points drawn and picked in collection order.
-      expect(scene).toDrillPickAndCall((results) => {
-        expect(results.map((r) => r.index)).toEqual([0, 2]);
-      });
+      const results = await scene.drillPick(Cartesian2.ZERO);
+      expect(results.map((result) => result.index)).toEqual([0, 2]);
     });
 
-    it("does not pick if picking disabled", () => {
+    it("does not pick if picking disabled", async () => {
       collection = new BufferPointCollection({ allowPicking: false });
 
       const point = new BufferPoint();
@@ -294,22 +320,18 @@ describe(
 
       scene.primitives.add(collection);
 
-      expect(scene).toPickAndCall((result) => {
-        expect(result).toBeUndefined();
-      });
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
     });
 
-    it("does not pick if empty", () => {
+    it("does not pick if empty", async () => {
       collection = new BufferPointCollection({ allowPicking: true });
 
       scene.primitives.add(collection);
 
-      expect(scene).toPickAndCall((result) => {
-        expect(result).toBeUndefined();
-      });
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
     });
 
-    it("does not pick if collection.show = false", () => {
+    it("does not pick if collection.show = false", async () => {
       collection = new BufferPointCollection({ allowPicking: true });
 
       const point = new BufferPoint();
@@ -318,19 +340,16 @@ describe(
 
       scene.primitives.add(collection);
 
-      expect(scene).toPickAndCall((result) => {
-        expect(result.collection).toBe(collection);
-        expect(result.index).toBe(0);
-      });
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toEqual(
+        jasmine.objectContaining({ collection, index: 0 }),
+      );
 
       collection.show = false;
 
-      expect(scene).toPickAndCall((result) => {
-        expect(result).toBeUndefined();
-      });
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
     });
 
-    it("does not pick if point.show = false", () => {
+    it("does not pick if point.show = false", async () => {
       collection = new BufferPointCollection({ allowPicking: true });
 
       const point = new BufferPoint();
@@ -340,24 +359,20 @@ describe(
 
       scene.primitives.add(collection);
 
-      expect(scene).toPickAndCall((result) => {
-        expect(result.collection).toBe(collection);
-        expect(result.index).toBe(0);
-      });
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toEqual(
+        jasmine.objectContaining({ collection, index: 0 }),
+      );
 
       collection.get(0, point).show = false;
 
-      expect(scene).toPickAndCall((result) => {
-        expect(result.collection).toBe(collection);
-        expect(result.index).toBe(1);
-      });
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toEqual(
+        jasmine.objectContaining({ collection, index: 1 }),
+      );
 
       collection.get(1, point).show = false;
 
-      expect(scene).toPickAndCall((result) => {
-        expect(result).toBeUndefined();
-      });
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
     });
   },
-  "WebGL",
+  "WebGPU",
 );

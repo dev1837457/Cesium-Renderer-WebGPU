@@ -3,27 +3,17 @@ import {
   Cartesian2,
   Cartesian3,
   Cartesian4,
-  ComponentDatatype,
-  IndexDatatype,
   Math as CesiumMath,
   Matrix4,
-  PixelDatatype,
-  PixelFormat,
   PrimitiveType,
   defined,
   destroyObject,
 } from "@cesium/core";
 import Buffer from "../Renderer/Buffer.js";
-import BufferUsage from "../Renderer/BufferUsage.js";
-import ComputeCommand from "../Renderer/ComputeCommand.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import RenderState from "../Renderer/RenderState.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
-import Texture from "../Renderer/Texture.js";
-import VertexArray from "../Renderer/VertexArray.js";
-import SunFS from "../Shaders/SunFS.js";
-import SunTextureFS from "../Shaders/SunTextureFS.js";
-import SunVS from "../Shaders/SunVS.js";
+import sunSource from "../Shaders/WebGPU/Sun.js";
 import BlendingState from "./BlendingState.js";
 import SceneMode from "./SceneMode.js";
 import SceneTransforms from "./SceneTransforms.js";
@@ -52,6 +42,7 @@ function Sun() {
 
   this._drawCommand = new DrawCommand({
     primitiveType: PrimitiveType.TRIANGLES,
+    count: 6,
     boundingVolume: new BoundingSphere(),
     owner: this,
   });
@@ -62,26 +53,14 @@ function Sun() {
   this._boundingVolume = new BoundingSphere();
   this._boundingVolume2D = new BoundingSphere();
 
-  this._texture = undefined;
   this._drawingBufferWidth = undefined;
   this._drawingBufferHeight = undefined;
   this._radiusTS = undefined;
   this._size = undefined;
 
   this.glowFactor = 1.0;
-  this._glowFactorDirty = false;
 
   this._useHdr = undefined;
-
-  const that = this;
-  this._uniformMap = {
-    u_texture: function () {
-      return that._texture;
-    },
-    u_size: function () {
-      return that._size;
-    },
-  };
 }
 
 Object.defineProperties(Sun.prototype, {
@@ -101,7 +80,6 @@ Object.defineProperties(Sun.prototype, {
     set: function (glowFactor) {
       glowFactor = Math.max(glowFactor, 0.0);
       this._glowFactor = glowFactor;
-      this._glowFactorDirty = true;
     },
   },
 });
@@ -110,6 +88,34 @@ const scratchPositionWC = new Cartesian2();
 const scratchLimbWC = new Cartesian2();
 const scratchPositionEC = new Cartesian4();
 const scratchCartesian4 = new Cartesian4();
+
+const sunUniforms = new Float32Array(8);
+const sunCenter = new Cartesian4();
+
+function bindSun(pipeline, command, context) {
+  const owner = command.owner;
+  const { uniformState } = context;
+  const center = command.boundingVolume.center;
+  Cartesian4.fromElements(center.x, center.y, center.z, 1.0, sunCenter);
+  Matrix4.multiplyByVector(uniformState.viewProjection, sunCenter, sunCenter);
+  Cartesian4.pack(sunCenter, sunUniforms);
+  sunUniforms[4] = owner._size / owner._drawingBufferWidth;
+  sunUniforms[5] = owner._size / owner._drawingBufferHeight;
+  sunUniforms[6] = owner._radiusTS;
+  sunUniforms[7] = owner._useHdr ? uniformState.gamma : 1;
+
+  const values = Buffer.createUniformBuffer({
+    context,
+    typedArray: sunUniforms,
+  });
+  context.destroyAfterFrame(values);
+  return [
+    context.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: { buffer: values._getBuffer() } }],
+    }),
+  ];
+}
 
 /**
  * @private
@@ -129,123 +135,26 @@ Sun.prototype.update = function (frameState, passState, useHdr) {
   }
 
   const context = frameState.context;
-  const drawingBufferWidth = passState.viewport.width;
-  const drawingBufferHeight = passState.viewport.height;
-
-  if (
-    !defined(this._texture) ||
-    drawingBufferWidth !== this._drawingBufferWidth ||
-    drawingBufferHeight !== this._drawingBufferHeight ||
-    this._glowFactorDirty ||
-    useHdr !== this._useHdr
-  ) {
-    this._texture = this._texture && this._texture.destroy();
-    this._drawingBufferWidth = drawingBufferWidth;
-    this._drawingBufferHeight = drawingBufferHeight;
-    this._glowFactorDirty = false;
-    this._useHdr = useHdr;
-
-    let size = Math.max(drawingBufferWidth, drawingBufferHeight);
-    size = Math.pow(2.0, Math.ceil(Math.log(size) / Math.log(2.0)) - 2.0);
-
-    // The size computed above can be less than 1.0 if size < 4.0. This will probably
-    // never happen in practice, but does in the tests. Clamp to 1.0 to prevent WebGL
-    // errors in the tests.
-    size = Math.max(1.0, size);
-
-    const pixelDatatype = useHdr
-      ? context.halfFloatingPointTexture
-        ? PixelDatatype.HALF_FLOAT
-        : PixelDatatype.FLOAT
-      : PixelDatatype.UNSIGNED_BYTE;
-    this._texture = new Texture({
-      context: context,
-      width: size,
-      height: size,
-      pixelFormat: PixelFormat.RGBA,
-      pixelDatatype: pixelDatatype,
-    });
-
-    this._glowLengthTS = this._glowFactor * 5.0;
-    this._radiusTS = (1.0 / (1.0 + 2.0 * this._glowLengthTS)) * 0.5;
-
-    const that = this;
-    const uniformMap = {
-      u_radiusTS: function () {
-        return that._radiusTS;
-      },
-    };
-
-    this._commands.computeCommand = new ComputeCommand({
-      fragmentShaderSource: SunTextureFS,
-      outputTexture: this._texture,
-      uniformMap: uniformMap,
-      persists: false,
-      owner: this,
-      postExecute: function () {
-        that._commands.computeCommand = undefined;
-      },
-    });
-  }
+  this._drawingBufferWidth = passState.viewport.width;
+  this._drawingBufferHeight = passState.viewport.height;
+  this._glowLengthTS = this._glowFactor * 5.0;
+  this._radiusTS = 0.5 / (1.0 + 2.0 * this._glowLengthTS);
+  this._useHdr = useHdr;
 
   const drawCommand = this._drawCommand;
-
-  if (!defined(drawCommand.vertexArray)) {
-    const attributeLocations = {
-      direction: 0,
-    };
-
-    const directions = new Uint8Array(4 * 2);
-    directions[0] = 0;
-    directions[1] = 0;
-
-    directions[2] = 255;
-    directions[3] = 0.0;
-
-    directions[4] = 255;
-    directions[5] = 255;
-
-    directions[6] = 0.0;
-    directions[7] = 255;
-
-    const vertexBuffer = Buffer.createVertexBuffer({
-      context: context,
-      typedArray: directions,
-      usage: BufferUsage.STATIC_DRAW,
-    });
-    const attributes = [
-      {
-        index: attributeLocations.direction,
-        vertexBuffer: vertexBuffer,
-        componentsPerAttribute: 2,
-        normalize: true,
-        componentDatatype: ComponentDatatype.UNSIGNED_BYTE,
-      },
-    ];
-    // Workaround Internet Explorer 11.0.8 lack of TRIANGLE_FAN
-    const indexBuffer = Buffer.createIndexBuffer({
-      context: context,
-      typedArray: new Uint16Array([0, 1, 2, 0, 2, 3]),
-      usage: BufferUsage.STATIC_DRAW,
-      indexDatatype: IndexDatatype.UNSIGNED_SHORT,
-    });
-    drawCommand.vertexArray = new VertexArray({
-      context: context,
-      attributes: attributes,
-      indexBuffer: indexBuffer,
-    });
-
+  if (!defined(drawCommand.shaderProgram)) {
     drawCommand.shaderProgram = ShaderProgram.fromCache({
-      context: context,
-      vertexShaderSource: SunVS,
-      fragmentShaderSource: SunFS,
-      attributeLocations: attributeLocations,
+      context,
+      vertexShaderSource: sunSource,
+      fragmentShaderSource: sunSource,
+      vertexShaderEntryPoint: "vertex",
+      fragmentShaderEntryPoint: "fragment",
+      bindingKey: "sun",
+      getBindGroups: bindSun,
     });
-
     drawCommand.renderState = RenderState.fromCache({
       blending: BlendingState.ALPHA_BLEND,
     });
-    drawCommand.uniformMap = this._uniformMap;
   }
 
   const sunPosition = context.uniformState.sunPositionWC;
@@ -354,11 +263,8 @@ Sun.prototype.isDestroyed = function () {
  */
 Sun.prototype.destroy = function () {
   const command = this._drawCommand;
-  command.vertexArray = command.vertexArray && command.vertexArray.destroy();
   command.shaderProgram =
     command.shaderProgram && command.shaderProgram.destroy();
-
-  this._texture = this._texture && this._texture.destroy();
 
   return destroyObject(this);
 };

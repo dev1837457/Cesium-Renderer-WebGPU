@@ -1,4 +1,4 @@
-import { Matrix3, PrimitiveType, defined, oneTimeWarning } from "@cesium/core";
+import { Matrix3, PrimitiveType, defined } from "@cesium/core";
 import ShaderDestination from "../../Renderer/ShaderDestination.js";
 import MetadataStageFS from "../../Shaders/Model/MetadataStageFS.js";
 import MetadataStageVS from "../../Shaders/Model/MetadataStageVS.js";
@@ -73,18 +73,12 @@ const MetadataPipelineStage = {
  * </ul>
  * @param {PrimitiveRenderResources} renderResources The render resources for the primitive
  * @param {ModelComponents.Primitive} primitive The primitive to be rendered
- * @param {FrameState} frameState The frame state
  * @private
  */
-MetadataPipelineStage.process = function (
-  renderResources,
-  primitive,
-  frameState,
-) {
+MetadataPipelineStage.process = function (renderResources, primitive) {
   const { shaderBuilder, model } = renderResources;
   const { structuralMetadata = {}, content } = model;
   const statistics = content?.tileset.metadataExtension?.statistics;
-  const webgl2 = frameState.context.webgl2;
   const usedMetadataProperties = collectMetadataUsedByOtherStages(
     model,
     primitive,
@@ -132,18 +126,12 @@ MetadataPipelineStage.process = function (
     processPropertyTextureProperty(
       renderResources,
       info,
-      webgl2,
       usedMetadataProperties,
     );
   }
   for (let i = 0; i < propertyTablesInfo.length; i++) {
     const info = propertyTablesInfo[i];
-    processPropertyTableProperty(
-      renderResources,
-      info,
-      webgl2,
-      usedMetadataProperties,
-    );
+    processPropertyTableProperty(renderResources, info, usedMetadataProperties);
   }
 };
 
@@ -620,16 +608,14 @@ function addPropertyAttributePropertyMetadata(renderResources, propertyInfo) {
  * Update the shader for a single PropertyTextureProperty
  * @param {PrimitiveRenderResources} renderResources The render resources for the primitive
  * @param {object[]} propertyInfo Info about the PropertyTextureProperty
- * @param {boolean} webgl2 True if the context is WebGL2
  * @private
  */
 function processPropertyTextureProperty(
   renderResources,
   propertyInfo,
-  webgl2,
   usedMetadataProperties,
 ) {
-  addPropertyTexturePropertyMetadata(renderResources, propertyInfo, webgl2);
+  addPropertyTexturePropertyMetadata(renderResources, propertyInfo);
   addPropertyMetadataClassAndStatistics(
     renderResources.shaderBuilder,
     propertyInfo,
@@ -642,14 +628,9 @@ function processPropertyTextureProperty(
  * initializeMetadata function, for a PropertyTextureProperty
  * @param {PrimitiveRenderResources} renderResources The render resources for the primitive
  * @param {object} propertyInfo Info about the PropertyTextureProperty
- * @param {boolean} webgl2 True if the context is WebGL2
  * @private
  */
-function addPropertyTexturePropertyMetadata(
-  renderResources,
-  propertyInfo,
-  webgl2,
-) {
+function addPropertyTexturePropertyMetadata(renderResources, propertyInfo) {
   const { shaderBuilder, uniformMap } = renderResources;
   const { metadataVariable, glslType, property } = propertyInfo;
 
@@ -700,17 +681,12 @@ function addPropertyTexturePropertyMetadata(
   }
   const valueExpression = `texture(${textureUniformName}, ${texCoordVariableExpression}).${channels}`;
   const classProperty = property.classProperty;
-  let unpackedValue;
-  if (webgl2) {
-    unpackedValue = classProperty.unpackTextureInShader(
-      valueExpression,
-      channels,
-      metadataVariable,
-      initializationLines,
-    );
-  } else {
-    unpackedValue = classProperty.unpackTextureInShaderWebGL1(valueExpression);
-  }
+  const unpackedValue = classProperty.unpackTextureInShader(
+    valueExpression,
+    channels,
+    metadataVariable,
+    initializationLines,
+  );
 
   const transformedValue = addValueTransformUniforms({
     valueExpression: unpackedValue,
@@ -831,10 +807,9 @@ function addPropertyMetadataStatistics(shaderBuilder, propertyInfo) {
 function processPropertyTableProperty(
   renderResources,
   propertyInfo,
-  webgl2,
   usedMetadataProperties,
 ) {
-  addPropertyTablePropertyMetadata(renderResources, propertyInfo, webgl2);
+  addPropertyTablePropertyMetadata(renderResources, propertyInfo);
   addPropertyMetadataClassAndStatistics(
     renderResources.shaderBuilder,
     propertyInfo,
@@ -866,11 +841,7 @@ function addPropertyMetadataClassAndStatistics(
   }
 }
 
-function addPropertyTablePropertyMetadata(
-  renderResources,
-  propertyInfo,
-  webgl2,
-) {
+function addPropertyTablePropertyMetadata(renderResources, propertyInfo) {
   const { shaderBuilder, uniformMap } = renderResources;
   const {
     metadataVariable,
@@ -880,14 +851,6 @@ function addPropertyTablePropertyMetadata(
     propertyTable,
     propertyInfoIndex,
   } = propertyInfo;
-
-  if (!webgl2) {
-    oneTimeWarning(
-      "PropertyTableCustomShader",
-      "Property table support for custom shaders requires WebGL2.",
-    );
-    return;
-  }
 
   if (!defined(featureIdVariableName) || !defined(propertyTable.texture)) {
     return;

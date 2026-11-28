@@ -76,7 +76,7 @@ InstancingPipelineStage.process = function (renderResources, node, frameState) {
     frameState.mode !== SceneMode.SCENE3D &&
     !frameState.scene3DOnly &&
     model._projectTo2D;
-  const keepTypedArray = model._enablePick && !frameState.context.webgl2;
+  const keepTypedArray = model._enablePick;
 
   const instancingVertexAttributes = [];
 
@@ -679,6 +679,7 @@ function getInstanceTranslationsAsCartesian3s(
 
 function createVertexBuffer(typedArray, frameState) {
   const buffer = Buffer.createVertexBuffer({
+    keepCpuCopy: true,
     context: frameState.context,
     typedArray: typedArray,
     usage: BufferUsage.STATIC_DRAW,

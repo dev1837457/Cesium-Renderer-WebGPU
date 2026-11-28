@@ -12,15 +12,10 @@ import GroundPolylineGeometry from "../Core/GroundPolylineGeometry.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
-import ShaderProgram from "../Renderer/ShaderProgram.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
-import PolylineShadowVolumeFS from "../Shaders/PolylineShadowVolumeFS.js";
-import PolylineShadowVolumeMorphFS from "../Shaders/PolylineShadowVolumeMorphFS.js";
-import PolylineShadowVolumeMorphVS from "../Shaders/PolylineShadowVolumeMorphVS.js";
-import PolylineShadowVolumeVS from "../Shaders/PolylineShadowVolumeVS.js";
 import BlendingState from "./BlendingState.js";
 import ClassificationType from "./ClassificationType.js";
 import CullFace from "./CullFace.js";
+import createGroundPolylineShaderProgram from "./GroundPolylineShaderProgram.js";
 import PolylineColorAppearance from "./PolylineColorAppearance.js";
 import PolylineMaterialAppearance from "./PolylineMaterialAppearance.js";
 import Primitive from "./Primitive.js";
@@ -316,146 +311,14 @@ GroundPolylinePrimitive.initializeTerrainHeights = function () {
   return ApproximateTerrainHeights.initialize();
 };
 
-function createShaderProgram(groundPolylinePrimitive, frameState, appearance) {
-  const context = frameState.context;
-  const primitive = groundPolylinePrimitive._primitive;
-  const attributeLocations = primitive._attributeLocations;
-
-  let vs = primitive._batchTable.getVertexShaderCallback()(
-    PolylineShadowVolumeVS,
-  );
-  vs = Primitive._appendShowToShader(primitive, vs);
-  vs = Primitive._appendDistanceDisplayConditionToShader(primitive, vs);
-  vs = Primitive._modifyShaderPosition(
+function createShaderProgram(groundPolylinePrimitive, frameState) {
+  groundPolylinePrimitive._sp?.destroy();
+  groundPolylinePrimitive._sp = createGroundPolylineShaderProgram(
     groundPolylinePrimitive,
-    vs,
-    frameState.scene3DOnly,
+    frameState,
   );
-
-  let vsMorph = primitive._batchTable.getVertexShaderCallback()(
-    PolylineShadowVolumeMorphVS,
-  );
-  vsMorph = Primitive._appendShowToShader(primitive, vsMorph);
-  vsMorph = Primitive._appendDistanceDisplayConditionToShader(
-    primitive,
-    vsMorph,
-  );
-  vsMorph = Primitive._modifyShaderPosition(
-    groundPolylinePrimitive,
-    vsMorph,
-    frameState.scene3DOnly,
-  );
-
-  // Access pick color from fragment shader.
-  // Helps with varying budget.
-  let fs = primitive._batchTable.getVertexShaderCallback()(
-    PolylineShadowVolumeFS,
-  );
-
-  const vsDefines = [
-    `GLOBE_MINIMUM_ALTITUDE ${frameState.mapProjection.ellipsoid.minimumRadius.toFixed(
-      1,
-    )}`,
-  ];
-  let colorDefine = "";
-  let materialShaderSource = "";
-  if (defined(appearance.material)) {
-    materialShaderSource = defined(appearance.material)
-      ? appearance.material.shaderSource
-      : "";
-
-    // Check for use of v_width and v_polylineAngle in material shader
-    // to determine whether these varyings should be active in the vertex shader.
-    if (materialShaderSource.search(/in\s+float\s+v_polylineAngle;/g) !== -1) {
-      vsDefines.push("ANGLE_VARYING");
-    }
-    if (materialShaderSource.search(/in\s+float\s+v_width;/g) !== -1) {
-      vsDefines.push("WIDTH_VARYING");
-    }
-  } else {
-    colorDefine = "PER_INSTANCE_COLOR";
-  }
-
-  vsDefines.push(colorDefine);
-  const fsDefines = groundPolylinePrimitive.debugShowShadowVolume
-    ? ["DEBUG_SHOW_VOLUME", colorDefine]
-    : [colorDefine];
-
-  const vsColor3D = new ShaderSource({
-    defines: vsDefines,
-    sources: [vs],
-  });
-  const fsColor3D = new ShaderSource({
-    defines: fsDefines,
-    sources: [materialShaderSource, fs],
-  });
-  groundPolylinePrimitive._sp = ShaderProgram.replaceCache({
-    context: context,
-    shaderProgram: primitive._sp,
-    vertexShaderSource: vsColor3D,
-    fragmentShaderSource: fsColor3D,
-    attributeLocations: attributeLocations,
-  });
-
-  // Derive 2D/CV
-  let colorProgram2D = context.shaderCache.getDerivedShaderProgram(
-    groundPolylinePrimitive._sp,
-    "2dColor",
-  );
-  if (!defined(colorProgram2D)) {
-    const vsColor2D = new ShaderSource({
-      defines: vsDefines.concat(["COLUMBUS_VIEW_2D"]),
-      sources: [vs],
-    });
-    colorProgram2D = context.shaderCache.createDerivedShaderProgram(
-      groundPolylinePrimitive._sp,
-      "2dColor",
-      {
-        context: context,
-        shaderProgram: groundPolylinePrimitive._sp2D,
-        vertexShaderSource: vsColor2D,
-        fragmentShaderSource: fsColor3D,
-        attributeLocations: attributeLocations,
-      },
-    );
-  }
-  groundPolylinePrimitive._sp2D = colorProgram2D;
-
-  // Derive Morph
-  let colorProgramMorph = context.shaderCache.getDerivedShaderProgram(
-    groundPolylinePrimitive._sp,
-    "MorphColor",
-  );
-  if (!defined(colorProgramMorph)) {
-    const vsColorMorph = new ShaderSource({
-      defines: vsDefines.concat([
-        `MAX_TERRAIN_HEIGHT ${ApproximateTerrainHeights._defaultMaxTerrainHeight.toFixed(
-          1,
-        )}`,
-      ]),
-      sources: [vsMorph],
-    });
-
-    fs = primitive._batchTable.getVertexShaderCallback()(
-      PolylineShadowVolumeMorphFS,
-    );
-    const fsColorMorph = new ShaderSource({
-      defines: fsDefines,
-      sources: [materialShaderSource, fs],
-    });
-    colorProgramMorph = context.shaderCache.createDerivedShaderProgram(
-      groundPolylinePrimitive._sp,
-      "MorphColor",
-      {
-        context: context,
-        shaderProgram: groundPolylinePrimitive._spMorph,
-        vertexShaderSource: vsColorMorph,
-        fragmentShaderSource: fsColorMorph,
-        attributeLocations: attributeLocations,
-      },
-    );
-  }
-  groundPolylinePrimitive._spMorph = colorProgramMorph;
+  groundPolylinePrimitive._sp2D = groundPolylinePrimitive._sp;
+  groundPolylinePrimitive._spMorph = groundPolylinePrimitive._sp;
 }
 
 function getRenderState(mask3DTiles) {

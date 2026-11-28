@@ -1,45 +1,44 @@
-import { BoundingRectangle, Color } from "@cesium/core";
+import { BoundingRectangle, Color, DeveloperError } from "@cesium/core";
 import {
   ClearCommand,
   Framebuffer,
   RenderState,
   Texture,
 } from "../../index.js";
-import createContext from "../../../../Specs/createContext.js";
+import { createWebGPUContext } from "../../../../Specs/createContext.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUPixels,
+} from "../../../../Specs/webgpu.js";
 
 describe(
   "Renderer/Clear",
   function () {
     let context;
 
-    beforeAll(function () {
-      context = createContext();
+    beforeAll(async function () {
+      context = await createWebGPUContext();
     });
 
     afterAll(function () {
-      context.destroyForSpecs();
+      context?.destroyForSpecs();
     });
 
-    it("default clear", function () {
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+    function readClear(command, options) {
+      return readWebGPUPixels(context, () => command.execute(context), options);
+    }
+
+    it("default clear", async function () {
+      expectWebGPUPixels(await readClear(ClearCommand.ALL), [0, 0, 0, 255]);
     });
 
-    it("clears to white", function () {
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      const command = new ClearCommand({
-        color: Color.WHITE,
-      });
-      command.execute(context);
-      expect(context).toReadPixels([255, 255, 255, 255]);
+    it("clears to white", async function () {
+      expectWebGPUPixels(await readClear(ClearCommand.ALL), [0, 0, 0, 255]);
+      const command = new ClearCommand({ color: Color.WHITE });
+      expectWebGPUPixels(await readClear(command), [255, 255, 255, 255]);
     });
 
-    it("clears with a color mask", function () {
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
+    it("clears with a color mask", async function () {
       const command = new ClearCommand({
         color: Color.WHITE,
         renderState: RenderState.fromCache({
@@ -51,84 +50,68 @@ describe(
           },
         }),
       });
-      command.execute(context);
-      expect(context).toReadPixels([255, 0, 255, 255]);
+      const pixels = await readWebGPUPixels(context, () => {
+        ClearCommand.ALL.execute(context);
+        command.execute(context);
+      });
+      expectWebGPUPixels(pixels, [255, 0, 255, 255]);
     });
 
-    it("clears with scissor test", function () {
-      const command = new ClearCommand({
-        color: Color.WHITE,
+    it("clears with scissor test", async function () {
+      const background = new ClearCommand({ color: Color.WHITE });
+      const foreground = new ClearCommand({ color: Color.BLACK });
+      const encode = () => {
+        background.execute(context);
+        foreground.execute(context);
+      };
+      foreground.renderState = RenderState.fromCache({
+        scissorTest: { enabled: true, rectangle: new BoundingRectangle() },
       });
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, encode),
+        [255, 255, 255, 255],
+      );
 
-      command.execute(context);
-      expect(context).toReadPixels([255, 255, 255, 255]);
-
-      command.color = Color.BLACK;
-      command.renderState = RenderState.fromCache({
-        scissorTest: {
-          enabled: true,
-          rectangle: new BoundingRectangle(),
-        },
-      });
-
-      command.execute(context);
-      expect(context).toReadPixels([255, 255, 255, 255]);
-
-      command.renderState = RenderState.fromCache({
+      foreground.renderState = RenderState.fromCache({
         scissorTest: {
           enabled: true,
           rectangle: new BoundingRectangle(0, 0, 1, 1),
         },
       });
-
-      command.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, encode),
+        [0, 0, 0, 255],
+      );
     });
 
-    it("clears a framebuffer color attachment", function () {
-      const colorTexture = new Texture({
-        context: context,
-        width: 1,
-        height: 1,
-      });
-      const framebuffer = new Framebuffer({
-        context: context,
-        colorTextures: [colorTexture],
-      });
-
-      const command = new ClearCommand({
-        color: new Color(0.0, 1.0, 0.0, 1.0),
-        framebuffer: framebuffer,
-      });
-      command.execute(context);
-
-      expect({
-        context: context,
-        framebuffer: framebuffer,
-      }).toReadPixels([0, 255, 0, 255]);
-
-      framebuffer.destroy();
+    it("clears a framebuffer color attachment", async function () {
+      const colorTexture = new Texture({ context, width: 1, height: 1 });
+      const framebuffer = new Framebuffer({ colorTextures: [colorTexture] });
+      try {
+        const command = new ClearCommand({
+          color: new Color(0.0, 1.0, 0.0, 1.0),
+          framebuffer,
+        });
+        expectWebGPUPixels(
+          await readClear(command, { framebuffer }),
+          [0, 255, 0, 255],
+        );
+      } finally {
+        framebuffer.destroy();
+      }
     });
 
-    it("fails to read pixels (width)", function () {
-      expect(function () {
-        expect(
-          context.readPixels({
-            width: -1,
-          }),
-        ).toEqual([0, 0, 0, 0]);
-      }).toThrowDeveloperError();
+    it("fails to read pixels (width)", async function () {
+      await expectAsync(
+        readClear(ClearCommand.ALL, { width: -1 }),
+      ).toBeRejectedWithError(DeveloperError);
     });
 
-    it("fails to read pixels (height)", function () {
-      expect(function () {
-        expect(
-          context.readPixels({
-            height: -1,
-          }),
-        ).toEqual([0, 0, 0, 0]);
-      }).toThrowDeveloperError();
+    it("fails to read pixels (height)", async function () {
+      await expectAsync(
+        readClear(ClearCommand.ALL, { height: -1 }),
+      ).toBeRejectedWithError(DeveloperError);
     });
   },
-  "WebGL",
+  "WebGPU",
 );

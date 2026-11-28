@@ -1,176 +1,141 @@
-import createCanvas from "../../../../Specs/createCanvas";
-import SharedContext from "../../Source/Renderer/SharedContext";
+import { Color } from "@cesium/core";
+import SharedContext from "../../Source/Renderer/SharedContext.js";
+import ClearCommand from "../../Source/Renderer/ClearCommand.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUPixels,
+  requireWebGPU,
+} from "../../../../Specs/webgpu.js";
 
 describe(
   "Renderer/SharedContext",
   function () {
-    // All of these tests require a real WebGL context. Skip them if WebGL is stubbed.
-    const webglStub = !!window.webglStub;
     let sharedContext;
-    beforeEach(function () {
-      if (!webglStub) {
-        sharedContext = new SharedContext();
-      }
+
+    function createCanvas(width = 1, height = 1) {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      return canvas;
+    }
+
+    beforeAll(requireWebGPU);
+
+    beforeEach(async function () {
+      sharedContext = await SharedContext.create();
     });
 
     afterEach(function () {
-      if (!webglStub && !sharedContext.isDestroyed()) {
+      if (sharedContext && !sharedContext.isDestroyed()) {
         sharedContext.destroy();
       }
     });
 
     describe("scene context", function () {
-      it("forwards to shared Context", function () {
-        if (webglStub) {
-          return;
-        }
-
-        const sceneContext = sharedContext.createSceneContext(
-          document.createElement("canvas"),
-        );
-        expect(sceneContext.gl).toEqual(sharedContext._context.gl);
-        expect(sceneContext._shaderCache).toEqual(
-          sharedContext._context.shaderCache,
-        );
-        expect(sceneContext.uniformState).toEqual(
-          sharedContext._context.uniformState,
-        );
-        expect(sceneContext.clear).toEqual(sharedContext._context.clear);
+      it("shares the device between scene contexts", function () {
+        const first = sharedContext.createSceneContext(createCanvas());
+        const second = sharedContext.createSceneContext(createCanvas());
+        expect(first.device).toBe(second.device);
+        expect(first.id).not.toEqual(second.id);
+        expect(first.uniformState).not.toBe(second.uniformState);
       });
 
       it("canvas returns scene canvas", function () {
-        if (webglStub) {
-          return;
-        }
-
-        const sceneCanvas = document.createElement("canvas");
-        const sceneContext = sharedContext.createSceneContext(sceneCanvas);
-        expect(sceneContext.canvas).toBe(sceneCanvas);
-        expect(sharedContext._context.canvas).not.toBe(sceneCanvas);
+        const canvas = createCanvas();
+        const context = sharedContext.createSceneContext(canvas);
+        expect(context.canvas).toBe(canvas);
       });
 
       it("throws if attempting to create multiple scene contexts for same canvas", function () {
-        if (webglStub) {
-          return;
-        }
-
-        const canvas = document.createElement("canvas");
+        const canvas = createCanvas();
         sharedContext.createSceneContext(canvas);
-        expect(function () {
-          sharedContext.createSceneContext(canvas);
-        }).toThrowDeveloperError();
+        expect(() =>
+          sharedContext.createSceneContext(canvas),
+        ).toThrowDeveloperError();
       });
 
-      it("throws upon failure to obtain 2d context", function () {
-        if (webglStub) {
-          return;
-        }
-
-        const canvas = document.createElement("canvas");
-        const gl = canvas.getContext("webgl");
-        expect(gl).not.toBeNull();
-        expect(function () {
-          sharedContext.createSceneContext(canvas);
-        }).toThrowDeveloperError();
+      it("throws when a canvas already has a different context type", function () {
+        const canvas = createCanvas();
+        expect(canvas.getContext("2d")).not.toBeNull();
+        expect(() =>
+          sharedContext.createSceneContext(canvas),
+        ).toThrowDeveloperError();
       });
 
-      it("obtains drawing buffer width+height from scene canvas", function () {
-        if (webglStub) {
-          return;
-        }
+      it("obtains drawing buffer width and height from the scene canvas", function () {
+        const canvas = createCanvas(5, 10);
+        const context = sharedContext.createSceneContext(canvas);
+        expect(context.drawingBufferWidth).toEqual(5);
+        expect(context.drawingBufferHeight).toEqual(10);
+      });
 
-        const c = createCanvas(5, 10);
-        const sc = sharedContext.createSceneContext(c);
-        expect(sc.drawingBufferWidth).toEqual(c.width);
-        expect(sc.drawingBufferHeight).toEqual(c.height);
-        expect(sc.drawingBufferWidth).not.toEqual(
-          sharedContext._context.drawingBufferWidth,
+      it("resizes one scene canvas independently of another", async function () {
+        const firstCanvas = createCanvas(2, 3);
+        const first = sharedContext.createSceneContext(firstCanvas);
+        const second = sharedContext.createSceneContext(createCanvas(3, 2));
+        firstCanvas.width = 5;
+        firstCanvas.height = 7;
+        const red = new ClearCommand({ color: Color.RED });
+        const green = new ClearCommand({ color: Color.LIME });
+        const redPixels = await readWebGPUPixels(
+          first,
+          () => red.execute(first),
+          {
+            x: 4,
+            y: 6,
+            width: 1,
+            height: 1,
+          },
         );
-        expect(sc.drawingBufferHeight).not.toEqual(
-          sharedContext._context.drawingBufferHeight,
+        const greenPixels = await readWebGPUPixels(
+          second,
+          () => green.execute(second),
+          {
+            x: 2,
+            y: 1,
+            width: 1,
+            height: 1,
+          },
         );
-      });
-
-      it("resizes off-screen canvas to be at least as large as on-screen canvas", function () {
-        if (webglStub) {
-          return;
-        }
-
-        const c = createCanvas(5, 10);
-        const ctx = sharedContext.createSceneContext(c);
-        const sharedCanvas = sharedContext._context.canvas;
-        const startWidth = sharedCanvas.width;
-        const startHeight = sharedCanvas.height;
-        expect(startWidth).toBeGreaterThan(c.width);
-        expect(startHeight).toBeGreaterThan(c.height);
-
-        ctx.beginFrame();
-        expect(sharedCanvas.width).toEqual(startWidth);
-        expect(sharedCanvas.height).toEqual(startHeight);
-
-        c.width = startWidth + 5;
-        expect(sharedCanvas.width).toEqual(startWidth);
-
-        ctx.beginFrame();
-        expect(sharedCanvas.width).toEqual(c.width);
-        expect(sharedCanvas.height).toEqual(startHeight);
-
-        c.height = startHeight + 10;
-        ctx.beginFrame();
-        expect(sharedCanvas.width).toEqual(c.width);
-        expect(sharedCanvas.height).toEqual(c.height);
-
-        c.width = 5;
-        c.height = 10;
-        expect(sharedCanvas.width).toEqual(startWidth + 5);
-        expect(sharedCanvas.height).toEqual(startHeight + 10);
+        expectWebGPUPixels(redPixels, [255, 0, 0, 255]);
+        expectWebGPUPixels(greenPixels, [0, 255, 0, 255]);
+        expect(second.drawingBufferWidth).toEqual(3);
+        expect(second.drawingBufferHeight).toEqual(2);
       });
     });
 
-    it("destroys shared Context after all scene contexts are destroyed", function () {
-      if (webglStub) {
-        return;
-      }
-      const sc = sharedContext._context;
-      expect(sc.isDestroyed()).toEqual(false);
-      expect(sharedContext._canvases).toEqual([]);
+    it("destroys the shared device after all scene contexts are destroyed", async function () {
+      const first = sharedContext.createSceneContext(createCanvas());
+      const second = sharedContext.createSceneContext(createCanvas());
+      const lost = first.device.lost;
 
-      const canvases = [
-        document.createElement("canvas"),
-        document.createElement("canvas"),
-      ];
-      const contexts = canvases.map((canvas) =>
-        sharedContext.createSceneContext(canvas),
-      );
-      expect(sharedContext._canvases).toEqual(canvases);
+      first.destroy();
+      expect(first.isDestroyed()).toBe(true);
+      expect(sharedContext.isDestroyed()).toBe(false);
 
-      contexts[0].destroy();
-      expect(contexts[0].isDestroyed()).toEqual(true);
-      expect(sharedContext._canvases).toEqual([canvases[1]]);
-      expect(sc.isDestroyed()).toEqual(false);
-      expect(function () {
-        expect(contexts[0].canvas).not.toBe(undefined);
-      }).toThrowDeveloperError();
-
-      contexts[1].destroy();
-      expect(contexts[1].isDestroyed()).toEqual(true);
-      expect(sharedContext._canvases).toEqual([]);
-      expect(sc.isDestroyed()).toEqual(true);
+      second.destroy();
+      expect(sharedContext.isDestroyed()).toBe(true);
+      expect((await lost).reason).toBe("destroyed");
     });
 
-    it("does not auto-destroy after all scene context are destroyed if so specified", function () {
-      if (webglStub) {
-        return;
+    it("keeps the shared context after the last scene context when autoDestroy is false", async function () {
+      const owner = sharedContext.createSceneContext(createCanvas());
+      const shared = await SharedContext.create({
+        autoDestroy: false,
+        device: owner.device,
+      });
+      try {
+        const context = shared.createSceneContext(createCanvas());
+        expect(context.device).toBe(owner.device);
+        context.destroy();
+        expect(context.isDestroyed()).toBe(true);
+        expect(shared.isDestroyed()).toBe(false);
+      } finally {
+        shared.destroy();
       }
-      const sc = new SharedContext({ autoDestroy: false });
-      const ctxt = sc.createSceneContext(document.createElement("canvas"));
-      ctxt.destroy();
-      expect(sc._canvases).toEqual([]);
-      expect(ctxt.isDestroyed()).toBe(true);
-      expect(sc.isDestroyed()).toBe(false);
-
-      sc.destroy();
-      expect(sc.isDestroyed()).toBe(true);
+      const white = new ClearCommand({ color: Color.WHITE });
+      const pixels = await readWebGPUPixels(owner, () => white.execute(owner));
+      expectWebGPUPixels(pixels, [255, 255, 255, 255]);
     });
   },
   "WebGL",

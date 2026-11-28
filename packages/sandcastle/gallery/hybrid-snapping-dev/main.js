@@ -163,9 +163,9 @@ Sandcastle.addToolbarButton("Reset average", function () {
 const snapper = await Cesium.IonSnapService.fromAssetId(ASSET_ID);
 
 // This function performs a client-side snap at a requested screen position.
-function clientSnap(screenPos) {
+async function clientSnap(screenPos) {
   markers.show = false;
-  const hit = viewer.scene.snap(screenPos);
+  const hit = await viewer.scene.snap(screenPos);
   markers.show = true;
   return hit;
 }
@@ -177,8 +177,10 @@ const scratchPickRay = new Cesium.Ray();
 // surface under the cursor, approximating the server's Nearest behavior. While
 // hovering and moving, the snap hit is used for visual feedback so the user
 // can tell what will be the snap point committed once they decide to click.
-viewer.screenSpaceEventHandler.setInputAction(function onMouseMove(movement) {
-  const hit = clientSnap(movement.endPosition);
+viewer.screenSpaceEventHandler.setInputAction(async function onMouseMove(
+  movement,
+) {
+  const hit = await clientSnap(movement.endPosition);
   if (Cesium.defined(hit)) {
     hoverPoint.show = true;
     hoverPoint.position = hit.position;
@@ -193,7 +195,7 @@ viewer.screenSpaceEventHandler.setInputAction(function onMouseMove(movement) {
   // color, because these positions have no element and cannot be committed
   // to a server snap.
   markers.show = false;
-  let position = viewer.scene.pickPosition(movement.endPosition);
+  let position = await viewer.scene.pickPosition(movement.endPosition);
   markers.show = true;
   if (!Cesium.defined(position)) {
     position = viewer.camera.pickEllipsoid(
@@ -238,7 +240,7 @@ viewer.screenSpaceEventHandler.setInputAction(async function onLeftClick(
   const screenPos = Cesium.Cartesian2.clone(movement.position);
   const sequence = ++clickSequence;
 
-  const clientHit = clientSnap(screenPos);
+  const clientHit = await clientSnap(screenPos);
 
   // Step 2a — Which element? The server snap is per-element, and element
   // discovery is inherently client-side. Prefer the client-snapped feature so
@@ -249,7 +251,7 @@ viewer.screenSpaceEventHandler.setInputAction(async function onLeftClick(
   let pickFeature = clientHit?.object;
   if (!Cesium.defined(pickFeature)) {
     markers.show = false;
-    pickFeature = viewer.scene.pick(screenPos, 25, 25);
+    pickFeature = await viewer.scene.pick(screenPos, 25, 25);
     markers.show = true;
   }
   if (
@@ -269,7 +271,7 @@ viewer.screenSpaceEventHandler.setInputAction(async function onLeftClick(
   // has to refine it against the true source geometry, and any remaining
   // client-vs-server separation cleanly measures the client snap's error.
   const clientPosition =
-    clientHit?.position ?? viewer.scene.pickPosition(screenPos);
+    clientHit?.position ?? (await viewer.scene.pickPosition(screenPos));
   if (!Cesium.defined(clientPosition)) {
     console.warn("no position under cursor");
     return;

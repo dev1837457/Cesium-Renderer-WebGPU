@@ -421,6 +421,8 @@ function FrameState(context, creditDisplay, jobScheduler) {
    */
   this.useLogDepth = false;
 
+  this.highDynamicRange = false;
+
   /**
    * Additional state used to update 3D Tilesets.
    *

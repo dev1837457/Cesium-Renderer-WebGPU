@@ -249,12 +249,23 @@ EdgeVisibilityPipelineStage.process = function (
 
   // Store edge geometry metadata so the renderer can issue a separate edges pass.
   // Use TRIANGLES instead of LINES to support wide lines via quad tessellation
+  const locations = edgeGeometry.attributeLocations;
   renderResources.edgeGeometry = {
     vertexArray: edgeGeometry.vertexArray,
     indexCount: edgeGeometry.indexCount,
     primitiveType: PrimitiveType.TRIANGLES,
     pass: Pass.CESIUM_3D_TILE_EDGES,
     lineWidth: lineWidth,
+    attributeLocations: {
+      type: locations.get(edgeTypeLocation),
+      normalA: locations.get(faceNormalALocation),
+      normalB: locations.get(faceNormalBLocation),
+      other: locations.get(edgeOtherPosLocation),
+      side: locations.get(edgeOffsetLocation),
+      featureId: locations.get(edgeFeatureIdLocation),
+      color: locations.get(edgeColorLocation),
+      cumulativeDistance: locations.get(edgeCumDistLocation),
+    },
   };
 };
 
@@ -654,9 +665,7 @@ function createQuadEdgeGeometry(
     renderResources.runtimePrimitive.primitive,
     VertexAttributeSemantic.POSITION,
   );
-  const srcPos = defined(positionAttribute.typedArray)
-    ? positionAttribute.typedArray
-    : ModelReader.readAttributeAsTypedArray(positionAttribute);
+  const srcPos = ModelReader.readAttributeAsTypedArray(positionAttribute);
 
   // Create arrays for quad vertices
   const edgePosArray = new Float32Array(totalVerts * 3);
@@ -984,6 +993,7 @@ function createQuadEdgeGeometry(
   }
 
   const primitive = renderResources.runtimePrimitive.primitive;
+  let hasEdgeFeatureIds = false;
   if (defined(primitive.featureIds) && primitive.featureIds.length > 0) {
     const firstFeatureIdSet = primitive.featureIds[0];
 
@@ -995,6 +1005,7 @@ function createQuadEdgeGeometry(
       );
 
       if (defined(featureIdAttribute)) {
+        hasEdgeFeatureIds = true;
         const featureIds = defined(featureIdAttribute.typedArray)
           ? featureIdAttribute.typedArray
           : ModelReader.readAttributeAsTypedArray(featureIdAttribute);
@@ -1026,6 +1037,11 @@ function createQuadEdgeGeometry(
     }
   }
 
+  const attributeLocations = new Map();
+  for (const [location, attribute] of attributes.entries()) {
+    attributeLocations.set(attribute.index, location);
+    attribute.index = location;
+  }
   const vertexArray = new VertexArray({
     context,
     attributes,
@@ -1035,8 +1051,8 @@ function createQuadEdgeGeometry(
   return {
     vertexArray,
     indexCount: numIndices,
-    hasEdgeFeatureIds:
-      defined(primitive.featureIds) && primitive.featureIds.length > 0,
+    hasEdgeFeatureIds,
+    attributeLocations,
   };
 }
 

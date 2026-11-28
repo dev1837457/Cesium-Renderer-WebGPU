@@ -1,28 +1,32 @@
-import { clone } from "@cesium/core";
 import { Context } from "@cesium/engine";
 import createCanvas from "./createCanvas.js";
 import createFrameState from "./createFrameState.js";
-import getWebGLStub from "./getWebGLStub.js";
+import { requireWebGPU } from "./webgpu.js";
 
 function createContext(options, canvasWidth, canvasHeight) {
-  // clone options so we can change properties
-  options = clone(options ?? {});
-  options.webgl = clone(options.webgl ?? {});
-  options.webgl.antialias = options.webgl.antialias ?? false;
-  if (!!window.webglStub) {
-    options.getWebGLStub = getWebGLStub;
-  }
-
   const canvas = createCanvas(canvasWidth, canvasHeight);
-  const context = new Context(canvas, options);
-
-  if (!!window.webglValidation) {
-    context.validateShaderProgram = true;
-    context.validateFramebuffer = true;
-    context.logShaderCompilation = true;
-    context.throwOnWebGLError = true;
+  try {
+    return initializeSpecContext(
+      new Context(canvas, { ...window.webgpuSpecContextOptions, ...options }),
+    );
+  } catch (error) {
+    canvas.remove();
+    throw error;
   }
+}
 
+export async function createWebGPUContext(options, canvasWidth, canvasHeight) {
+  await requireWebGPU();
+  const canvas = createCanvas(canvasWidth, canvasHeight);
+  try {
+    return initializeSpecContext(await Context.create(canvas, options));
+  } catch (error) {
+    canvas.remove();
+    throw error;
+  }
+}
+
+function initializeSpecContext(context) {
   const us = context.uniformState;
   us.update(createFrameState(context));
 

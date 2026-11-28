@@ -1,29 +1,33 @@
-import { Color, IndexDatatype, PixelDatatype, PixelFormat } from "@cesium/core";
+import { Color, IndexDatatype } from "@cesium/core";
 import {
   Buffer,
   BufferUsage,
   Context,
   ContextLimits,
   ClearCommand,
+  RenderState,
 } from "../../index.js";
-import createContext from "../../../../Specs/createContext.js";
+import { createWebGPUContext } from "../../../../Specs/createContext.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUPixels,
+} from "../../../../Specs/webgpu.js";
 
 describe(
   "Renderer/Context",
   function () {
     let context;
-    const webglStub = !!window.webglStub;
 
-    beforeAll(function () {
-      context = createContext();
+    beforeAll(async function () {
+      context = await createWebGPUContext();
     });
 
     afterAll(function () {
-      context.destroyForSpecs();
+      context?.destroyForSpecs();
     });
 
-    it("has a unique ID", function () {
-      const c = createContext();
+    it("has a unique ID", async function () {
+      const c = await createWebGPUContext();
       expect(c.id).toBeDefined();
       expect(c.id).not.toEqual(context.id);
       c.destroyForSpecs();
@@ -35,31 +39,6 @@ describe(
 
     it("get stencilBits", function () {
       expect(context.stencilBits).toBeGreaterThanOrEqual(0);
-    });
-
-    it("detects ETC2 support from WEBGL_compressed_texture_etc", function () {
-      if (webglStub) {
-        return;
-      }
-
-      const fakeExtension = {};
-      const prototypes = [WebGLRenderingContext.prototype];
-      if (typeof WebGL2RenderingContext !== "undefined") {
-        prototypes.push(WebGL2RenderingContext.prototype);
-      }
-      for (const prototype of prototypes) {
-        const getExtension = prototype.getExtension;
-        spyOn(prototype, "getExtension").and.callFake(function (name) {
-          if (name === "WEBGL_compressed_texture_etc") {
-            return fakeExtension;
-          }
-          return getExtension.call(this, name);
-        });
-      }
-
-      const c = createContext();
-      expect(c.etc).toBe(true);
-      c.destroyForSpecs();
     });
 
     it("get maximumCombinedTextureImageUnits", function () {
@@ -140,155 +119,85 @@ describe(
       expect(ContextLimits.maximumViewportHeight).toBeGreaterThan(0);
     });
 
-    it("gets antialias", function () {
-      const c = createContext({
-        webgl: {
-          antialias: false,
-        },
+    it("evaluates fragment derivatives", async function () {
+      const command = context.createViewportQuadCommand(`
+        @fragment fn main(@builtin(position) position: vec4f) -> @location(0) vec4f {
+          return vec4f(dpdx(position.x) - 1.0, dpdy(position.y) - 1.0, 1.0, 1.0);
+        }`);
+      try {
+        const pixels = await readWebGPUPixels(context, () =>
+          command.execute(context),
+        );
+        expectWebGPUPixels(pixels, [0, 0, 255, 255]);
+      } finally {
+        command.shaderProgram.destroy();
+      }
+    });
+
+    it("creates a buffer with 32-bit indices", function () {
+      const buffer = Buffer.createIndexBuffer({
+        context,
+        typedArray: new Uint32Array([0, 1, 65536]),
+        usage: BufferUsage.STREAM_DRAW,
+        indexDatatype: IndexDatatype.UNSIGNED_INT,
       });
-      expect(c.antialias).toEqual(false);
-      c.destroyForSpecs();
-    });
-
-    it("gets the standard derivatives extension", function () {
-      let fs = "";
-
-      if (context.standardDerivatives && !context.webgl2) {
-        fs += "#extension GL_OES_standard_derivatives : enable\n";
-      }
-
-      fs += "void main()\n" + "{\n";
-
-      if (context.standardDerivatives) {
-        fs += "  out_FragColor = vec4(dFdx(1.0), dFdy(1.0), 1.0, 1.0);\n";
-      } else {
-        fs += "  out_FragColor = vec4(1.0);\n";
-      }
-
-      fs += "}";
-
-      const expected = context.standardDerivatives
-        ? [0, 0, 255, 255]
-        : [255, 255, 255, 255];
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender(expected);
-    });
-
-    it("gets the element index uint extension", function () {
-      if (context.elementIndexUint) {
-        const buffer = Buffer.createIndexBuffer({
-          context: context,
-          sizeInBytes: 6,
-          usage: BufferUsage.STREAM_DRAW,
-          indexDatatype: IndexDatatype.UNSIGNED_INT,
-        });
-        expect(buffer).toBeDefined();
-        buffer.destroy();
-      } else {
-        expect(function () {
-          Buffer.createIndexBuffer({
-            context: context,
-            sizeInBytes: 6,
-            usage: BufferUsage.STREAM_DRAW,
-            indexDatatype: IndexDatatype.UNSIGNED_INT,
-          });
-        }).toThrowDeveloperError();
-      }
+      expect(buffer.indexFormat).toBe("uint32");
+      expect(buffer.numberOfIndices).toBe(3);
+      buffer.destroy();
     });
 
     it("gets the depth texture extension", function () {
       expect(context.depthTexture).toBeDefined();
     });
 
-    it("gets the texture float extension", function () {
-      expect(context.floatingPointTexture).toBeDefined();
-    });
-
-    it("gets texture filter anisotropic extension", function () {
-      expect(context.textureFilterAnisotropic).toBeDefined();
-    });
-
-    it("gets texture filter anisotropic extension", function () {
-      expect(context.textureFilterAnisotropic).toBeDefined();
-    });
-
     it("gets maximum texture filter anisotropy", function () {
-      if (context.textureFilterAnisotropic) {
-        expect(
-          ContextLimits.maximumTextureFilterAnisotropy,
-        ).toBeGreaterThanOrEqual(2);
-      } else {
-        expect(ContextLimits.maximumTextureFilterAnisotropy).toEqual(1);
-      }
+      expect(ContextLimits.maximumTextureFilterAnisotropy).toBe(16);
     });
 
-    it("gets vertex array object extension", function () {
-      expect(context.vertexArrayObject).toBeDefined();
-    });
-
-    it("get the fragment depth extension", function () {
-      if (context.fragmentDepth && !context.webgl2) {
-        return;
-      }
-
-      const fs =
-        "void main()\n" +
-        "{\n" +
-        "  out_FragColor = vec4(1.0, 0.0, 0.0, 1.0);\n" +
-        "}";
-
-      expect({
-        context: context,
-        fragmentShader: fs,
-        depth: 0.5,
-      }).contextToRender([255, 0, 0, 255]);
-
-      let fsFragDepth = "#extension GL_EXT_frag_depth : enable\n";
-
-      fsFragDepth +=
-        "void main()\n" +
-        "{\n" +
-        "    out_FragColor = vec4(0.0, 1.0, 0.0, 1.0);\n";
-
-      if (context.fragmentDepth) {
-        fsFragDepth += "    gl_FragDepth";
-        if (!context.webgl2) {
-          fsFragDepth += "EXT";
+    it("writes fragment depth for depth testing", async function () {
+      const renderState = RenderState.fromCache({
+        depthTest: { enabled: true },
+      });
+      const shader = (color, depth) => `
+        struct Output {
+          @location(0) color: vec4f,
+          @builtin(frag_depth) depth: f32,
         }
-        fsFragDepth += " = 0.0;\n";
+        @fragment fn main() -> Output { return Output(vec4f(${color}), ${depth}); }`;
+      const red = context.createViewportQuadCommand(
+        shader("1.0, 0.0, 0.0, 1.0", "0.5"),
+        { renderState },
+      );
+      const green = context.createViewportQuadCommand(
+        shader("0.0, 1.0, 0.0, 1.0", "0.0"),
+        { renderState },
+      );
+      try {
+        const redPixels = await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          red.execute(context);
+        });
+        expectWebGPUPixels(redPixels, [255, 0, 0, 255]);
+        const greenPixels = await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          red.execute(context);
+          green.execute(context);
+        });
+        expectWebGPUPixels(greenPixels, [0, 255, 0, 255]);
+      } finally {
+        green.shaderProgram.destroy();
+        red.shaderProgram.destroy();
       }
-
-      fsFragDepth += "}\n";
-
-      const expected = [0, 255, 0, 255];
-      expect({
-        context: context,
-        fragmentShader: fsFragDepth,
-        depth: 1.0,
-        clear: false,
-      }).contextToRender(expected);
     });
 
-    it("get the draw buffers extension", function () {
-      expect(context.drawBuffers).toBeDefined();
+    it("gets the maximum number of draw buffers", function () {
+      expect(ContextLimits.maximumDrawBuffers).toEqual(
+        context.device.limits.maxColorAttachments,
+      );
     });
 
-    it("get the maximum number of draw buffers", function () {
-      if (context.drawBuffers) {
-        expect(ContextLimits.maximumDrawBuffers).toBeGreaterThanOrEqual(1);
-      } else {
-        expect(ContextLimits.maximumDrawBuffers).toEqual(1);
-      }
-    });
-
-    it("get the maximum number of color attachments", function () {
-      if (context.drawBuffers) {
-        expect(ContextLimits.maximumColorAttachments).toBeGreaterThanOrEqual(4);
-      } else {
-        expect(ContextLimits.maximumColorAttachments).toEqual(1);
-      }
+    it("gets the maximum number of color attachments", function () {
+      expect(ContextLimits.maximumColorAttachments).toBeGreaterThanOrEqual(4);
     });
 
     it("can create a pick ID and retrieve an object by pick color", function () {
@@ -306,7 +215,9 @@ describe(
     });
 
     it("returns undefined when retrieving an object by unknown pick color", function () {
-      expect(context.getObjectByPickColor(Color.WHITE)).toBeUndefined();
+      expect(
+        context.getObjectByPickColor(Color.WHITE.toRgba()),
+      ).toBeUndefined();
     });
 
     it("throws when getObjectByPickColor is called without a color", function () {
@@ -321,30 +232,33 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("isDestroyed", function () {
-      const c = createContext();
+    it("isDestroyed", async function () {
+      const c = await createWebGPUContext();
       expect(c.isDestroyed()).toEqual(false);
       c.destroyForSpecs();
       expect(c.isDestroyed()).toEqual(true);
     });
 
-    it("destroying Context loses the WebGL context", function () {
-      if (!!window.webglStub) {
-        pending("Context loss cannot be observed with the WebGL stub");
-      }
-
-      const contextToDestroy = createContext();
-      contextToDestroy.throwOnWebGLError = true;
-      // getContext returns the existing, unwrapped context for this canvas
-      const gl = contextToDestroy.canvas.getContext(
-        contextToDestroy.webgl2 ? "webgl2" : "webgl",
-      );
-      contextToDestroy.destroyForSpecs();
-      expect(gl.isContextLost()).toBe(true);
+    it("destroying Context destroys a device it acquired", async function () {
+      const ownedContext = await createWebGPUContext();
+      const lost = ownedContext.device.lost;
+      ownedContext.destroyForSpecs();
+      expect((await lost).reason).toBe("destroyed");
     });
 
-    it("destroying Context destroys objects in cache", function () {
-      const c = createContext();
+    it("uses a supplied device for multiple contexts", async function () {
+      const shared = await createWebGPUContext({ device: context.device });
+      expect(shared.device).toBe(context.device);
+      shared.destroyForSpecs();
+      const white = new ClearCommand({ color: Color.WHITE });
+      const pixels = await readWebGPUPixels(context, () =>
+        white.execute(context),
+      );
+      expectWebGPUPixels(pixels, [255, 255, 255, 255]);
+    });
+
+    it("destroying Context destroys objects in cache", async function () {
+      const c = await createWebGPUContext();
       const destroyableObject = jasmine.createSpyObj("destroyableObject", [
         "destroy",
       ]);
@@ -353,96 +267,31 @@ describe(
       expect(destroyableObject.destroy).toHaveBeenCalled();
     });
 
-    it("non-destroyable objects are allowed in the cache", function () {
-      const c = createContext();
+    it("non-destroyable objects are allowed in the cache", async function () {
+      const c = await createWebGPUContext();
       const nonDestroyableObject = {};
       c.cache.foo = nonDestroyableObject;
       c.destroyForSpecs();
     });
 
-    it("returns the underling drawingBufferWidth", function () {
-      const c = createContext(undefined, 1024, 768);
+    it("returns the underlying drawingBufferWidth", async function () {
+      const c = await createWebGPUContext(undefined, 1024, 768);
       expect(c.drawingBufferWidth).toBe(1024);
       c.destroyForSpecs();
     });
 
-    it("returns the underling drawingBufferHeight", function () {
-      const c = createContext(undefined, 1024, 768);
+    it("returns the underlying drawingBufferHeight", async function () {
+      const c = await createWebGPUContext(undefined, 1024, 768);
       expect(c.drawingBufferHeight).toBe(768);
       c.destroyForSpecs();
     });
 
-    it("requestWebgl1 works", function () {
-      const c1 = createContext({
-        requestWebgl1: true,
-      });
-      expect(c1._webgl2).toBe(false);
-
-      if (!webglStub) {
-        const c2 = createContext({
-          requestWebgl1: false,
-        });
-        expect(c2._webgl2).toBe(true);
-      }
-    });
-
-    it("readPixels", function () {
-      if (webglStub) {
-        return;
-      }
-      const c = createContext();
-      const command = new ClearCommand({
-        color: Color.WHITE,
-      });
-      command.execute(c);
-      const pixels = c.readPixels();
-      expect(pixels).toBeDefined();
-      expect(pixels).toEqual([255, 255, 255, 255]);
-      c.destroyForSpecs();
-    });
-
-    it("readPixels using PBO", function () {
-      if (webglStub) {
-        return;
-      }
-      const c = createContext();
-      if (!c.webgl2) {
-        return;
-      }
-      const command = new ClearCommand({
-        color: Color.WHITE,
-      });
-      command.execute(c);
-      const pixelBuffer = c.readPixelsToPBO({
-        width: 1,
-        height: 1,
-      });
-      const pixels = PixelFormat.createTypedArray(
-        PixelFormat.RGBA,
-        PixelDatatype.UNSIGNED_BYTE,
-        1,
-        1,
+    it("readPixels", async function () {
+      const command = new ClearCommand({ color: Color.WHITE });
+      const pixels = await readWebGPUPixels(context, () =>
+        command.execute(context),
       );
-      pixelBuffer.getBufferData(pixels);
-      pixelBuffer.destroy();
-      expect(pixels).toBeDefined();
-      expect(pixels).toEqual([255, 255, 255, 255]);
-      c.destroyForSpecs();
-    });
-
-    it(`readPixels using PBO throws without WebGL 2`, function () {
-      if (webglStub) {
-        return;
-      }
-      const c = createContext({
-        requestWebgl1: true,
-      });
-      expect(function () {
-        c.readPixelsToPBO();
-      }).toThrowDeveloperError(
-        "A WebGL 2 context is required to read pixels using a PBO.",
-      );
-      c.destroyForSpecs();
+      expectWebGPUPixels(pixels, [255, 255, 255, 255]);
     });
   },
   "WebGL",

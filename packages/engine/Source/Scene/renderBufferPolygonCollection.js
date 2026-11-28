@@ -9,6 +9,7 @@ import {
   IndexDatatype,
   PrimitiveType,
   defined,
+  dequantizeComponent,
 } from "@cesium/core";
 import BufferPolygon from "./BufferPolygon.js";
 import Buffer from "../Renderer/Buffer.js";
@@ -16,15 +17,16 @@ import BufferUsage from "../Renderer/BufferUsage.js";
 import VertexArray from "../Renderer/VertexArray.js";
 import RenderState from "../Renderer/RenderState.js";
 import BlendingState from "./BlendingState.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
-import BufferPolygonMaterialVS from "../Shaders/BufferPolygonMaterialVS.js";
-import BufferPolygonMaterialFS from "../Shaders/BufferPolygonMaterialFS.js";
+import bufferPrimitiveSource from "../Shaders/WebGPU/BufferPrimitive.js";
+import bufferPolygonSource from "../Shaders/WebGPU/BufferPolygon.js";
+import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
 import BufferPolygonMaterial from "./BufferPolygonMaterial.js";
 import BlendOption from "./BlendOption.js";
 import BufferPrimitiveCollection from "./BufferPrimitiveCollection.js";
+import bindBufferPrimitives from "./bindBufferPrimitives.js";
 
 /** @import {TypedArray} from "@cesium/core"; */
 /** @import FrameState from "./FrameState.js"; */
@@ -99,6 +101,8 @@ function renderBufferPolygonCollection(collection, frameState, renderContext) {
   };
   const tracker = renderContext.changeTracker;
   const useFloat64 = collection._positionDatatype === ComponentDatatype.DOUBLE;
+  const useIntegerPosition =
+    !useFloat64 && collection._positionDatatype !== ComponentDatatype.FLOAT;
   const attributeLocations = useFloat64
     ? BufferPolygonAttributeLocationsFloat64
     : BufferPolygonAttributeLocations;
@@ -117,7 +121,11 @@ function renderBufferPolygonCollection(collection, frameState, renderContext) {
 
     renderContext.attributeArrays = {
       ...(!useFloat64
-        ? { position: collection._positionView }
+        ? {
+            position: useIntegerPosition
+              ? new Float32Array(vertexCountMax * 3)
+              : collection._positionView,
+          }
         : {
             positionHigh: new Float32Array(vertexCountMax * 3),
             positionLow: new Float32Array(vertexCountMax * 3),
@@ -198,8 +206,17 @@ function renderBufferPolygonCollection(collection, frameState, renderContext) {
         tOffset++;
       }
 
-      // For precision <=32-bit, attributeArrays.position is a view on the
-      // collection's positionView, and doesn't need manual updates.
+      if (useIntegerPosition) {
+        const positions = attributeArrays.position;
+        const source = polygon.getPositions();
+        const normalized = collection._positionNormalized;
+        for (let index = 0; index < source.length; index++) {
+          positions[vOffset * 3 + index] = normalized
+            ? dequantizeComponent(source[index], collection._positionDatatype)
+            : source[index];
+        }
+      }
+      // Floating-point positions already share the collection's view.
       if (!useFloat64) {
         continue;
       }
@@ -239,9 +256,8 @@ function renderBufferPolygonCollection(collection, frameState, renderContext) {
           ? [
               {
                 index: BufferPolygonAttributeLocations.position,
-                componentDatatype: collection._positionDatatype,
+                componentDatatype: ComponentDatatype.FLOAT,
                 componentsPerAttribute: 3,
-                normalize: collection._positionNormalized,
                 vertexBuffer: Buffer.createVertexBuffer({
                   typedArray: attributeArrays.position,
                   context,
@@ -275,6 +291,7 @@ function renderBufferPolygonCollection(collection, frameState, renderContext) {
           index: attributeLocations.pickColor,
           componentDatatype: ComponentDatatype.UNSIGNED_BYTE,
           componentsPerAttribute: 4,
+          normalize: true,
           vertexBuffer: Buffer.createVertexBuffer({
             typedArray: attributeArrays.pickColor,
             context,
@@ -357,16 +374,32 @@ function renderBufferPolygonCollection(collection, frameState, renderContext) {
   }
 
   if (!defined(renderContext.shaderProgram)) {
+    const nativeSource = bufferPolygonSource
+      .replace(
+        "POSITION_ATTRIBUTES",
+        useFloat64
+          ? "@location(0) positionHigh: vec3f, @location(1) positionLow: vec3f,"
+          : "@location(0) position: vec3f,",
+      )
+      .replace(
+        "POLYGON_POSITION",
+        useFloat64
+          ? "(input.positionHigh - uniforms.cameraHigh.xyz) + (input.positionLow - uniforms.cameraLow.xyz)"
+          : "input.position",
+      )
+      .replace("PICK_LOCATION", String(attributeLocations.pickColor))
+      .replace("COLOR_LOCATION", String(attributeLocations.showColorAlpha));
+    const source = `${bufferPrimitiveSource}\n${nativeSource}\n${weightedTranslucency}`;
     renderContext.shaderProgram = ShaderProgram.fromCache({
       context,
-      vertexShaderSource: new ShaderSource({
-        sources: [BufferPolygonMaterialVS],
-        defines: useFloat64 ? ["USE_FLOAT64"] : [],
-      }),
-      fragmentShaderSource: new ShaderSource({
-        sources: [BufferPolygonMaterialFS],
-      }),
-      attributeLocations,
+      vertexShaderSource: source,
+      fragmentShaderSource: source,
+      vertexShaderEntryPoint: "vertex",
+      fragmentShaderEntryPoint: "fragment",
+      pickFragmentEntryPoint: "pick",
+      oitFragmentEntryPoint: "oit",
+      getBindGroups: bindBufferPrimitives,
+      bindingKey: "buffer-polygon-collection",
     });
   }
 

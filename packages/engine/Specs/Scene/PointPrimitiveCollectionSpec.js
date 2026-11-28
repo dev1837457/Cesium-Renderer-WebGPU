@@ -15,7 +15,11 @@ import {
   PointPrimitiveCollection,
   SplitDirection,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUScenePixels,
+} from "../../../../Specs/webgpu.js";
 
 describe(
   "Scene/PointPrimitiveCollection",
@@ -24,13 +28,13 @@ describe(
     let camera;
     let pointPrimitives;
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
       camera = scene.camera;
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     beforeEach(function () {
@@ -44,7 +48,7 @@ describe(
 
     afterEach(function () {
       // pointPrimitives are destroyed by removeAll().
-      scene.primitives.removeAll();
+      scene?.primitives.removeAll();
     });
 
     it("constructs a default pointPrimitive", function () {
@@ -177,7 +181,9 @@ describe(
       });
       camera.position = new Cartesian3(2.0, 0.0, 0.0);
 
+      scene.updateFrameState();
       const frameState = scene.frameState;
+      frameState.passes.render = true;
       frameState.commandList.length = 0;
       pointPrimitives.blendOption = BlendOption.OPAQUE_AND_TRANSLUCENT;
       pointPrimitives.update(frameState);
@@ -210,7 +216,7 @@ describe(
       expect(p.translucencyByDistance).not.toBeDefined();
     });
 
-    it("renders pointPrimitive with scaleByDistance", function () {
+    it("renders pointPrimitive with scaleByDistance", async function () {
       pointPrimitives.add({
         position: Cartesian3.ZERO,
         scaleByDistance: new NearFarScalar(2.0, 1.0, 4.0, 0.0),
@@ -218,13 +224,13 @@ describe(
       });
 
       camera.position = new Cartesian3(2.0, 0.0, 0.0);
-      expect(scene).toRender([0, 255, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
 
       camera.position = new Cartesian3(4.0, 0.0, 0.0);
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("renders pointPrimitive with translucencyByDistance", function () {
+    it("renders pointPrimitive with translucencyByDistance", async function () {
       pointPrimitives.add({
         position: Cartesian3.ZERO,
         translucencyByDistance: new NearFarScalar(2.0, 1.0, 4.0, 0.0),
@@ -232,13 +238,13 @@ describe(
       });
 
       camera.position = new Cartesian3(2.0, 0.0, 0.0);
-      expect(scene).toRender([0, 255, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
 
       camera.position = new Cartesian3(4.0, 0.0, 0.0);
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("does not render pointPrimitive if show is false", function () {
+    it("does not render pointPrimitive if show is false", async function () {
       pointPrimitives.add({
         position: Cartesian3.ZERO,
         translucencyByDistance: new NearFarScalar(2.0, 1.0, 4.0, 0.0),
@@ -246,10 +252,10 @@ describe(
       });
 
       camera.position = new Cartesian3(2.0, 0.0, 0.0);
-      expect(scene).toRender([0, 255, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
 
       pointPrimitives.show = false;
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
     it("throws scaleByDistance with nearDistance === farDistance", function () {
@@ -302,7 +308,7 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("renders pointPrimitive with distanceDisplayCondition", function () {
+    it("renders pointPrimitive with distanceDisplayCondition", async function () {
       pointPrimitives.add({
         position: Cartesian3.ZERO,
         color: Color.LIME,
@@ -310,13 +316,13 @@ describe(
       });
 
       camera.position = new Cartesian3(200.0, 0.0, 0.0);
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       camera.position = new Cartesian3(50.0, 0.0, 0.0);
-      expect(scene).toRender([0, 255, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
 
       camera.position = new Cartesian3(5.0, 0.0, 0.0);
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
     it("throws new pointPrimitive with invalid distanceDisplayCondition (near >= far)", function () {
@@ -336,7 +342,7 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("renders with disableDepthTestDistance", function () {
+    it("renders with disableDepthTestDistance", async function () {
       const p = pointPrimitives.add({
         position: new Cartesian3(-1.0, 0.0, 0.0),
         pixelSize: 10.0,
@@ -348,10 +354,10 @@ describe(
         color: Color.BLUE,
       });
 
-      expect(scene).toRender([0, 0, 255, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 255, 255]);
 
       p.disableDepthTestDistance = Number.POSITIVE_INFINITY;
-      expect(scene).toRender([0, 255, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
     });
 
     it("throws with new point primitive with invalid disableDepthTestDistance (< 0.0)", function () {
@@ -499,11 +505,11 @@ describe(
       expect(pointPrimitives.contains(new Cartesian2())).toEqual(false);
     });
 
-    it("does not render when constructed", function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+    it("does not render when constructed", async function () {
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("modifies and removes a pointPrimitive, then renders", function () {
+    it("modifies and removes a pointPrimitive, then renders", async function () {
       const p1 = pointPrimitives.add({
         position: Cartesian3.ZERO,
         color: Color.LIME,
@@ -513,39 +519,39 @@ describe(
         color: Color.BLUE,
       });
 
-      expect(scene).toRender([0, 255, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
 
       p1.pixelSize = 2.0;
       pointPrimitives.remove(p1);
-      expect(scene).toRender([0, 0, 255, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 255, 255]);
     });
 
-    it("renders a green pointPrimitive", function () {
+    it("renders a green pointPrimitive", async function () {
       pointPrimitives.add({
         position: Cartesian3.ZERO,
         color: Color.LIME,
       });
 
-      expect(scene).toRender([0, 255, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
     });
 
-    it("adds and renders a pointPrimitive", function () {
+    it("adds and renders a pointPrimitive", async function () {
       pointPrimitives.add({
         position: Cartesian3.ZERO,
         color: Color.LIME,
       });
 
-      expect(scene).toRender([0, 255, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
 
       pointPrimitives.add({
         position: new Cartesian3(1.0, 0.0, 0.0), // Closer to camera
         color: Color.BLUE,
       });
 
-      expect(scene).toRender([0, 0, 255, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 255, 255]);
     });
 
-    it("removes and renders a pointPrimitive", function () {
+    it("removes and renders a pointPrimitive", async function () {
       pointPrimitives.add({
         position: Cartesian3.ZERO,
         color: Color.LIME,
@@ -555,31 +561,31 @@ describe(
         color: Color.BLUE,
       });
 
-      expect(scene).toRender([0, 0, 255, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 255, 255]);
 
       pointPrimitives.remove(bluePointPrimitive);
-      expect(scene).toRender([0, 255, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
     });
 
-    it("removes all pointPrimitives and renders", function () {
+    it("removes all pointPrimitives and renders", async function () {
       pointPrimitives.add({
         position: Cartesian3.ZERO,
         color: Color.LIME,
       });
 
-      expect(scene).toRender([0, 255, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
 
       pointPrimitives.removeAll();
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("removes all pointPrimitives, adds a pointPrimitive, and renders", function () {
+    it("removes all pointPrimitives, adds a pointPrimitive, and renders", async function () {
       pointPrimitives.add({
         position: Cartesian3.ZERO,
         color: Color.LIME,
       });
 
-      expect(scene).toRender([0, 255, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
 
       pointPrimitives.removeAll();
       pointPrimitives.add({
@@ -587,10 +593,10 @@ describe(
         color: Color.BLUE,
       });
 
-      expect(scene).toRender([0, 0, 255, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 255, 255]);
     });
 
-    it("renders using pointPrimitive show property", function () {
+    it("renders using pointPrimitive show property", async function () {
       const greenPointPrimitive = pointPrimitives.add({
         position: Cartesian3.ZERO,
         color: Color.LIME,
@@ -601,46 +607,52 @@ describe(
         color: Color.BLUE,
       });
 
-      expect(scene).toRender([0, 255, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
 
       greenPointPrimitive.show = false;
       bluePointPrimitive.show = true;
 
-      expect(scene).toRender([0, 0, 255, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 255, 255]);
     });
 
-    it("renders using pointPrimitive position property", function () {
+    it("renders using pointPrimitive position property", async function () {
       const p = pointPrimitives.add({
         position: Cartesian3.ZERO,
         color: Color.LIME,
       });
 
-      expect(scene).toRender([0, 255, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
 
       p.position = new Cartesian3(20.0, 0.0, 0.0); // Behind camera
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       p.position = new Cartesian3(1.0, 0.0, 0.0); // Back in front of camera
-      expect(scene).toRender([0, 255, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
     });
 
-    it("renders using pointPrimitive color property", function () {
+    it("renders using pointPrimitive color property", async function () {
       const p = pointPrimitives.add({
         position: Cartesian3.ZERO,
         color: Color.WHITE,
       });
 
-      expect(scene).toRender([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 255, 255, 255],
+      );
 
       p.color = new Color(1.0, 0.0, 1.0, 1.0);
-      expect(scene).toRender([255, 0, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 0, 255, 255],
+      );
 
       // Update a second time since it goes through a different vertex array update path
       p.color = new Color(0.0, 1.0, 0.0, 1.0);
-      expect(scene).toRender([0, 255, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
     });
 
-    it("renders bounding volume with debugShowBoundingVolume", function () {
+    it("renders bounding volume with debugShowBoundingVolume", async function () {
       pointPrimitives.add({
         position: Cartesian3.ZERO,
         color: Color.LIME,
@@ -648,10 +660,12 @@ describe(
       });
       pointPrimitives.debugShowBoundingVolume = true;
 
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("updates 10% of pointPrimitives", function () {
+    it("updates 10% of pointPrimitives", async function () {
       for (let i = 0; i < 10; ++i) {
         pointPrimitives.add({
           position: Cartesian3.ZERO,
@@ -661,20 +675,23 @@ describe(
       }
 
       // First render - default pointPrimitive color is white.
-      expect(scene).toRender([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 255, 255, 255],
+      );
 
       pointPrimitives.get(3).color = new Color(0.0, 1.0, 0.0, 1.0);
 
       // Second render - pointPrimitive is green
-      expect(scene).toRender([0, 255, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
 
       pointPrimitives.get(3).color = new Color(1.0, 0.0, 0.0, 1.0);
 
       // Third render - update goes through a different vertex array update path
-      expect(scene).toRender([255, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [255, 0, 0, 255]);
     });
 
-    it("renders more than 64K pointPrimitives", function () {
+    it("renders more than 64K pointPrimitives", async function () {
       for (let i = 0; i < 64 * 1024; ++i) {
         pointPrimitives.add({
           position: Cartesian3.ZERO,
@@ -687,53 +704,53 @@ describe(
         color: Color.WHITE,
       });
 
-      expect(scene).toRender([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 255, 255, 255],
+      );
     });
 
-    it("is picked", function () {
+    it("is picked", async function () {
       const p = pointPrimitives.add({
         position: Cartesian3.ZERO,
         color: Color.WHITE,
         id: "id",
       });
 
-      expect(scene).toPickAndCall(function (result) {
-        expect(result.primitive).toEqual(p);
-        expect(result.id).toEqual("id");
-      });
+      expect(await scene.pickForSpecs()).toEqual(
+        jasmine.objectContaining({ primitive: p, id: "id" }),
+      );
     });
 
-    it("can change pick id", function () {
+    it("can change pick id", async function () {
       const p = pointPrimitives.add({
         position: Cartesian3.ZERO,
         color: Color.WHITE,
         id: "id",
       });
 
-      expect(scene).toPickAndCall(function (result) {
-        expect(result.primitive).toEqual(p);
-        expect(result.id).toEqual("id");
-      });
+      expect(await scene.pickForSpecs()).toEqual(
+        jasmine.objectContaining({ primitive: p, id: "id" }),
+      );
 
       p.id = "id2";
 
-      expect(scene).toPickAndCall(function (result) {
-        expect(result.primitive).toEqual(p);
-        expect(result.id).toEqual("id2");
-      });
+      expect(await scene.pickForSpecs()).toEqual(
+        jasmine.objectContaining({ primitive: p, id: "id2" }),
+      );
     });
 
-    it("is not picked", function () {
+    it("is not picked", async function () {
       pointPrimitives.add({
         show: false,
         position: Cartesian3.ZERO,
         color: Color.WHITE,
       });
 
-      expect(scene).notToPick();
+      expect(await scene.pickForSpecs()).toBeUndefined();
     });
 
-    it("picks a pointPrimitive using scaleByDistance", function () {
+    it("picks a pointPrimitive using scaleByDistance", async function () {
       const p = pointPrimitives.add({
         position: Cartesian3.ZERO,
         color: Color.WHITE,
@@ -742,16 +759,16 @@ describe(
       const scaleByDistance = new NearFarScalar(1.0, 4.0, 3.0e9, 2.0);
       p.scaleByDistance = scaleByDistance;
 
-      expect(scene).toPickPrimitive(p);
+      expect((await scene.pickForSpecs())?.primitive).toBe(p);
 
       scaleByDistance.nearValue = 0.0;
       scaleByDistance.farValue = 0.0;
       p.scaleByDistance = scaleByDistance;
 
-      expect(scene).notToPick();
+      expect(await scene.pickForSpecs()).toBeUndefined();
     });
 
-    it("picks a pointPrimitive using translucencyByDistance", function () {
+    it("picks a pointPrimitive using translucencyByDistance", async function () {
       const p = pointPrimitives.add({
         position: Cartesian3.ZERO,
         color: Color.WHITE,
@@ -760,13 +777,13 @@ describe(
       const translucency = new NearFarScalar(1.0, 0.9, 3.0e9, 0.8);
       p.translucencyByDistance = translucency;
 
-      expect(scene).toPickPrimitive(p);
+      expect((await scene.pickForSpecs())?.primitive).toBe(p);
 
       translucency.nearValue = 0.0;
       translucency.farValue = 0.0;
       p.translucencyByDistance = translucency;
 
-      expect(scene).notToPick();
+      expect(await scene.pickForSpecs()).toBeUndefined();
     });
 
     it("computes screen space position", function () {

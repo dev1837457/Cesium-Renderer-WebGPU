@@ -59,26 +59,26 @@ describe(
       expect(moon.onlySunLighting).toEqual(true);
     });
 
-    it("draws in 3D", function () {
-      expect(scene).toRender(backgroundColor);
+    it("draws in 3D", async function () {
+      await expectAsync(Promise.resolve(scene)).toRender(backgroundColor);
       scene.moon = new Moon();
 
       lookAtMoon(scene.camera, scene.frameState.time);
 
-      expect(scene).notToRender(backgroundColor);
+      await expectAsync(Promise.resolve(scene)).notToRender(backgroundColor);
       scene.moon = scene.moon.destroy();
     });
 
-    it("does not render when show is false", function () {
-      expect(scene).toRender(backgroundColor);
+    it("does not render when show is false", async function () {
+      await expectAsync(Promise.resolve(scene)).toRender(backgroundColor);
       scene.moon = new Moon();
 
       lookAtMoon(scene.camera, scene.frameState.time);
 
-      expect(scene).notToRender(backgroundColor);
+      await expectAsync(Promise.resolve(scene)).notToRender(backgroundColor);
       scene.moon.show = false;
 
-      expect(scene).toRender(backgroundColor);
+      await expectAsync(Promise.resolve(scene)).toRender(backgroundColor);
       scene.moon = scene.moon.destroy();
     });
 

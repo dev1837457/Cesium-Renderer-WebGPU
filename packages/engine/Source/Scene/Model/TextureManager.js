@@ -1,14 +1,6 @@
-import {
-  Math as CesiumMath,
-  PixelDatatype,
-  defined,
-  destroyObject,
-} from "@cesium/core";
-import getImageFromTypedArray from "../../Core/getImageFromTypedArray.js";
-import resizeImageToNextPowerOfTwo from "../../Core/resizeImageToNextPowerOfTwo.js";
+import { defined, destroyObject } from "@cesium/core";
 import Texture from "../../Renderer/Texture.js";
 import TextureMinificationFilter from "../../Renderer/TextureMinificationFilter.js";
-import TextureWrap from "../../Renderer/TextureWrap.js";
 
 /**
  * An object to manage loading textures
@@ -81,11 +73,7 @@ TextureManager.prototype.loadTexture2D = function (textureId, textureUniform) {
 function createTexture(textureManager, loadedImage, context) {
   const { id, textureUniform, image } = loadedImage;
 
-  // If the context is WebGL1, and the sampler needs mipmaps or repeating
-  // boundary conditions, the image may need to be resized first
-  const texture = context.webgl2
-    ? getTextureAndMips(textureUniform, image, context)
-    : getWebGL1Texture(textureUniform, image, context);
+  const texture = getTextureAndMips(textureUniform, image, context);
 
   // Destroy the old texture once the new one is loaded for more seamless
   // transitions between values
@@ -108,46 +96,6 @@ function getTextureAndMips(textureUniform, image, context) {
   }
 
   return texture;
-}
-
-function getWebGL1Texture(textureUniform, image, context) {
-  const { typedArray, sampler } = textureUniform;
-
-  // WebGL1 requires power-of-two texture dimensions for mipmapping and REPEAT wrap modes
-  const needMipmap = samplerRequiresMipmap(sampler);
-
-  const samplerRepeats =
-    sampler.wrapS === TextureWrap.REPEAT ||
-    sampler.wrapS === TextureWrap.MIRRORED_REPEAT ||
-    sampler.wrapT === TextureWrap.REPEAT ||
-    sampler.wrapT === TextureWrap.MIRRORED_REPEAT;
-
-  const { width, height } = defined(typedArray) ? textureUniform : image;
-  const isPowerOfTwo = [width, height].every(CesiumMath.isPowerOfTwo);
-  const requiresResize = (needMipmap || samplerRepeats) && !isPowerOfTwo;
-
-  if (!requiresResize) {
-    return getTextureAndMips(textureUniform, image, context);
-  } else if (!defined(typedArray)) {
-    const resizedImage = resizeImageToNextPowerOfTwo(image);
-    return getTextureAndMips(textureUniform, resizedImage, context);
-  } else if (textureUniform.pixelDatatype === PixelDatatype.UNSIGNED_BYTE) {
-    const imageFromArray = getImageFromTypedArray(typedArray, width, height);
-    const resizedImage = resizeImageToNextPowerOfTwo(imageFromArray);
-    return getTextureAndMips({ sampler }, resizedImage, context);
-  }
-
-  // typedArray is non-power-of-two but can't be resized. Warn and return raw texture (no mipmaps)
-  if (needMipmap) {
-    console.warn(
-      "Texture requires resizing for mipmaps but pixelDataType cannot be resized. The texture may be rendered incorrectly.",
-    );
-  } else if (samplerRepeats) {
-    console.warn(
-      "Texture requires resizing for wrapping but pixelDataType cannot be resized. The texture may be rendered incorrectly.",
-    );
-  }
-  return getTextureFromTypedArray(textureUniform, context);
 }
 
 function samplerRequiresMipmap(sampler) {

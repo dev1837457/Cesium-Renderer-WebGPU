@@ -532,9 +532,9 @@ class DrawCommand {
   }
 
   /**
-   * A GLSL string that will evaluate to the float snap payload written during
-   * a snapping pass (see {@link Scene#snap}). When <code>undefined</code>, the
-   * command does not render during a snapping pass.
+   * Identifies commands with a snapping shader (see {@link Scene#snap}).
+   * When <code>undefined</code>, the command can only occlude other objects
+   * during a snapping pass.
    *
    * @type {string|undefined}
    * @default undefined

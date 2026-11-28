@@ -1,6 +1,5 @@
-import { defined, destroyObject } from "@cesium/core";
+import { DeveloperError, defined, destroyObject } from "@cesium/core";
 import ShaderProgram from "./ShaderProgram.js";
-import ShaderSource from "./ShaderSource.js";
 
 /**
  * @private
@@ -8,6 +7,7 @@ import ShaderSource from "./ShaderSource.js";
 function ShaderCache(context) {
   this._context = context;
   this._shaders = {};
+  this._modules = new Map();
   this._numberOfShaders = 0;
   this._shadersToRelease = {};
 }
@@ -22,7 +22,7 @@ Object.defineProperties(ShaderCache.prototype, {
 
 /**
      * Returns a shader program from the cache, or creates and caches a new shader program,
-     * given the GLSL vertex and fragment shader source and attribute locations.
+     * given the WGSL vertex and fragment shader sources.
      * <p>
      * The difference between this and {@link ShaderCache#getShaderProgram}, is this is used to
      * replace an existing reference to a shader program, which is passed as the first argument.
@@ -30,9 +30,8 @@ Object.defineProperties(ShaderCache.prototype, {
      *
      * @param {object} options Object with the following properties:
      * @param {ShaderProgram} [options.shaderProgram] The shader program that is being reassigned.
-     * @param {string|ShaderSource} options.vertexShaderSource The GLSL source for the vertex shader.
-     * @param {string|ShaderSource} options.fragmentShaderSource The GLSL source for the fragment shader.
-     * @param {object} options.attributeLocations Indices for the attribute inputs to the vertex shader.
+     * @param {string} options.vertexShaderSource The WGSL source for the vertex shader.
+     * @param {string} options.fragmentShaderSource The WGSL source for the fragment shader.
 
      * @returns {ShaderProgram} The cached or newly created shader program.
      *
@@ -55,52 +54,48 @@ ShaderCache.prototype.replaceShaderProgram = function (options) {
   return this.getShaderProgram(options);
 };
 
-function toSortedJson(dictionary) {
-  const sortedKeys = Object.keys(dictionary).sort();
-  return JSON.stringify(dictionary, sortedKeys);
-}
+ShaderCache.prototype.acquireShaderModule = function (source) {
+  let entry = this._modules.get(source);
+  if (entry === undefined) {
+    entry = {
+      module: this._context.device.createShaderModule({ code: source }),
+      references: 0,
+    };
+    this._modules.set(source, entry);
+  }
+  entry.references++;
+  return entry.module;
+};
 
-/**
- * Returns a shader program from the cache, or creates and caches a new shader program,
- * given the GLSL vertex and fragment shader source and attribute locations.
- *
- * @param {object} options Object with the following properties:
- * @param {string|ShaderSource} options.vertexShaderSource The GLSL source for the vertex shader.
- * @param {string|ShaderSource} options.fragmentShaderSource The GLSL source for the fragment shader.
- * @param {object} options.attributeLocations Indices for the attribute inputs to the vertex shader.
- *
- * @returns {ShaderProgram} The cached or newly created shader program.
- */
+ShaderCache.prototype.releaseShaderModule = function (source) {
+  const entry = this._modules.get(source);
+  if (entry !== undefined && --entry.references === 0) {
+    this._modules.delete(source);
+  }
+};
+
 ShaderCache.prototype.getShaderProgram = function (options) {
-  // convert shaders which are provided as strings into ShaderSource objects
-  // because ShaderSource handles all the automatic including of built-in functions, etc.
-
-  let vertexShaderSource = options.vertexShaderSource;
-  let fragmentShaderSource = options.fragmentShaderSource;
-  const attributeLocations = options.attributeLocations;
-
-  if (typeof vertexShaderSource === "string") {
-    vertexShaderSource = new ShaderSource({
-      sources: [vertexShaderSource],
-    });
+  if (
+    (options.bindGroupLayouts !== undefined ||
+      options.getBindGroups !== undefined ||
+      options.uniformBinding !== undefined) &&
+    options.bindingKey === undefined
+  ) {
+    throw new DeveloperError(
+      "Cached custom shader bindings require a bindingKey.",
+    );
   }
-
-  if (typeof fragmentShaderSource === "string") {
-    fragmentShaderSource = new ShaderSource({
-      sources: [fragmentShaderSource],
-    });
-  }
-
-  // Since ShaderSource.createCombinedXxxShader() can be expensive, use a
-  // simpler key for caching. This way, the function does not have to be called
-  // for each cache lookup.
-  const vertexShaderKey = vertexShaderSource.getCacheKey();
-  const fragmentShaderKey = fragmentShaderSource.getCacheKey();
-  // Sort the keys in the JSON to ensure a consistent order
-  const attributeLocationKey = defined(attributeLocations)
-    ? toSortedJson(attributeLocations)
-    : "";
-  const keyword = `${vertexShaderKey}:${fragmentShaderKey}:${attributeLocationKey}`;
+  const keyword = JSON.stringify([
+    options.vertexShaderSource,
+    options.vertexShaderEntryPoint,
+    options.fragmentShaderSource,
+    options.fragmentShaderEntryPoint,
+    options.pickFragmentEntryPoint,
+    options.snapFragmentEntryPoint,
+    options.oitFragmentEntryPoint,
+    options.bindingKey,
+    options.textureBindings,
+  ]);
 
   let cachedShader;
   if (defined(this._shaders[keyword])) {
@@ -109,22 +104,9 @@ ShaderCache.prototype.getShaderProgram = function (options) {
     // No longer want to release this if it was previously released.
     delete this._shadersToRelease[keyword];
   } else {
-    const context = this._context;
-
-    const vertexShaderText =
-      vertexShaderSource.createCombinedVertexShader(context);
-    const fragmentShaderText =
-      fragmentShaderSource.createCombinedFragmentShader(context);
-
     const shaderProgram = new ShaderProgram({
-      gl: context._gl,
-      logShaderCompilation: context.logShaderCompilation,
-      debugShaders: context.debugShaders,
-      vertexShaderSource: vertexShaderSource,
-      vertexShaderText: vertexShaderText,
-      fragmentShaderSource: fragmentShaderSource,
-      fragmentShaderText: fragmentShaderText,
-      attributeLocations: attributeLocations,
+      ...options,
+      context: this._context,
     });
 
     cachedShader = {
@@ -186,38 +168,9 @@ ShaderCache.prototype.createDerivedShaderProgram = function (
   const cachedShader = shaderProgram._cachedShader;
   const derivedKeyword = keyword + cachedShader.keyword;
 
-  let vertexShaderSource = options.vertexShaderSource;
-  let fragmentShaderSource = options.fragmentShaderSource;
-  const attributeLocations = options.attributeLocations;
-
-  if (typeof vertexShaderSource === "string") {
-    vertexShaderSource = new ShaderSource({
-      sources: [vertexShaderSource],
-    });
-  }
-
-  if (typeof fragmentShaderSource === "string") {
-    fragmentShaderSource = new ShaderSource({
-      sources: [fragmentShaderSource],
-    });
-  }
-
-  const context = this._context;
-
-  const vertexShaderText =
-    vertexShaderSource.createCombinedVertexShader(context);
-  const fragmentShaderText =
-    fragmentShaderSource.createCombinedFragmentShader(context);
-
   const derivedShaderProgram = new ShaderProgram({
-    gl: context._gl,
-    logShaderCompilation: context.logShaderCompilation,
-    debugShaders: context.debugShaders,
-    vertexShaderSource: vertexShaderSource,
-    vertexShaderText: vertexShaderText,
-    fragmentShaderSource: fragmentShaderSource,
-    fragmentShaderText: fragmentShaderText,
-    attributeLocations: attributeLocations,
+    ...options,
+    context: this._context,
   });
 
   const derivedCachedShader = {
@@ -281,6 +234,7 @@ ShaderCache.prototype.destroy = function () {
       shaders[keyword].shaderProgram.finalDestroy();
     }
   }
+  this._modules.clear();
   return destroyObject(this);
 };
 export default ShaderCache;

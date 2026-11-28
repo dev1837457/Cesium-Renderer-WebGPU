@@ -106,8 +106,6 @@ const argv = yargs(process.argv)
     status: { type: "string" },
     suppressPassed: { type: "boolean" },
     verbose: { type: "boolean" },
-    webglStub: { type: "boolean" },
-    webglValidation: { type: "boolean" },
     workspace: { type: "string" },
   })
   .parseSync();
@@ -675,13 +673,11 @@ async function setStatus(state, targetUrl, description, context) {
  * @param {string} options.coverageDirectory The path where the coverage reports should be saved to.
  * @param {string} options.specList The path to the spec list for the package.
  * @param {RegExp} options.filter The filter for finding which files should be instrumented.
- * @param {boolean} [options.webglStub=false] True if WebGL stub should be used when running tests.
  * @param {boolean} [options.suppressPassed=false] True if output should be suppressed for tests that pass.
  * @param {boolean} [options.failTaskOnError=false] True if the gulp task should fail on errors in the tests.
  * @param {string} [options.workspace] The name of the workspace, if any.
  */
 export async function runCoverage(options) {
-  const webglStub = options.webglStub ?? false;
   const suppressPassed = options.suppressPassed ?? false;
   const failTaskOnError = options.failTaskOnError ?? false;
   const workspace = options.workspace;
@@ -795,13 +791,11 @@ export async function runCoverage(options) {
   }
 
   // Setup Karma config.
-
-  // @ts-expect-error karma's types declare client.args as string[], but karma passes any values through to the specs.
   const config = await karma.config.parseConfig(
     karmaConfigFile,
     {
-      configFile: karmaConfigFile,
       browsers: browsers,
+      // @ts-expect-error Karma's types omit plugin-specific reporter options.
       specReporter: {
         suppressErrorSummary: false,
         suppressFailed: false,
@@ -820,15 +814,6 @@ export async function runCoverage(options) {
       },
       client: {
         captureConsole: false,
-        args: [
-          undefined,
-          undefined,
-          undefined,
-          webglStub,
-          undefined,
-          undefined,
-          undefined,
-        ],
       },
     },
     { promiseConfig: true, throwErrors: true },
@@ -874,7 +859,6 @@ export async function coverage() {
       coverageDirectory: `packages/${workspace}/Build/Coverage`,
       specList: `packages/${workspace}/Specs/SpecList.js`,
       filter: createCoverageFilter(/** @type {Workspace} */ (workspace)),
-      webglStub: argv.webglStub,
       suppressPassed: argv.suppressPassed,
       failTaskOnError: argv.failTaskOnError,
       workspace: workspace,
@@ -889,7 +873,6 @@ export async function coverage() {
     filter: new RegExp(
       String.raw`packages(\\|\/)(${directories.join("|")})(\\|\/)Source((\\|\/)\w+)+\.js$`,
     ),
-    webglStub: argv.webglStub,
     suppressPassed: argv.suppressPassed,
     failTaskOnError: argv.failTaskOnError,
   });
@@ -900,8 +883,6 @@ export async function test() {
   const enableAllBrowsers = argv.all ? true : false;
   const includeCategory = argv.include ? argv.include : "";
   const excludeCategory = argv.exclude ? argv.exclude : "";
-  const webglValidation = argv.webglValidation ? argv.webglValidation : false;
-  const webglStub = argv.webglStub ? argv.webglStub : false;
   const release = argv.release ? argv.release : false;
   const failTaskOnError = argv.failTaskOnError ? argv.failTaskOnError : false;
   const suppressPassed = argv.suppressPassed ? argv.suppressPassed : false;
@@ -1011,8 +992,6 @@ export async function test() {
         args: [
           includeCategory,
           excludeCategory,
-          webglValidation,
-          webglStub,
           release,
           debugCanvasWidth,
           debugCanvasHeight,

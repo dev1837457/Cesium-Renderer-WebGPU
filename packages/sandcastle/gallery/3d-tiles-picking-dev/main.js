@@ -77,8 +77,8 @@ Sandcastle.addDefaultToolbarMenu(options);
 
 const scratchCartesian = new Cesium.Cartesian3();
 const handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-handler.setInputAction(function (movement) {
-  const pickedPositionResult = scene.pickPosition(movement.position);
+handler.setInputAction(async function (movement) {
+  const pickedPositionResult = await scene.pickPosition(movement.position);
   if (Cesium.defined(pickedPositionResult)) {
     viewer.entities.add({
       position: pickedPositionResult,

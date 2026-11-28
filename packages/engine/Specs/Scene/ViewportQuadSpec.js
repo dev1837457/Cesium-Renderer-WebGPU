@@ -1,6 +1,11 @@
 import { BoundingRectangle, Color } from "@cesium/core";
 import { Resource, Texture, Material, ViewportQuad } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import createCanvas from "../../../../Specs/createCanvas.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUScenePixels,
+} from "../../../../Specs/webgpu.js";
 
 describe(
   "Scene/ViewportQuad",
@@ -9,8 +14,8 @@ describe(
     let viewportQuad;
     let testImage;
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene({ canvas: createCanvas(4, 4) });
       return Resource.fetchImage("./Data/Images/Red16x16.png").then(
         function (image) {
           testImage = image;
@@ -19,7 +24,7 @@ describe(
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     beforeEach(function () {
@@ -28,7 +33,7 @@ describe(
     });
 
     afterEach(function () {
-      scene.primitives.removeAll();
+      scene?.primitives.removeAll();
     });
 
     it("constructs with a rectangle", function () {
@@ -67,20 +72,34 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("does not render when show is false", function () {
+    const lowerLeftPixel = { width: 1, height: 1 };
+
+    it("does not render when show is false", async function () {
       viewportQuad.show = false;
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene, lowerLeftPixel),
+        [0, 0, 0, 255],
+      );
       scene.primitives.add(viewportQuad);
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene, lowerLeftPixel),
+        [0, 0, 0, 255],
+      );
     });
 
-    it("renders material", function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+    it("renders material", async function () {
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene, lowerLeftPixel),
+        [0, 0, 0, 255],
+      );
       scene.primitives.add(viewportQuad);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene, lowerLeftPixel),
+        [255, 255, 255, 255],
+      );
     });
 
-    it("renders user created texture", function () {
+    it("renders user created texture", async function () {
       const texture = new Texture({
         context: scene.context,
         source: testImage,
@@ -89,9 +108,45 @@ describe(
       viewportQuad.material = Material.fromType(Material.ImageType);
       viewportQuad.material.uniforms.image = texture;
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene, lowerLeftPixel),
+        [0, 0, 0, 255],
+      );
       scene.primitives.add(viewportQuad);
-      expect(scene).toRender([255, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene, lowerLeftPixel),
+        [255, 0, 0, 255],
+      );
+    });
+
+    it("renders and updates a stripe material", async function () {
+      viewportQuad.rectangle = new BoundingRectangle(0, 0, 4, 4);
+      viewportQuad.material = Material.fromType(Material.StripeType, {
+        evenColor: Color.RED,
+        oddColor: Color.BLUE,
+        repeat: 2,
+      });
+      scene.primitives.add(viewportQuad);
+      const upperLeftPixel = { x: 0, y: 3, width: 1, height: 1 };
+
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene, lowerLeftPixel),
+        [255, 0, 0, 255],
+      );
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene, upperLeftPixel),
+        [0, 0, 255, 255],
+      );
+
+      viewportQuad.material.uniforms.evenColor = Color.GREEN;
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene, lowerLeftPixel),
+        [0, 128, 0, 255],
+      );
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene, upperLeftPixel),
+        [0, 0, 255, 255],
+      );
     });
 
     it("updates rectangle", function () {
@@ -116,5 +171,5 @@ describe(
       expect(vq.isDestroyed()).toEqual(true);
     });
   },
-  "WebGL",
+  "WebGPU",
 );

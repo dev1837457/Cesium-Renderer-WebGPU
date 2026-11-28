@@ -202,7 +202,6 @@ ModelRuntimePrimitive.prototype.configurePipeline = function (frameState) {
   const customShader = model.customShader;
   const style = model.style;
 
-  const useWebgl2 = frameState.context.webgl2;
   const mode = frameState.mode;
   const use2D =
     mode !== SceneMode.SCENE3D && !frameState.scene3DOnly && model._projectTo2D;
@@ -230,12 +229,7 @@ ModelRuntimePrimitive.prototype.configurePipeline = function (frameState) {
   );
 
   const generateWireframeIndices =
-    model.debugWireframe &&
-    PrimitiveType.isTriangles(primitive.primitiveType) &&
-    // Generating index buffers for wireframes is always possible in WebGL2.
-    // However, this will only work in WebGL1 if the model was constructed with
-    // enableDebugWireframe set to true.
-    (model._enableDebugWireframe || useWebgl2);
+    model.debugWireframe && PrimitiveType.isTriangles(primitive.primitiveType);
 
   const pointCloudShading = model.pointCloudShading;
   const hasAttenuation =

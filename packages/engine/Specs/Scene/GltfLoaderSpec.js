@@ -2377,14 +2377,17 @@ describe(
     describe("loads instanced models", function () {
       let sceneWithNoInstancing;
 
-      beforeAll(function () {
-        // Disable instancing extension.
-        sceneWithNoInstancing = createScene({
-          contextOptions: {
-            requestWebgl1: true,
-          },
-        });
-        sceneWithNoInstancing.context._instancedArrays = undefined;
+      beforeEach(function () {
+        sceneWithNoInstancing = createScene();
+        spyOnProperty(
+          sceneWithNoInstancing.context,
+          "instancedArrays",
+          "get",
+        ).and.returnValue(false);
+      });
+
+      afterEach(function () {
+        sceneWithNoInstancing.destroyForSpecs();
       });
 
       function verifyBoxInstancedAttributes(loader, options) {
@@ -2700,7 +2703,7 @@ describe(
         });
       });
 
-      it("loads BoxInstanced when WebGL instancing is disabled on WebGL 1", function () {
+      it("loads BoxInstanced when the loader uses CPU instance data", function () {
         const options = {
           scene: sceneWithNoInstancing,
         };
@@ -2851,7 +2854,7 @@ describe(
         });
       });
 
-      it("loads BoxInstancedTranslation when WebGL instancing is disabled", function () {
+      it("loads BoxInstancedTranslation when the loader uses CPU instance data", function () {
         const options = {
           scene: sceneWithNoInstancing,
         };
@@ -2892,7 +2895,7 @@ describe(
     });
 
     it("loads Duck", function () {
-      return loadGltf(duckDraco).then(function (gltfLoader) {
+      return loadGltf(duckDraco).then(async function (gltfLoader) {
         const components = gltfLoader.components;
         const scene = components.scene;
         const rootNode = scene.nodes[0];
@@ -2912,9 +2915,6 @@ describe(
           VertexAttributeSemantic.TEXCOORD,
           0,
         );
-        const positionQuantization = positionAttribute.quantization;
-        const normalQuantization = normalAttribute.quantization;
-        const texcoordQuantization = texcoordAttribute.quantization;
 
         const indices = primitive.indices;
 
@@ -2948,28 +2948,7 @@ describe(
         expect(positionAttribute.buffer).toBeDefined();
         expect(positionAttribute.byteOffset).toBe(0);
         expect(positionAttribute.byteStride).toBeUndefined();
-        expect(positionQuantization.octEncoded).toBe(false);
-        expect(positionQuantization.normalizationRange).toEqual(
-          new Cartesian3(2047, 2047, 2047),
-        );
-        expect(positionQuantization.quantizedVolumeOffset).toEqual(
-          new Cartesian3(
-            -69.29850006103516,
-            9.929369926452637,
-            -61.32819747924805,
-          ),
-        );
-        expect(positionQuantization.quantizedVolumeDimensions).toEqual(
-          new Cartesian3(
-            165.4783935546875,
-            165.4783935546875,
-            165.4783935546875,
-          ),
-        );
-        expect(positionQuantization.componentDatatype).toBe(
-          ComponentDatatype.UNSIGNED_SHORT,
-        );
-        expect(positionQuantization.type).toBe(AttributeType.VEC3);
+        expect(positionAttribute.quantization).toBeUndefined();
 
         expect(normalAttribute.name).toBe("NORMAL");
         expect(normalAttribute.semantic).toBe(VertexAttributeSemantic.NORMAL);
@@ -2997,14 +2976,7 @@ describe(
         expect(normalAttribute.buffer).toBeDefined();
         expect(normalAttribute.byteOffset).toBe(0);
         expect(normalAttribute.byteStride).toBeUndefined();
-        expect(normalQuantization.octEncoded).toBe(true);
-        expect(normalQuantization.normalizationRange).toBe(255);
-        expect(normalQuantization.quantizedVolumeOffset).toBeUndefined();
-        expect(normalQuantization.quantizedVolumeDimensions).toBeUndefined();
-        expect(normalQuantization.componentDatatype).toBe(
-          ComponentDatatype.UNSIGNED_BYTE,
-        );
-        expect(normalQuantization.type).toBe(AttributeType.VEC2);
+        expect(normalAttribute.quantization).toBeUndefined();
 
         expect(texcoordAttribute.name).toBe("TEXCOORD_0");
         expect(texcoordAttribute.semantic).toBe(
@@ -3028,20 +3000,7 @@ describe(
         expect(texcoordAttribute.buffer).toBeDefined();
         expect(texcoordAttribute.byteOffset).toBe(0);
         expect(texcoordAttribute.byteStride).toBeUndefined();
-        expect(texcoordQuantization.octEncoded).toBe(false);
-        expect(texcoordQuantization.normalizationRange).toEqual(
-          new Cartesian2(1023, 1023),
-        );
-        expect(texcoordQuantization.quantizedVolumeOffset).toEqual(
-          new Cartesian2(0.026409000158309937, 0.01996302604675293),
-        );
-        expect(texcoordQuantization.quantizedVolumeDimensions).toEqual(
-          new Cartesian2(0.9600739479064941, 0.9600739479064941),
-        );
-        expect(texcoordQuantization.componentDatatype).toBe(
-          ComponentDatatype.UNSIGNED_SHORT,
-        );
-        expect(texcoordQuantization.type).toBe(AttributeType.VEC2);
+        expect(texcoordAttribute.quantization).toBeUndefined();
 
         expect(indices.indexDatatype).toBe(IndexDatatype.UNSIGNED_SHORT);
         expect(indices.count).toBe(12636);
@@ -3051,9 +3010,26 @@ describe(
         expect(positionAttribute.buffer).not.toBe(normalAttribute.buffer);
         expect(positionAttribute.buffer).not.toBe(texcoordAttribute.buffer);
 
-        expect(positionAttribute.buffer.sizeInBytes).toBe(14394);
-        expect(normalAttribute.buffer.sizeInBytes).toBe(4798);
-        expect(texcoordAttribute.buffer.sizeInBytes).toBe(9596);
+        const positions = new Float32Array(2399 * 3);
+        const normals = new Float32Array(2399 * 3);
+        const texcoords = new Float32Array(2399 * 2);
+        await Promise.all([
+          positionAttribute.buffer.getBufferData(positions),
+          normalAttribute.buffer.getBufferData(normals),
+          texcoordAttribute.buffer.getBufferData(texcoords),
+        ]);
+        expect(Math.min(...positions)).toBeCloseTo(-69.2985, 3);
+        expect(
+          Math.abs(Math.max(...positions) - positionAttribute.max.y),
+        ).toBeLessThan(0.1);
+        expect(Math.hypot(normals[0], normals[1], normals[2])).toBeCloseTo(
+          1,
+          5,
+        );
+        expect(Math.min(...texcoords)).toBeCloseTo(0.019963, 5);
+        expect(
+          Math.abs(Math.max(...texcoords) - texcoordAttribute.max.x),
+        ).toBeLessThan(0.001);
       });
     });
 
@@ -3078,9 +3054,15 @@ describe(
           0,
         );
 
-        expect(positionAttribute.quantization).toBeDefined();
-        expect(normalAttribute.quantization).toBeUndefined();
-        expect(texcoordAttribute.quantization).toBeDefined();
+        for (const attribute of [
+          positionAttribute,
+          normalAttribute,
+          texcoordAttribute,
+        ]) {
+          expect(attribute.buffer).toBeDefined();
+          expect(attribute.componentDatatype).toBe(ComponentDatatype.FLOAT);
+          expect(attribute.quantization).toBeUndefined();
+        }
       });
     });
 
@@ -3097,12 +3079,12 @@ describe(
 
         expect(components.upAxis).toBe(Axis.Y);
         expect(components.forwardAxis).toBe(Axis.Z);
-        expect(material.occlusionTexture.texture.width).toBe(256);
-        expect(material.normalTexture.texture.width).toBe(256);
-        expect(material.emissiveTexture.texture.width).toBe(256);
-        expect(specularGlossiness.diffuseTexture.texture.width).toBe(256);
+        expect(material.occlusionTexture.texture.width).toBe(200);
+        expect(material.normalTexture.texture.width).toBe(200);
+        expect(material.emissiveTexture.texture.width).toBe(200);
+        expect(specularGlossiness.diffuseTexture.texture.width).toBe(200);
         expect(specularGlossiness.specularGlossinessTexture.texture.width).toBe(
-          256,
+          200,
         );
 
         expect(specularGlossiness.diffuseFactor).toEqual(
@@ -3235,8 +3217,11 @@ describe(
 
         expect(positionAttribute.buffer).toBeDefined();
         expect(positionAttribute.byteOffset).toBe(0);
-        expect(positionAttribute.byteStride).toBe(4);
-        expect(positionAttribute.normalized).toBe(true);
+        expect(positionAttribute.byteStride).toBeUndefined();
+        expect(positionAttribute.componentDatatype).toBe(
+          ComponentDatatype.FLOAT,
+        );
+        expect(positionAttribute.normalized).toBe(false);
 
         // For KHR_mesh_quantization with a normalized POSITION attribute,
         // the min and max must be dequantized.
@@ -3248,63 +3233,59 @@ describe(
 
         expect(normalAttribute.buffer).toBeDefined();
         expect(normalAttribute.byteOffset).toBe(0);
-        expect(normalAttribute.byteStride).toBe(4);
+        expect(normalAttribute.byteStride).toBeUndefined();
+        expect(normalAttribute.componentDatatype).toBe(ComponentDatatype.FLOAT);
         expect(normalAttribute.min).not.toBeDefined();
         expect(normalAttribute.max).not.toBeDefined();
       });
     });
 
     it("loads WEB3D_quantized_attributes extension", function () {
-      return loadGltf(boxWeb3dQuantizedAttributes).then(function (gltfLoader) {
-        const components = gltfLoader.components;
-        const scene = components.scene;
-        const primitive = scene.nodes[0].primitives[0];
-        const attributes = primitive.attributes;
-        const positionAttribute = getAttribute(
-          attributes,
-          VertexAttributeSemantic.POSITION,
-        );
-        const normalAttribute = getAttribute(
-          attributes,
-          VertexAttributeSemantic.NORMAL,
-        );
-        const scalarAttribute = getAttributeByName(attributes, "_SCALAR_TEST");
+      return loadGltf(boxWeb3dQuantizedAttributes).then(
+        async function (gltfLoader) {
+          const components = gltfLoader.components;
+          const scene = components.scene;
+          const primitive = scene.nodes[0].primitives[0];
+          const attributes = primitive.attributes;
+          const positionAttribute = getAttribute(
+            attributes,
+            VertexAttributeSemantic.POSITION,
+          );
+          const normalAttribute = getAttribute(
+            attributes,
+            VertexAttributeSemantic.NORMAL,
+          );
+          const scalarAttribute = getAttributeByName(
+            attributes,
+            "_SCALAR_TEST",
+          );
 
-        const positionQuantization = positionAttribute.quantization;
-        expect(positionQuantization).toBeDefined();
-        expect(positionQuantization.quantizedVolumeOffset).toEqual(
-          new Cartesian3(-0.5, -0.5, -0.5),
-        );
-        expect(positionQuantization.quantizedVolumeStepSize).toEqual(
-          new Cartesian3(
-            0.000015259021896696422,
-            0.000015259021896696422,
-            0.000015259021896696422,
-          ),
-        );
-        expect(positionAttribute.min).toEqual(new Cartesian3(-0.5, -0.5, -0.5));
-        expect(positionAttribute.max).toEqual(new Cartesian3(0.5, 0.5, 0.5));
+          expect(positionAttribute.quantization).toBeUndefined();
+          expect(positionAttribute.min).toEqual(
+            new Cartesian3(-0.5, -0.5, -0.5),
+          );
+          expect(positionAttribute.max).toEqual(new Cartesian3(0.5, 0.5, 0.5));
 
-        const normalQuantization = normalAttribute.quantization;
-        expect(normalQuantization).toBeDefined();
-        expect(normalQuantization.quantizedVolumeOffset).toEqual(
-          new Cartesian3(-1.0, -1.0, -1.0),
-        );
-        expect(normalQuantization.quantizedVolumeStepSize).toEqual(
-          new Cartesian3(
-            0.000030518043793392844,
-            0.000030518043793392844,
-            0.000030518043793392844,
-          ),
-        );
+          expect(normalAttribute.quantization).toBeUndefined();
+          const positions = new Float32Array(positionAttribute.count * 3);
+          const normals = new Float32Array(normalAttribute.count * 3);
+          await Promise.all([
+            positionAttribute.buffer.getBufferData(positions),
+            normalAttribute.buffer.getBufferData(normals),
+          ]);
+          expect(Math.min(...positions)).toBeCloseTo(-0.5, 5);
+          expect(Math.max(...positions)).toBeCloseTo(0.5, 5);
+          expect(Math.min(...normals)).toBeCloseTo(-1, 5);
+          expect(Math.max(...normals)).toBeCloseTo(1, 5);
 
-        const scalarQuantization = scalarAttribute.quantization;
-        expect(scalarQuantization).toBeDefined();
-        expect(scalarQuantization.quantizedVolumeOffset).toBe(1);
-        expect(scalarQuantization.quantizedVolumeStepSize).toBe(0);
-        expect(scalarAttribute.min).toEqual(1);
-        expect(scalarAttribute.max).toEqual(1);
-      });
+          const scalarQuantization = scalarAttribute.quantization;
+          expect(scalarQuantization).toBeDefined();
+          expect(scalarQuantization.quantizedVolumeOffset).toBe(1);
+          expect(scalarQuantization.quantizedVolumeStepSize).toBe(0);
+          expect(scalarAttribute.min).toEqual(1);
+          expect(scalarAttribute.max).toEqual(1);
+        },
+      );
     });
 
     it("loads model from parsed JSON object", function () {
@@ -3579,24 +3560,9 @@ describe(
     });
 
     describe("loadIndicesForWireframe", function () {
-      let sceneWithWebgl1;
-
-      beforeAll(function () {
-        sceneWithWebgl1 = createScene({
-          contextOptions: {
-            requestWebgl1: true,
-          },
-        });
-      });
-
-      afterAll(function () {
-        sceneWithWebgl1.destroyForSpecs();
-      });
-
-      it("loads indices in buffer and typed array for wireframes in WebGL1", function () {
+      it("loads indices both on the GPU and CPU for wireframes", function () {
         return loadGltf(triangle, {
           loadIndicesForWireframe: true,
-          scene: sceneWithWebgl1,
         }).then(function (gltfLoader) {
           const components = gltfLoader.components;
           const scene = components.scene;
@@ -3619,13 +3585,9 @@ describe(
         });
       });
 
-      it("loads indices in buffer only for wireframes in WebGL2", function () {
-        const customScene = createScene();
-        customScene.context._webgl2 = true;
-
+      it("keeps regular indices on the GPU when the CPU copy is unused", function () {
         return loadGltf(triangle, {
-          loadIndicesForWireframe: true,
-          scene: customScene,
+          loadIndicesForWireframe: false,
         }).then(function (gltfLoader) {
           const components = gltfLoader.components;
           const scene = components.scene;
@@ -3645,8 +3607,6 @@ describe(
           expect(primitive.indices.count).toBe(3);
           expect(primitive.indices.typedArray).not.toBeDefined();
           expect(primitive.indices.buffer).toBeDefined();
-
-          customScene.destroyForSpecs();
         });
       });
     });

@@ -13,12 +13,21 @@ import {
   ClearCommand,
   ContextLimits,
   DrawCommand,
+  Framebuffer,
+  MultisampleFramebuffer,
+  Renderbuffer,
+  RenderbufferFormat,
   RenderState,
   ShaderProgram,
+  Texture,
   VertexArray,
   BlendingState,
 } from "../../index.js";
-import createContext from "../../../../Specs/createContext.js";
+import { createWebGPUContext } from "../../../../Specs/createContext.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUPixels,
+} from "../../../../Specs/webgpu.js";
 
 describe(
   "Renderer/Draw",
@@ -27,12 +36,19 @@ describe(
     let sp;
     let va;
 
-    beforeAll(function () {
-      context = createContext();
+    const positionShader = `
+      @vertex fn main(@location(0) position: vec4f) -> @builtin(position) vec4f {
+        return position;
+      }`;
+    const whiteShader =
+      "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }";
+
+    beforeAll(async function () {
+      context = await createWebGPUContext();
     });
 
     afterAll(function () {
-      context.destroyForSpecs();
+      context?.destroyForSpecs();
     });
 
     afterEach(function () {
@@ -40,83 +56,164 @@ describe(
       va = va && va.destroy();
     });
 
-    it("draws a white point", function () {
-      const fs = "void main() { out_FragColor = vec4(1.0); }";
-      expect({
-        context: context,
-        fragmentShader: fs,
-      }).contextToRender();
+    it("draws a white point", async function () {
+      sp = ShaderProgram.fromCache({
+        context,
+        vertexShaderSource: `
+          @vertex fn main() -> @builtin(position) vec4f {
+            return vec4f(0.0, 0.0, 0.0, 1.0);
+          }`,
+        fragmentShaderSource: whiteShader,
+      });
+      const command = new DrawCommand({
+        primitiveType: PrimitiveType.POINTS,
+        shaderProgram: sp,
+        count: 1,
+      });
+      const pixels = await readWebGPUPixels(context, () =>
+        command.execute(context),
+      );
+      expectWebGPUPixels(pixels, [255, 255, 255, 255]);
     });
 
-    it("draws a white point with an index buffer", function () {
-      // Use separate context to work around IE 11.0.9 bug
-      const context = createContext();
-
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0); }";
+    it("draws a white point with an index buffer", async function () {
       sp = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: {
-          position: 0,
-        },
+        context,
+        vertexShaderSource: `
+          @vertex fn main(@location(0) position: vec4f) -> @builtin(position) vec4f {
+            return position;
+          }`,
+        fragmentShaderSource:
+          "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
       });
-
-      // Two indices instead of one is a workaround for NVIDIA:
-      //   http://www.khronos.org/message_boards/viewtopic.php?f=44&t=3719
       const indexBuffer = Buffer.createIndexBuffer({
-        context: context,
-        typedArray: new Uint16Array([0, 0]),
-        usage: BufferUsage.STATIC_DRAW,
+        context,
+        typedArray: new Uint16Array([1, 0, 1]),
         indexDatatype: IndexDatatype.UNSIGNED_SHORT,
       });
-
       va = new VertexArray({
-        context: context,
+        context,
         attributes: [
           {
             index: 0,
             vertexBuffer: Buffer.createVertexBuffer({
-              context: context,
-              typedArray: new Float32Array([0, 0, 0, 1]),
-              usage: BufferUsage.STATIC_DRAW,
+              context,
+              typedArray: new Float32Array([0, 0, 0.5, 1, 1.5, 1.5, 0.5, 1]),
             }),
             componentsPerAttribute: 4,
           },
         ],
-        indexBuffer: indexBuffer,
+        indexBuffer,
       });
-
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
       const command = new DrawCommand({
         primitiveType: PrimitiveType.POINTS,
         shaderProgram: sp,
         vertexArray: va,
+        offset: 1,
+        count: 1,
       });
-      command.execute(context);
-      expect(context).toReadPixels([255, 255, 255, 255]);
-
-      sp = sp.destroy();
-      va = va.destroy();
-      context.destroyForSpecs();
+      const pixels = await readWebGPUPixels(context, () => {
+        ClearCommand.ALL.execute(context);
+        command.execute(context);
+      });
+      expectWebGPUPixels(pixels, [255, 255, 255, 255]);
+      const pickedIndices = new Uint16Array(2);
+      await indexBuffer.getBufferData(pickedIndices, 2);
+      expect(Array.from(pickedIndices)).toEqual([0, 1]);
     });
 
-    it("draws a red point with two vertex buffers", function () {
-      const vs =
-        "in vec4 position;" +
-        "in mediump float intensity;" +
-        "out mediump float fs_intensity;" +
-        "void main() {" +
-        "  gl_PointSize = 1.0; " +
-        "  gl_Position = position;" +
-        "  fs_intensity = intensity;" +
-        "}";
-      const fs =
-        "in mediump float fs_intensity; void main() { out_FragColor = vec4(fs_intensity, 0.0, 0.0, 1.0); }";
+    it("draws an indexed triangle fan with an offset and count", async function () {
+      sp = ShaderProgram.fromCache({
+        context,
+        vertexShaderSource: positionShader,
+        fragmentShaderSource: whiteShader,
+      });
+      const indexBuffer = Buffer.createIndexBuffer({
+        context,
+        typedArray: new Uint16Array([0, 3, 0, 1, 2, 3]),
+        indexDatatype: IndexDatatype.UNSIGNED_SHORT,
+      });
+      va = new VertexArray({
+        context,
+        attributes: [
+          {
+            index: 0,
+            vertexBuffer: Buffer.createVertexBuffer({
+              context,
+              typedArray: new Float32Array([
+                -0.8, -0.8, 0.5, 1.0, 0.8, -0.8, 0.5, 1.0, 0.8, 0.5, 0.5, 1.0,
+                -0.8, 0.8, 0.5, 1.0,
+              ]),
+            }),
+            componentsPerAttribute: 4,
+          },
+        ],
+        indexBuffer,
+      });
+      const command = new DrawCommand({
+        primitiveType: PrimitiveType.TRIANGLE_FAN,
+        shaderProgram: sp,
+        vertexArray: va,
+        count: 4,
+        offset: 2,
+      });
+      const pixels = await readWebGPUPixels(context, () => {
+        ClearCommand.ALL.execute(context);
+        command.execute(context);
+      });
+      expectWebGPUPixels(pixels, [255, 255, 255, 255]);
+    });
+
+    it("closes a line loop", async function () {
+      sp = ShaderProgram.fromCache({
+        context,
+        vertexShaderSource: positionShader,
+        fragmentShaderSource: whiteShader,
+      });
+      va = new VertexArray({
+        context,
+        attributes: [
+          {
+            index: 0,
+            vertexBuffer: Buffer.createVertexBuffer({
+              context,
+              typedArray: new Float32Array([
+                -1.0, -1.0, 0.5, 1.0, -1.0, 1.0, 0.5, 1.0, 1.0, 1.0, 0.5, 1.0,
+              ]),
+            }),
+            componentsPerAttribute: 4,
+          },
+        ],
+      });
+      const command = new DrawCommand({
+        primitiveType: PrimitiveType.LINE_STRIP,
+        shaderProgram: sp,
+        vertexArray: va,
+      });
+      async function sample() {
+        return readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          command.execute(context);
+        });
+      }
+      expectWebGPUPixels(await sample(), [0, 0, 0, 255]);
+      command.primitiveType = PrimitiveType.LINE_LOOP;
+      expectWebGPUPixels(await sample(), [255, 255, 255, 255]);
+    });
+
+    it("draws a red point with two vertex buffers", async function () {
+      const vs = `
+        struct Vertex {
+          @builtin(position) position: vec4f,
+          @location(0) value: f32,
+        }
+        @vertex fn main(@location(0) position: vec4f, @location(1) intensity: f32) -> Vertex {
+          return Vertex(position, intensity);
+        }`;
+      const fs = `
+        @fragment fn main(@location(0) value: f32) -> @location(0) vec4f {
+          return vec4f(value, 0.0, 0.0, 1.0);
+        }`;
       sp = ShaderProgram.fromCache({
         context: context,
         vertexShaderSource: vs,
@@ -151,30 +248,40 @@ describe(
         ],
       });
 
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+        }),
+        [0, 0, 0, 255],
+      );
 
       const command = new DrawCommand({
         primitiveType: PrimitiveType.POINTS,
         shaderProgram: sp,
         vertexArray: va,
       });
-      command.execute(context);
-      expect(context).toReadPixels([255, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          command.execute(context);
+        }),
+        [255, 0, 0, 255],
+      );
     });
 
-    it("draws a red point with one interleaved vertex buffers", function () {
-      const vs =
-        "in vec4 position;" +
-        "in mediump float intensity;" +
-        "out mediump float fs_intensity;" +
-        "void main() {" +
-        "  gl_PointSize = 1.0; " +
-        "  gl_Position = position;" +
-        "  fs_intensity = intensity;" +
-        "}";
-      const fs =
-        "in mediump float fs_intensity; void main() { out_FragColor = vec4(fs_intensity, 0.0, 0.0, 1.0); }";
+    it("draws a red point with one interleaved vertex buffers", async function () {
+      const vs = `
+        struct Vertex {
+          @builtin(position) position: vec4f,
+          @location(0) value: f32,
+        }
+        @vertex fn main(@location(0) position: vec4f, @location(1) intensity: f32) -> Vertex {
+          return Vertex(position, intensity);
+        }`;
+      const fs = `
+        @fragment fn main(@location(0) value: f32) -> @location(0) vec4f {
+          return vec4f(value, 0.0, 0.0, 1.0);
+        }`;
       sp = ShaderProgram.fromCache({
         context: context,
         vertexShaderSource: vs,
@@ -212,22 +319,30 @@ describe(
         ],
       });
 
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+        }),
+        [0, 0, 0, 255],
+      );
 
       const command = new DrawCommand({
         primitiveType: PrimitiveType.POINTS,
         shaderProgram: sp,
         vertexArray: va,
       });
-      command.execute(context);
-      expect(context).toReadPixels([255, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          command.execute(context);
+        }),
+        [255, 0, 0, 255],
+      );
     });
 
-    it("draws with scissor test", function () {
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0); }";
+    it("draws with scissor test", async function () {
+      const vs = positionShader;
+      const fs = whiteShader;
       sp = ShaderProgram.fromCache({
         context: context,
         vertexShaderSource: vs,
@@ -253,8 +368,12 @@ describe(
       });
 
       // 1 of 3:  Clear to black
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+        }),
+        [0, 0, 0, 255],
+      );
 
       // 2 of 3:  Render point - fails scissor test
       let command = new DrawCommand({
@@ -268,8 +387,13 @@ describe(
           },
         }),
       });
-      command.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          command.execute(context);
+        }),
+        [0, 0, 0, 255],
+      );
 
       // 3 of 3:  Render point - passes scissor test
       command = new DrawCommand({
@@ -283,14 +407,18 @@ describe(
           },
         }),
       });
-      command.execute(context);
-      expect(context).toReadPixels([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          command.execute(context);
+        }),
+        [255, 255, 255, 255],
+      );
     });
 
-    it("draws with color mask", function () {
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0); }";
+    it("draws with color mask", async function () {
+      const vs = positionShader;
+      const fs = whiteShader;
       sp = ShaderProgram.fromCache({
         context: context,
         vertexShaderSource: vs,
@@ -315,259 +443,192 @@ describe(
         ],
       });
 
-      // 1 of 3:  Clear to black
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      // 2 of 3:  Render point - blue color mask
-      let command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        renderState: RenderState.fromCache({
-          colorMask: {
-            red: true,
-            green: false,
-            blue: false,
-            alpha: false,
-          },
-        }),
+      const framebuffer = new Framebuffer({
+        colorTextures: [new Texture({ context, width: 1, height: 1 })],
       });
-      command.execute(context);
-      expect(context).toReadPixels([255, 0, 0, 255]);
+      const clear = new ClearCommand({ framebuffer, color: Color.BLACK });
+      const read = (encode) =>
+        readWebGPUPixels(context, encode, { framebuffer });
+      try {
+        expectWebGPUPixels(
+          await read(() => clear.execute(context)),
+          [0, 0, 0, 255],
+        );
 
-      // 3 of 3:  Render point - red color mask (blue channel not touched)
-      command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        renderState: RenderState.fromCache({
-          colorMask: {
-            red: false,
-            green: false,
-            blue: true,
-            alpha: false,
-          },
-        }),
-      });
-      command.execute(context);
-      expect(context).toReadPixels([255, 0, 255, 255]);
-    });
-
-    it("draws with additive blending", function () {
-      const cxt = createContext({
-        webgl: {
-          alpha: true,
-        },
-      });
-
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(0.5); }";
-      const sp = ShaderProgram.fromCache({
-        context: cxt,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: {
-          position: 0,
-        },
-      });
-
-      const va = new VertexArray({
-        context: cxt,
-        attributes: [
-          {
-            index: 0,
-            vertexBuffer: Buffer.createVertexBuffer({
-              context: cxt,
-              typedArray: new Float32Array([0, 0, 0, 1]),
-              usage: BufferUsage.STATIC_DRAW,
-            }),
-            componentsPerAttribute: 4,
-          },
-        ],
-      });
-
-      // 1 of 3:  Clear to black
-      ClearCommand.ALL.execute(cxt);
-      expect(cxt).toReadPixels([0, 0, 0, 0]);
-
-      const command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        renderState: RenderState.fromCache({
-          blending: {
-            enabled: true,
-            equationRgb: WebGLConstants.FUNC_ADD, // Optional, default
-            equationAlpha: WebGLConstants.FUNC_ADD, // Optional, default
-            functionSourceRgb: WebGLConstants.ONE, // Optional, default
-            functionSourceAlpha: WebGLConstants.ONE, // Optional, default
-            functionDestinationRgb: WebGLConstants.ONE,
-            functionDestinationAlpha: WebGLConstants.ONE,
-          },
-        }),
-      });
-
-      // 2 of 3:  Blend:  0 + 0.5
-      command.execute(cxt);
-      expect({
-        context: cxt,
-        epsilon: 1,
-      }).toReadPixels([127, 127, 127, 127]);
-
-      // 3 of 3:  Blend:  0.5 + 0.5
-      command.execute(cxt);
-      expect({
-        context: cxt,
-        epsilon: 1,
-      }).toReadPixels([254, 254, 254, 254]);
-
-      sp.destroy();
-      va.destroy();
-      cxt.destroyForSpecs();
-    });
-
-    it("draws with alpha blending", function () {
-      const cxt = createContext({
-        webgl: {
-          alpha: true,
-        },
-      });
-
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0, 1.0, 1.0, 0.5); }";
-      const sp = ShaderProgram.fromCache({
-        context: cxt,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: {
-          position: 0,
-        },
-      });
-
-      const va = new VertexArray({
-        context: cxt,
-        attributes: [
-          {
-            index: 0,
-            vertexBuffer: Buffer.createVertexBuffer({
-              context: cxt,
-              typedArray: new Float32Array([0, 0, 0, 1]),
-              usage: BufferUsage.STATIC_DRAW,
-            }),
-            componentsPerAttribute: 4,
-          },
-        ],
-      });
-
-      // 1 of 3:  Clear to black
-      ClearCommand.ALL.execute(cxt);
-      expect(cxt).toReadPixels([0, 0, 0, 0]);
-
-      const command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        renderState: RenderState.fromCache({
-          blending: {
-            enabled: true,
-            equationRgb: WebGLConstants.FUNC_ADD,
-            equationAlpha: WebGLConstants.FUNC_SUBTRACT, // does not actually matter
-            functionSourceRgb: WebGLConstants.SRC_ALPHA,
-            functionSourceAlpha: WebGLConstants.ONE, // Don't blend alpha
-            functionDestinationRgb: WebGLConstants.ONE_MINUS_SRC_ALPHA,
-            functionDestinationAlpha: WebGLConstants.ZERO,
-          },
-        }),
-      });
-
-      // 2 of 3:  Blend:  RGB:  (255 * 0.5) + (0 * 0.5), Alpha: 0.5 + 0
-      command.execute(cxt);
-      expect({
-        context: cxt,
-        epsilon: 1,
-      }).toReadPixels([127, 127, 127, 127]);
-
-      // 3 of 3:  Blend:  RGB:  (255 * 0.5) + (127 * 0.5), Alpha: 0.5 + 0
-      command.execute(cxt);
-      expect({
-        context: cxt,
-        epsilon: 2,
-      }).toReadPixels([191, 191, 191, 127]);
-
-      sp.destroy();
-      va.destroy();
-      cxt.destroyForSpecs();
-    });
-
-    it("draws with blend color", function () {
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0, 1.0, 1.0, 1.0); }";
-      sp = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: {
-          position: 0,
-        },
-      });
-
-      va = new VertexArray({
-        context: context,
-        attributes: [
-          {
-            index: 0,
-            vertexBuffer: Buffer.createVertexBuffer({
-              context: context,
-              typedArray: new Float32Array([0, 0, 0, 1]),
-              usage: BufferUsage.STATIC_DRAW,
-            }),
-            componentsPerAttribute: 4,
-          },
-        ],
-      });
-
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      const command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        renderState: RenderState.fromCache({
-          blending: {
-            enabled: true,
-            color: {
-              red: 0.5,
-              green: 0.5,
-              blue: 0.5,
-              alpha: 0.5,
+        // 2 of 3:  Render point - blue color mask
+        let command = new DrawCommand({
+          framebuffer,
+          primitiveType: PrimitiveType.POINTS,
+          shaderProgram: sp,
+          vertexArray: va,
+          renderState: RenderState.fromCache({
+            colorMask: {
+              red: true,
+              green: false,
+              blue: false,
+              alpha: false,
             },
-            equationRgb: WebGLConstants.FUNC_SUBTRACT,
-            equationAlpha: WebGLConstants.FUNC_SUBTRACT,
-            functionSourceRgb: WebGLConstants.CONSTANT_COLOR,
-            functionSourceAlpha: WebGLConstants.ONE,
-            functionDestinationRgb: WebGLConstants.ZERO,
-            functionDestinationAlpha: WebGLConstants.ZERO,
-          },
-        }),
-      });
+          }),
+        });
+        expectWebGPUPixels(
+          await read(() => command.execute(context)),
+          [255, 0, 0, 255],
+        );
 
-      // 2 of 3:  Blend:  RGB:  255 - 127, Alpha: 255 - (255 - 255)
-      //   Epsilon of 1 because ANGLE gives 127 and desktop GL gives 128.
-      command.execute(context);
-      expect({
-        context: context,
-        epsilon: 1,
-      }).toReadPixels([128, 128, 128, 255]);
+        // 3 of 3:  Render point - red color mask (blue channel not touched)
+        command = new DrawCommand({
+          framebuffer,
+          primitiveType: PrimitiveType.POINTS,
+          shaderProgram: sp,
+          vertexArray: va,
+          renderState: RenderState.fromCache({
+            colorMask: {
+              red: false,
+              green: false,
+              blue: true,
+              alpha: false,
+            },
+          }),
+        });
+        expectWebGPUPixels(
+          await read(() => command.execute(context)),
+          [255, 0, 255, 255],
+        );
+      } finally {
+        framebuffer.destroy();
+      }
     });
 
-    it("draws with culling", function () {
-      const vs = "in vec4 position; void main() { gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0); }";
+    async function rendersTwoBlendedDraws(
+      color,
+      blending,
+      expectedSecond,
+      epsilon,
+    ) {
+      const framebuffer = new Framebuffer({
+        colorTextures: [new Texture({ context, width: 1, height: 1 })],
+      });
+      try {
+        const command = context.createViewportQuadCommand(
+          `@fragment fn main() -> @location(0) vec4f { return vec4f(${color}); }`,
+          { framebuffer, renderState: RenderState.fromCache({ blending }) },
+        );
+        sp = command.shaderProgram;
+        const clear = new ClearCommand({
+          framebuffer,
+          color: Color.TRANSPARENT,
+        });
+        const options = { framebuffer };
+        const cleared = await readWebGPUPixels(
+          context,
+          () => clear.execute(context),
+          options,
+        );
+        expectWebGPUPixels(cleared, [0, 0, 0, 0]);
+
+        const first = await readWebGPUPixels(
+          context,
+          () => command.execute(context),
+          options,
+        );
+        expectWebGPUPixels(first, [127, 127, 127, 127], 1);
+        const second = await readWebGPUPixels(
+          context,
+          () => command.execute(context),
+          options,
+        );
+        expectWebGPUPixels(second, expectedSecond, epsilon);
+      } finally {
+        framebuffer.destroy();
+      }
+    }
+
+    it("draws with additive blending", async function () {
+      await rendersTwoBlendedDraws(
+        "0.5",
+        {
+          enabled: true,
+          functionSourceRgb: WebGLConstants.ONE,
+          functionSourceAlpha: WebGLConstants.ONE,
+          functionDestinationRgb: WebGLConstants.ONE,
+          functionDestinationAlpha: WebGLConstants.ONE,
+        },
+        [254, 254, 254, 254],
+        1,
+      );
+    });
+
+    it("draws with alpha blending", async function () {
+      await rendersTwoBlendedDraws(
+        "1.0, 1.0, 1.0, 0.5",
+        {
+          enabled: true,
+          equationAlpha: WebGLConstants.FUNC_SUBTRACT,
+          functionSourceRgb: WebGLConstants.SRC_ALPHA,
+          functionSourceAlpha: WebGLConstants.ONE,
+          functionDestinationRgb: WebGLConstants.ONE_MINUS_SRC_ALPHA,
+          functionDestinationAlpha: WebGLConstants.ZERO,
+        },
+        [191, 191, 191, 127],
+        2,
+      );
+    });
+
+    async function drawWithBlendConstant(sourceRgb, expected) {
+      const framebuffer = new Framebuffer({
+        colorTextures: [new Texture({ context, width: 1, height: 1 })],
+      });
+      try {
+        const command = context.createViewportQuadCommand(
+          "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
+          {
+            framebuffer,
+            renderState: RenderState.fromCache({
+              blending: {
+                enabled: true,
+                color: new Color(0.25, 0.5, 0.75, 0.125),
+                functionSourceRgb: sourceRgb,
+                functionSourceAlpha: WebGLConstants.ONE_MINUS_CONSTANT_ALPHA,
+                functionDestinationRgb: WebGLConstants.ZERO,
+                functionDestinationAlpha: WebGLConstants.ZERO,
+              },
+            }),
+          },
+        );
+        sp = command.shaderProgram;
+        const pixels = await readWebGPUPixels(
+          context,
+          () => {
+            new ClearCommand({ color: Color.TRANSPARENT, framebuffer }).execute(
+              context,
+            );
+            command.execute(context);
+          },
+          { framebuffer },
+        );
+        expectWebGPUPixels(pixels, expected, 1);
+      } finally {
+        framebuffer.destroy();
+      }
+    }
+
+    it("draws with blend color", async function () {
+      await drawWithBlendConstant(
+        WebGLConstants.CONSTANT_COLOR,
+        [64, 128, 191, 223],
+      );
+    });
+
+    it("uses the scalar blend alpha for each color channel", async function () {
+      await drawWithBlendConstant(
+        WebGLConstants.CONSTANT_ALPHA,
+        [32, 32, 32, 223],
+      );
+    });
+
+    it("draws with culling", async function () {
+      const vs = positionShader;
+      const fs = whiteShader;
       sp = ShaderProgram.fromCache({
         context: context,
         vertexShaderSource: vs,
@@ -596,8 +657,12 @@ describe(
       });
 
       // 1 of 3:  Clear to black
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+        }),
+        [0, 0, 0, 255],
+      );
 
       // 2 of 3:  Cull front faces - nothing is drawn
       let command = new DrawCommand({
@@ -611,8 +676,13 @@ describe(
           },
         }),
       });
-      command.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          command.execute(context);
+        }),
+        [0, 0, 0, 255],
+      );
 
       // 3 of 3:  Cull back faces - nothing is culled
       command = new DrawCommand({
@@ -626,13 +696,18 @@ describe(
           },
         }),
       });
-      command.execute(context);
-      expect(context).toReadPixels([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          command.execute(context);
+        }),
+        [255, 255, 255, 255],
+      );
     });
 
-    it("draws with front face winding order", function () {
-      const vs = "in vec4 position; void main() { gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0); }";
+    it("draws with front face winding order", async function () {
+      const vs = positionShader;
+      const fs = whiteShader;
       sp = ShaderProgram.fromCache({
         context: context,
         vertexShaderSource: vs,
@@ -661,8 +736,12 @@ describe(
       });
 
       // 1 of 3:  Clear to black
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+        }),
+        [0, 0, 0, 255],
+      );
 
       // 2 of 3:  Cull back faces with opposite winding order - nothing is drawn
       let command = new DrawCommand({
@@ -677,8 +756,13 @@ describe(
           },
         }),
       });
-      command.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          command.execute(context);
+        }),
+        [0, 0, 0, 255],
+      );
 
       // 3 of 3:  Cull back faces with correct winding order - nothing is culled
       command = new DrawCommand({
@@ -693,125 +777,123 @@ describe(
           },
         }),
       });
-      command.execute(context);
-      expect(context).toReadPixels([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          command.execute(context);
+        }),
+        [255, 255, 255, 255],
+      );
     });
 
-    it("draws with the depth test", function () {
-      const vs = "in vec4 position; void main() { gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0); }";
-      sp = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: {
-          position: 0,
-        },
-      });
-
-      va = new VertexArray({
-        context: context,
-        attributes: [
-          {
-            index: 0,
-            vertexBuffer: Buffer.createVertexBuffer({
-              context: context,
-              typedArray: new Float32Array([
-                -1000, -1000, 0, 1, 1000, -1000, 0, 1, -1000, 1000, 0, 1, 1000,
-                1000, 0, 1,
-              ]),
-              usage: BufferUsage.STATIC_DRAW,
-            }),
-            componentsPerAttribute: 4,
-          },
-        ],
-      });
-
-      const command = new DrawCommand({
-        primitiveType: PrimitiveType.TRIANGLE_STRIP,
-        shaderProgram: sp,
-        vertexArray: va,
-        renderState: RenderState.fromCache({
-          depthTest: {
-            enabled: true,
-            func: WebGLConstants.LEQUAL,
-          },
+    it("draws with the depth test", async function () {
+      const framebuffer = new Framebuffer({
+        colorTextures: [new Texture({ context, width: 1, height: 1 })],
+        depthTexture: new Texture({
+          context,
+          width: 1,
+          height: 1,
+          format: "depth32float",
         }),
       });
+      try {
+        sp = ShaderProgram.fromCache({
+          context,
+          vertexShaderSource: `
+            @vertex fn main(@location(0) position: vec4f) -> @builtin(position) vec4f {
+              return position;
+            }`,
+          fragmentShaderSource:
+            "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
+        });
+        va = new VertexArray({
+          context,
+          attributes: [
+            {
+              index: 0,
+              vertexBuffer: Buffer.createVertexBuffer({
+                context,
+                typedArray: new Float32Array([
+                  -1, -1, 0.5, 1, 1, -1, 0.5, 1, -1, 1, 0.5, 1, 1, 1, 0.5, 1,
+                ]),
+              }),
+              componentsPerAttribute: 4,
+            },
+          ],
+        });
+        const command = new DrawCommand({
+          framebuffer,
+          primitiveType: PrimitiveType.TRIANGLE_STRIP,
+          shaderProgram: sp,
+          vertexArray: va,
+          renderState: RenderState.fromCache({
+            depthTest: { enabled: true, func: WebGLConstants.LEQUAL },
+          }),
+        });
+        const clear = new ClearCommand({
+          framebuffer,
+          color: Color.BLACK,
+          depth: 1,
+        });
+        const encode = () => {
+          clear.execute(context);
+          command.execute(context);
+        };
+        const visible = await readWebGPUPixels(context, encode, {
+          framebuffer,
+        });
+        expectWebGPUPixels(visible, [255, 255, 255, 255]);
 
-      // 1 of 2.  Triangle fan passes the depth test.
-
-      const clearCommand = new ClearCommand({
-        color: new Color(0.0, 0.0, 0.0, 0.0),
-        depth: 1.0,
-      });
-      clearCommand.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      command.execute(context);
-      expect(context).toReadPixels([255, 255, 255, 255]);
-
-      // 2 of 2.  Triangle fan fails the depth test.
-      clearCommand.color = new Color(0.0, 0.0, 0.0, 0.0);
-      clearCommand.depth = 0.0;
-      clearCommand.execute(context);
-
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      command.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+        clear.depth = 0;
+        const hidden = await readWebGPUPixels(context, encode, { framebuffer });
+        expectWebGPUPixels(hidden, [0, 0, 0, 255]);
+      } finally {
+        framebuffer.destroy();
+      }
     });
 
-    it("draws with depth range", function () {
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs =
-        "void main() { out_FragColor = vec4(gl_DepthRange.near, gl_DepthRange.far, 0.0, 1.0); }";
-      sp = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: {
-          position: 0,
-        },
+    it("draws with depth range", async function () {
+      const gpuContext = context;
+      const range = RenderState.fromCache({
+        depthRange: { near: 0.25, far: 0.75 },
       });
-
-      va = new VertexArray({
-        context: context,
-        attributes: [
-          {
-            index: 0,
-            vertexBuffer: Buffer.createVertexBuffer({
-              context: context,
-              typedArray: new Float32Array([0, 0, 0, 1]),
-              usage: BufferUsage.STATIC_DRAW,
-            }),
-            componentsPerAttribute: 4,
-          },
-        ],
-      });
-
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      const command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        renderState: RenderState.fromCache({
-          depthRange: {
-            near: 0.25,
-            far: 0.75,
-          },
-        }),
-      });
-      command.execute(context);
-      expect(context).toReadPixels([64, 191, 0, 255]);
+      const shader = `
+        @fragment fn main(@builtin(position) position: vec4f) -> @location(0) vec4f {
+          return vec4f(position.z, 0.0, 0.0, 1.0);
+        }`;
+      for (const [depth, expected] of [
+        [0, 64],
+        [1, 191],
+      ]) {
+        sp = ShaderProgram.fromCache({
+          context: gpuContext,
+          vertexShaderSource: `
+            @vertex fn main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+              let corners = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+              return vec4f(corners[index], ${depth}.0, 1.0);
+            }`,
+          fragmentShaderSource: shader,
+        });
+        const command = new DrawCommand({
+          count: 3,
+          renderState: range,
+          shaderProgram: sp,
+        });
+        expectWebGPUPixels(
+          await readWebGPUPixels(gpuContext, () => {
+            ClearCommand.ALL.execute(gpuContext);
+            command.execute(gpuContext);
+          }),
+          [expected, 0, 0, 255],
+          1,
+        );
+        sp = sp.destroy();
+      }
     });
 
-    it("draws with line width", function () {
-      const vs = "in vec4 position; void main() { gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0); }";
+    it("draws with line width", async function () {
+      const vs = positionShader;
+      const fs = whiteShader;
       sp = ShaderProgram.fromCache({
         context: context,
         vertexShaderSource: vs,
@@ -838,8 +920,12 @@ describe(
         ],
       });
 
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+        }),
+        [0, 0, 0, 255],
+      );
 
       const command = new DrawCommand({
         primitiveType: PrimitiveType.LINES,
@@ -850,18 +936,15 @@ describe(
           // May only be 1.
         }),
       });
-      command.execute(context);
-
-      // I believe different GL implementations are allowed to AA
-      // in different ways (or at least that is what we see in practice),
-      // so verify it at least rendered something.
-      expect(context).notToReadPixels([0, 0, 0, 255]);
+      const pixel = await readWebGPUPixels(context, () =>
+        command.execute(context),
+      );
+      expect(pixel[0]).toBeGreaterThan(0);
     });
 
-    it("draws with polygon offset", function () {
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0); }";
+    it("draws with polygon offset", async function () {
+      const vs = positionShader;
+      const fs = whiteShader;
       sp = ShaderProgram.fromCache({
         context: context,
         vertexShaderSource: vs,
@@ -886,8 +969,12 @@ describe(
         ],
       });
 
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+        }),
+        [0, 0, 0, 255],
+      );
 
       const command = new DrawCommand({
         primitiveType: PrimitiveType.POINTS,
@@ -901,83 +988,88 @@ describe(
           },
         }),
       });
-      command.execute(context);
-      expect(context).toReadPixels([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          command.execute(context);
+        }),
+        [255, 255, 255, 255],
+      );
     });
 
-    it("draws with sample coverage", function () {
-      if (!context.antialias) {
-        // Sample coverage requires antialiasing.
-        return;
-      }
-
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0); }";
-      sp = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: {
-          position: 0,
-        },
-      });
-
-      va = new VertexArray({
-        context: context,
-        attributes: [
-          {
-            index: 0,
-            vertexBuffer: Buffer.createVertexBuffer({
-              context: context,
-              typedArray: new Float32Array([0, 0, 0, 1]),
-              usage: BufferUsage.STATIC_DRAW,
-            }),
-            componentsPerAttribute: 4,
-          },
+    it("draws with sample coverage", async function () {
+      const framebuffer = new MultisampleFramebuffer({
+        context,
+        width: 1,
+        height: 1,
+        colorTextures: [new Texture({ context, width: 1, height: 1 })],
+        colorRenderbuffers: [
+          new Renderbuffer({
+            context,
+            width: 1,
+            height: 1,
+            format: RenderbufferFormat.RGBA8,
+            numSamples: 4,
+          }),
         ],
       });
-
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      let command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        renderState: RenderState.fromCache({
-          sampleCoverage: {
-            enabled: true,
-            value: 0,
-            invert: false,
-          },
-        }),
+      const target = framebuffer.getRenderFramebuffer();
+      const draw = context.createViewportQuadCommand(whiteShader, {
+        framebuffer: target,
       });
-      command.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        renderState: RenderState.fromCache({
-          sampleCoverage: {
-            enabled: false,
-          },
-        }),
+      sp = draw.shaderProgram;
+      const clear = new ClearCommand({
+        framebuffer: target,
+        color: Color.BLACK,
       });
-      command.execute(context);
-      expect(context).toReadPixels([255, 255, 255, 255]);
+      try {
+        async function drawWithCoverage(sampleCoverage) {
+          draw.renderState = RenderState.fromCache({ sampleCoverage });
+          return readWebGPUPixels(
+            context,
+            () => {
+              clear.execute(context);
+              draw.execute(context);
+              framebuffer.blitFramebuffers(context);
+            },
+            { framebuffer: framebuffer.getColorFramebuffer() },
+          );
+        }
+
+        expectWebGPUPixels(
+          await drawWithCoverage({ enabled: true, value: 0 }),
+          [0, 0, 0, 255],
+        );
+        expectWebGPUPixels(
+          await drawWithCoverage({ enabled: true, value: 0.5 }),
+          [128, 128, 128, 255],
+          1,
+        );
+        expectWebGPUPixels(
+          await drawWithCoverage({ enabled: true, value: 0.5, invert: true }),
+          [128, 128, 128, 255],
+          1,
+        );
+        expectWebGPUPixels(
+          await drawWithCoverage({ enabled: false }),
+          [255, 255, 255, 255],
+        );
+      } finally {
+        framebuffer.destroy();
+      }
     });
 
-    it("draws with stencil test (front)", function () {
+    it("draws with stencil test (front)", async function () {
       if (context.stencilBits === 0) {
         return;
       }
 
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0); }";
+      const vs = `
+        @vertex fn main(@location(0) position: vec4f) -> @builtin(position) vec4f {
+          return position;
+        }`;
+      const fs =
+        "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }";
       sp = ShaderProgram.fromCache({
         context: context,
         vertexShaderSource: vs,
@@ -1015,8 +1107,12 @@ describe(
       });
 
       // 1 of 4.  Clear, including stencil
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () =>
+          ClearCommand.ALL.execute(context),
+        ),
+        [0, 0, 0, 255],
+      );
 
       // 2 of 4.  Render where stencil is set - nothing is drawn
       let command = new DrawCommand({
@@ -1025,8 +1121,10 @@ describe(
         vertexArray: va,
         renderState: rs,
       });
-      command.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => command.execute(context)),
+        [0, 0, 0, 255],
+      );
 
       // 3 of 4.  Render to stencil only, increment
       command = new DrawCommand({
@@ -1048,8 +1146,10 @@ describe(
           },
         }),
       });
-      command.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => command.execute(context)),
+        [0, 0, 0, 255],
+      );
 
       // 4 of 4.  Render where stencil is set
       command = new DrawCommand({
@@ -1058,17 +1158,23 @@ describe(
         vertexArray: va,
         renderState: rs,
       });
-      command.execute(context);
-      expect(context).toReadPixels([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => command.execute(context)),
+        [255, 255, 255, 255],
+      );
     });
 
-    it("draws with stencil test (back)", function () {
+    it("draws with stencil test (back)", async function () {
       if (context.stencilBits === 0) {
         return;
       }
 
-      const vs = "in vec4 position; void main() { gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0); }";
+      const vs = `
+        @vertex fn main(@location(0) position: vec4f) -> @builtin(position) vec4f {
+          return position;
+        }`;
+      const fs =
+        "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }";
       sp = ShaderProgram.fromCache({
         context: context,
         vertexShaderSource: vs,
@@ -1106,8 +1212,12 @@ describe(
       });
 
       // 1 of 4.  Clear, including stencil
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () =>
+          ClearCommand.ALL.execute(context),
+        ),
+        [0, 0, 0, 255],
+      );
 
       // 2 of 4.  Render where stencil is set - nothing is drawn
       let command = new DrawCommand({
@@ -1116,8 +1226,10 @@ describe(
         vertexArray: va,
         renderState: rs,
       });
-      command.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => command.execute(context)),
+        [0, 0, 0, 255],
+      );
 
       // 3 of 4.  Render to stencil only, increment
       command = new DrawCommand({
@@ -1140,8 +1252,10 @@ describe(
           },
         }),
       });
-      command.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => command.execute(context)),
+        [0, 0, 0, 255],
+      );
 
       // 4 of 4.  Render where stencil is set
       command = new DrawCommand({
@@ -1150,14 +1264,15 @@ describe(
         vertexArray: va,
         renderState: rs,
       });
-      command.execute(context);
-      expect(context).toReadPixels([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => command.execute(context)),
+        [255, 255, 255, 255],
+      );
     });
 
-    it("draws with an offset and count", function () {
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0); }";
+    it("draws with an offset and count", async function () {
+      const vs = positionShader;
+      const fs = whiteShader;
       sp = ShaderProgram.fromCache({
         context: context,
         vertexShaderSource: vs,
@@ -1182,8 +1297,12 @@ describe(
         ],
       });
 
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+        }),
+        [0, 0, 0, 255],
+      );
 
       // The first point in the vertex buffer does not generate any pixels
       let command = new DrawCommand({
@@ -1193,8 +1312,13 @@ describe(
         shaderProgram: sp,
         vertexArray: va,
       });
-      command.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          command.execute(context);
+        }),
+        [0, 0, 0, 255],
+      );
 
       command = new DrawCommand({
         primitiveType: PrimitiveType.POINTS,
@@ -1203,21 +1327,28 @@ describe(
         shaderProgram: sp,
         vertexArray: va,
       });
-      command.execute(context);
-      expect(context).toReadPixels([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          command.execute(context);
+        }),
+        [255, 255, 255, 255],
+      );
     });
 
-    it("draws two instances of a point with different per-instance colors", function () {
-      const vs =
-        "in vec4 position;" +
-        "in vec4 color;" +
-        "out vec4 v_color;" +
-        "void main() {" +
-        "  gl_PointSize = 1.0; " +
-        "  gl_Position = position;" +
-        "  v_color = color;" +
-        "}";
-      const fs = "in vec4 v_color; void main() { out_FragColor = v_color; }";
+    it("draws two instances of a point with different per-instance colors", async function () {
+      const vs = `
+        struct Vertex {
+          @builtin(position) position: vec4f,
+          @location(0) value: vec4f,
+        }
+        @vertex fn main(@location(0) position: vec4f, @location(1) color: vec4f) -> Vertex {
+          return Vertex(position, color);
+        }`;
+      const fs = `
+        @fragment fn main(@location(0) value: vec4f) -> @location(0) vec4f {
+          return value;
+        }`;
       sp = ShaderProgram.fromCache({
         context: context,
         vertexShaderSource: vs,
@@ -1255,8 +1386,12 @@ describe(
         ],
       });
 
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+        }),
+        [0, 0, 0, 255],
+      );
 
       const command = new DrawCommand({
         primitiveType: PrimitiveType.POINTS,
@@ -1267,8 +1402,13 @@ describe(
           blending: BlendingState.ADDITIVE_BLEND,
         }),
       });
-      command.execute(context);
-      expect(context).toReadPixels([255, 255, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          command.execute(context);
+        }),
+        [255, 255, 0, 255],
+      );
     });
 
     it("fails to draw (missing command)", function () {
@@ -1286,9 +1426,8 @@ describe(
     });
 
     it("fails to draw (missing primitiveType)", function () {
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0); }";
+      const vs = positionShader;
+      const fs = whiteShader;
       sp = ShaderProgram.fromCache({
         context: context,
         vertexShaderSource: vs,
@@ -1303,9 +1442,8 @@ describe(
     });
 
     it("fails to draw (primitiveType)", function () {
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0); }";
+      const vs = positionShader;
+      const fs = whiteShader;
       sp = ShaderProgram.fromCache({
         context: context,
         vertexShaderSource: vs,
@@ -1321,9 +1459,8 @@ describe(
     });
 
     it("fails to draw (missing vertexArray)", function () {
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0); }";
+      const vs = positionShader;
+      const fs = whiteShader;
       sp = ShaderProgram.fromCache({
         context: context,
         vertexShaderSource: vs,
@@ -1339,9 +1476,8 @@ describe(
     });
 
     it("fails to draw (negative offset)", function () {
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0); }";
+      const vs = positionShader;
+      const fs = whiteShader;
       sp = ShaderProgram.fromCache({
         context: context,
         vertexShaderSource: vs,
@@ -1362,9 +1498,8 @@ describe(
     });
 
     it("throws if instanceCount is less than one", function () {
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0); }";
+      const vs = positionShader;
+      const fs = whiteShader;
       sp = ShaderProgram.fromCache({
         context: context,
         vertexShaderSource: vs,
@@ -1399,68 +1534,6 @@ describe(
       expect(function () {
         command.execute(context);
       }).toThrowDeveloperError();
-    });
-
-    describe("WebGL1", function () {
-      let webgl1Context;
-
-      beforeAll(() => {
-        webgl1Context = createContext({
-          requestWebgl1: true,
-        });
-      });
-
-      afterAll(() => {
-        webgl1Context.destroyForSpecs();
-      });
-
-      it("throws when instanceCount is greater than one and instancing is disabled", function () {
-        const webgl1Context = createContext({
-          requestWebgl1: true,
-        });
-        // disable extension
-        const instancedArrays = webgl1Context._instancedArrays;
-        webgl1Context._instancedArrays = undefined;
-
-        const vs =
-          "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-        const fs = "void main() { out_FragColor = vec4(1.0); }";
-        sp = ShaderProgram.fromCache({
-          context: webgl1Context,
-          vertexShaderSource: vs,
-          fragmentShaderSource: fs,
-          attributeLocations: {
-            position: 0,
-          },
-        });
-
-        va = new VertexArray({
-          context: webgl1Context,
-          attributes: [
-            {
-              index: 0,
-              vertexBuffer: Buffer.createVertexBuffer({
-                context: webgl1Context,
-                typedArray: new Float32Array([0, 0, 0, 1]),
-                usage: BufferUsage.STATIC_DRAW,
-              }),
-              componentsPerAttribute: 4,
-            },
-          ],
-        });
-
-        const command = new DrawCommand({
-          primitiveType: PrimitiveType.POINTS,
-          shaderProgram: sp,
-          vertexArray: va,
-          instanceCount: 2,
-        });
-
-        expect(function () {
-          command.execute(webgl1Context);
-        }).toThrowDeveloperError();
-        context._instancedArrays = instancedArrays;
-      });
     });
   },
   "WebGL",

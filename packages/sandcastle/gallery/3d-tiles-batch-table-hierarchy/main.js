@@ -164,8 +164,11 @@ Sandcastle.addToolbarMenu(styleOptions);
 const handler = new Cesium.ScreenSpaceEventHandler(viewer.canvas);
 
 // When a feature is left clicked, print its class name and properties
-handler.setInputAction(function (movement) {
-  const feature = viewer.scene.pick(movement.position);
+handler.setInputAction(async function (movement) {
+  const feature =
+    /** @type {(Cesium.Cesium3DTileFeature & {getExactClassName: () => string}) | undefined} */ (
+      await viewer.scene.pick(movement.position)
+    );
   if (!Cesium.defined(feature)) {
     return;
   }
@@ -181,8 +184,11 @@ handler.setInputAction(function (movement) {
 }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
 // When a feature is middle clicked, hide it
-handler.setInputAction(function (movement) {
-  const feature = viewer.scene.pick(movement.position);
+handler.setInputAction(async function (movement) {
+  const feature =
+    /** @type {(Cesium.Cesium3DTileFeature & {getExactClassName: () => string}) | undefined} */ (
+      await viewer.scene.pick(movement.position)
+    );
   if (!Cesium.defined(feature)) {
     return;
   }

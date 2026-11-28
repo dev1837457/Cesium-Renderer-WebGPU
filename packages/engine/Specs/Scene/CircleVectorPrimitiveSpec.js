@@ -41,7 +41,7 @@ describe(
       expect(() => new CircleVectorPrimitive({})).toThrowDeveloperError();
     });
 
-    it("renders points with the primitive color", function () {
+    it("renders points with the primitive color", async function () {
       const material = new BufferPointMaterial({ color: Color.RED, size: 8 });
       collection.add({ position, material }, new BufferPoint());
 
@@ -53,10 +53,10 @@ describe(
         }),
       );
 
-      expect(scene).toRender([0, 255, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 255, 0, 255]);
     });
 
-    it("renders points after the primitive color changes", function () {
+    it("renders points after the primitive color changes", async function () {
       collection.add({ position }, new BufferPoint());
 
       const primitive = scene.primitives.add(
@@ -66,13 +66,13 @@ describe(
           blendOption: BlendOption.OPAQUE,
         }),
       );
-      expect(scene).toRender([0, 255, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 255, 0, 255]);
 
       primitive.color = Color.BLUE;
-      expect(scene).toRender([0, 0, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
     });
 
-    it("renders the outline color", function () {
+    it("renders the outline color", async function () {
       collection.add({ position }, new BufferPoint());
 
       scene.primitives.add(
@@ -86,10 +86,10 @@ describe(
         }),
       );
 
-      expect(scene).toRender([0, 0, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
     });
 
-    it("renders translucent points", function () {
+    it("renders translucent points", async function () {
       collection.add({ position }, new BufferPoint());
 
       scene.primitives.add(
@@ -100,10 +100,10 @@ describe(
         }),
       );
 
-      expect(scene).toRender([153, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([153, 0, 0, 255]);
     });
 
-    it("renders points after blendOption changes", function () {
+    it("renders points after blendOption changes", async function () {
       collection.add({ position }, new BufferPoint());
 
       const primitive = scene.primitives.add(
@@ -113,13 +113,13 @@ describe(
           blendOption: BlendOption.OPAQUE,
         }),
       );
-      expect(scene).toRender([255, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
 
       primitive.blendOption = BlendOption.TRANSLUCENT;
-      expect(scene).toRender([153, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([153, 0, 0, 255]);
     });
 
-    it("does not render if primitive.show = false", function () {
+    it("does not render if primitive.show = false", async function () {
       collection.add({ position }, new BufferPoint());
 
       scene.primitives.add(
@@ -130,10 +130,10 @@ describe(
         }),
       );
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
     });
 
-    it("does not render if point.show = false", function () {
+    it("does not render if point.show = false", async function () {
       const point = collection.add({ position }, new BufferPoint());
 
       scene.primitives.add(
@@ -142,13 +142,13 @@ describe(
           blendOption: BlendOption.OPAQUE,
         }),
       );
-      expect(scene).toRender([255, 255, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([255, 255, 255, 255]);
 
       point.show = false;
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
     });
 
-    it("renders one collection with two primitives", function () {
+    it("renders one collection with two primitives", async function () {
       const point = collection.add({ position }, new BufferPoint());
 
       const red = scene.primitives.add(
@@ -166,21 +166,21 @@ describe(
           show: false,
         }),
       );
-      expect(scene).toRender([255, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
 
       red.show = false;
       blue.show = true;
-      expect(scene).toRender([0, 0, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
 
       point.show = false;
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       red.show = true;
       blue.show = false;
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
     });
 
-    it("draws a later translucent primitive over an earlier one without OIT", function () {
+    it("draws a later translucent primitive over an earlier one without OIT", async function () {
       const sceneWithoutOIT = createScene({
         orderIndependentTranslucency: false,
       });
@@ -196,12 +196,14 @@ describe(
         new CircleVectorPrimitive({ collection, color: Color.LIME }),
       );
 
-      expect(sceneWithoutOIT).toRender([0, 255, 0, 255]);
+      await expectAsync(Promise.resolve(sceneWithoutOIT)).toRender([
+        0, 255, 0, 255,
+      ]);
 
       sceneWithoutOIT.destroyForSpecs();
     });
 
-    it("renders a collection after another primitive is destroyed", function () {
+    it("renders a collection after another primitive is destroyed", async function () {
       collection.add({ position }, new BufferPoint());
 
       const red = scene.primitives.add(
@@ -211,11 +213,11 @@ describe(
           blendOption: BlendOption.OPAQUE,
         }),
       );
-      expect(scene).toRender([255, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
 
       scene.primitives.remove(red);
       expect(red.isDestroyed()).toBe(true);
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(
         new CircleVectorPrimitive({
@@ -224,10 +226,10 @@ describe(
           blendOption: BlendOption.OPAQUE,
         }),
       );
-      expect(scene).toRender([0, 0, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
     });
 
-    it("renders points with a color callback", function () {
+    it("renders points with a color callback", async function () {
       collection.add({ position, featureId: 7 }, new BufferPoint());
 
       scene.primitives.add(
@@ -238,10 +240,10 @@ describe(
         }),
       );
 
-      expect(scene).toRender([0, 255, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 255, 0, 255]);
     });
 
-    it("renders points with a radius callback", function () {
+    it("renders points with a radius callback", async function () {
       collection.add({ position }, new BufferPoint());
 
       const primitive = scene.primitives.add(
@@ -254,13 +256,13 @@ describe(
           blendOption: BlendOption.OPAQUE,
         }),
       );
-      expect(scene).toRender([0, 0, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
 
       primitive.radius = () => 4.0;
-      expect(scene).toRender([255, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
     });
 
-    it("renders the outline color from callbacks", function () {
+    it("renders the outline color from callbacks", async function () {
       collection.add({ position }, new BufferPoint());
 
       scene.primitives.add(
@@ -274,10 +276,10 @@ describe(
         }),
       );
 
-      expect(scene).toRender([0, 0, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
     });
 
-    it("renders translucent points with a color callback", function () {
+    it("renders translucent points with a color callback", async function () {
       collection.add({ position }, new BufferPoint());
 
       scene.primitives.add(
@@ -288,10 +290,10 @@ describe(
         }),
       );
 
-      expect(scene).toRender([153, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([153, 0, 0, 255]);
     });
 
-    it("filters points", function () {
+    it("filters points", async function () {
       collection.add({ position }, new BufferPoint());
 
       const primitive = scene.primitives.add(
@@ -301,16 +303,16 @@ describe(
           blendOption: BlendOption.OPAQUE,
         }),
       );
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       primitive.filter = () => true;
-      expect(scene).toRender([255, 255, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([255, 255, 255, 255]);
 
       primitive.filter = undefined;
-      expect(scene).toRender([255, 255, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([255, 255, 255, 255]);
     });
 
-    it("does not render filtered-in points if point.show = false", function () {
+    it("does not render filtered-in points if point.show = false", async function () {
       const point = collection.add({ position }, new BufferPoint());
 
       scene.primitives.add(
@@ -320,13 +322,13 @@ describe(
           blendOption: BlendOption.OPAQUE,
         }),
       );
-      expect(scene).toRender([255, 255, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([255, 255, 255, 255]);
 
       point.show = false;
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
     });
 
-    it("renders points after switching between values and callbacks", function () {
+    it("renders points after switching between values and callbacks", async function () {
       collection.add({ position }, new BufferPoint());
 
       const primitive = scene.primitives.add(
@@ -336,16 +338,16 @@ describe(
           blendOption: BlendOption.OPAQUE,
         }),
       );
-      expect(scene).toRender([255, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
 
       primitive.color = Color.LIME;
-      expect(scene).toRender([0, 255, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 255, 0, 255]);
 
       primitive.color = () => Color.BLUE;
-      expect(scene).toRender([0, 0, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
     });
 
-    it("renders points after a global value changes while a callback is set", function () {
+    it("renders points after a global value changes while a callback is set", async function () {
       collection.add({ position }, new BufferPoint());
 
       const primitive = scene.primitives.add(
@@ -356,13 +358,13 @@ describe(
           blendOption: BlendOption.OPAQUE,
         }),
       );
-      expect(scene).toRender([255, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
 
       primitive.color = Color.BLUE;
-      expect(scene).toRender([0, 0, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
     });
 
-    it("re-evaluates callbacks after makeStyleDirty", function () {
+    it("re-evaluates callbacks after makeStyleDirty", async function () {
       collection.add({ position, featureId: 0 }, new BufferPoint());
       const colors = [Color.RED];
 
@@ -373,16 +375,16 @@ describe(
           blendOption: BlendOption.OPAQUE,
         }),
       );
-      expect(scene).toRender([255, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
 
       colors[0] = Color.BLUE;
-      expect(scene).toRender([255, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
 
       primitive.makeStyleDirty();
-      expect(scene).toRender([0, 0, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
     });
 
-    it("re-evaluates callbacks after a point moves", function () {
+    it("re-evaluates callbacks after a point moves", async function () {
       const point = collection.add({ position }, new BufferPoint());
       const scratch = new Cartesian3();
       scene.primitives.add(
@@ -393,13 +395,13 @@ describe(
           blendOption: BlendOption.OPAQUE,
         }),
       );
-      expect(scene).toRender([255, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
 
       point.setPosition(new Cartesian3(0, -2000, 0));
-      expect(scene).toRender([0, 0, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
     });
 
-    it("evaluates callbacks only for changed points", function () {
+    it("evaluates callbacks only for changed points", async function () {
       const point = collection.add({ position }, new BufferPoint());
       collection.add({ position }, new BufferPoint());
 
@@ -414,7 +416,7 @@ describe(
           blendOption: BlendOption.OPAQUE,
         }),
       );
-      expect(scene).toRender([255, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
       const initialCalls = calls;
       expect(initialCalls).toBeGreaterThanOrEqual(2);
 
@@ -426,7 +428,7 @@ describe(
       expect(calls).toBe(initialCalls + 1);
     });
 
-    it("evaluates callbacks for added points", function () {
+    it("evaluates callbacks for added points", async function () {
       scene.primitives.add(
         new CircleVectorPrimitive({
           collection,
@@ -434,13 +436,13 @@ describe(
           blendOption: BlendOption.OPAQUE,
         }),
       );
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       collection.add({ position }, new BufferPoint());
-      expect(scene).toRender([0, 255, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 255, 0, 255]);
     });
 
-    it("renders one collection with a callback primitive and a global primitive", function () {
+    it("renders one collection with a callback primitive and a global primitive", async function () {
       collection.add({ position }, new BufferPoint());
 
       const red = scene.primitives.add(
@@ -458,32 +460,32 @@ describe(
           show: false,
         }),
       );
-      expect(scene).toRender([255, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
 
       red.show = false;
       blue.show = true;
-      expect(scene).toRender([0, 0, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
     });
 
-    it("picks points", function () {
+    it("picks points", async function () {
       collection.add({ position }, new BufferPoint());
 
       scene.primitives.add(new CircleVectorPrimitive({ collection }));
 
-      expect(scene).toPickAndCall((result) => {
+      await expectAsync(Promise.resolve(scene)).toPickAndCall((result) => {
         expect(result.collection).toBe(collection);
         expect(result.index).toBe(0);
       });
     });
 
-    it("does not pick if primitive.show = false", function () {
+    it("does not pick if primitive.show = false", async function () {
       collection.add({ position }, new BufferPoint());
 
       scene.primitives.add(
         new CircleVectorPrimitive({ collection, show: false }),
       );
 
-      expect(scene).toPickAndCall((result) => {
+      await expectAsync(Promise.resolve(scene)).toPickAndCall((result) => {
         expect(result).toBeUndefined();
       });
     });

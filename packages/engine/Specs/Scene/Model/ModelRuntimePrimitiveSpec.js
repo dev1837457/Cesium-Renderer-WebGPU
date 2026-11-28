@@ -677,7 +677,7 @@ describe("Scene/Model/ModelRuntimePrimitive", function () {
     verifyExpectedStages(primitive.pipelineStages, expectedStages);
   });
 
-  it("configures pipeline for debugWireframe if model.enableDebugWireframe is true(WebGL 1)", function () {
+  it("configures the wireframe stage when debug wireframes are enabled", function () {
     const primitive = new ModelRuntimePrimitive({
       primitive: {
         featureIds: [],
@@ -710,7 +710,7 @@ describe("Scene/Model/ModelRuntimePrimitive", function () {
     verifyExpectedStages(primitive.pipelineStages, expectedStages);
   });
 
-  it("does not include wireframe stage if model.enableDebugWireframe is false (WebGL 1)", function () {
+  it("omits the wireframe stage when debugWireframe is false", function () {
     const primitive = new ModelRuntimePrimitive({
       primitive: {
         featureIds: [],
@@ -720,8 +720,8 @@ describe("Scene/Model/ModelRuntimePrimitive", function () {
       },
       node: mockNode,
       model: {
-        debugWireframe: true,
-        _enableDebugWireframe: false,
+        debugWireframe: false,
+        _enableDebugWireframe: true,
         type: ModelType.GLTF,
         featureIdLabel: "featureId_0",
       },
@@ -742,7 +742,7 @@ describe("Scene/Model/ModelRuntimePrimitive", function () {
     verifyExpectedStages(primitive.pipelineStages, expectedStages);
   });
 
-  it("configures pipeline for debugWireframe (WebGL 2)", function () {
+  it("configures debug wireframes without the legacy preload option", function () {
     const primitive = new ModelRuntimePrimitive({
       primitive: {
         featureIds: [],

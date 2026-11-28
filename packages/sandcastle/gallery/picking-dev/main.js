@@ -37,8 +37,8 @@ Sandcastle.addToolbarMenu([
       });
 
       handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-      handler.setInputAction(function (movement) {
-        const pickedObject = scene.pick(movement.endPosition);
+      handler.setInputAction(async function (movement) {
+        const pickedObject = await scene.pick(movement.endPosition);
         if (Cesium.defined(pickedObject) && pickedObject.id === entity) {
           entity.billboard.color = Cesium.Color.YELLOW;
         } else {
@@ -58,8 +58,8 @@ Sandcastle.addToolbarMenu([
       });
 
       handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-      handler.setInputAction(function (movement) {
-        const pickedObject = scene.pick(movement.endPosition);
+      handler.setInputAction(async function (movement) {
+        const pickedObject = await scene.pick(movement.endPosition);
         if (Cesium.defined(pickedObject) && pickedObject.id === entity) {
           entity.label.fillColor = Cesium.Color.YELLOW;
         } else {
@@ -80,8 +80,8 @@ Sandcastle.addToolbarMenu([
       });
 
       handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-      handler.setInputAction(function (movement) {
-        const pickedObject = scene.pick(movement.endPosition);
+      handler.setInputAction(async function (movement) {
+        const pickedObject = await scene.pick(movement.endPosition);
         if (Cesium.defined(pickedObject) && pickedObject.id === entity) {
           entity.point.color = Cesium.Color.YELLOW;
         } else {
@@ -104,8 +104,8 @@ Sandcastle.addToolbarMenu([
       });
 
       handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-      handler.setInputAction(function (movement) {
-        const pickedObject = scene.pick(movement.endPosition);
+      handler.setInputAction(async function (movement) {
+        const pickedObject = await scene.pick(movement.endPosition);
         if (Cesium.defined(pickedObject) && pickedObject.id === id) {
           line.material.uniforms.color = Cesium.Color.YELLOW;
         } else {
@@ -141,8 +141,8 @@ Sandcastle.addToolbarMenu([
       );
 
       handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-      handler.setInputAction(function (movement) {
-        const pickedObject = scene.pick(movement.endPosition);
+      handler.setInputAction(async function (movement) {
+        const pickedObject = await scene.pick(movement.endPosition);
         if (Cesium.defined(pickedObject) && pickedObject.id === id) {
           primitive.getGeometryInstanceAttributes(id).color =
             Cesium.ColorGeometryInstanceAttribute.toValue(Cesium.Color.YELLOW);
@@ -170,8 +170,8 @@ Sandcastle.addToolbarMenu([
       }, false);
 
       handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-      handler.setInputAction(function (movement) {
-        const pickedObject = scene.pick(movement.endPosition);
+      handler.setInputAction(async function (movement) {
+        const pickedObject = await scene.pick(movement.endPosition);
         if (Cesium.defined(pickedObject) && pickedObject.id === entity) {
           color = Cesium.Color.YELLOW;
         } else {
@@ -209,8 +209,8 @@ Sandcastle.addToolbarMenu([
       );
 
       handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-      handler.setInputAction(function (movement) {
-        const pickedObject = scene.pick(movement.endPosition);
+      handler.setInputAction(async function (movement) {
+        const pickedObject = await scene.pick(movement.endPosition);
         if (Cesium.defined(pickedObject) && pickedObject.id === id) {
           primitive.getGeometryInstanceAttributes(id).color =
             Cesium.ColorGeometryInstanceAttribute.toValue(Cesium.Color.YELLOW);
@@ -241,8 +241,8 @@ Sandcastle.addToolbarMenu([
       });
 
       handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-      handler.setInputAction(function (movement) {
-        const pickedObject = scene.pick(movement.endPosition);
+      handler.setInputAction(async function (movement) {
+        const pickedObject = await scene.pick(movement.endPosition);
         if (Cesium.defined(pickedObject) && pickedObject.id === entity) {
           entity.model.color = Cesium.Color.YELLOW;
         } else {
@@ -273,12 +273,12 @@ Sandcastle.addToolbarMenu([
       );
 
       handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-      handler.setInputAction(function (movement) {
+      handler.setInputAction(async function (movement) {
         if (Cesium.defined(highlighted.feature)) {
           highlighted.feature.color = highlighted.originalColor;
           highlighted.feature = undefined;
         }
-        const pickedFeature = viewer.scene.pick(movement.endPosition);
+        const pickedFeature = await viewer.scene.pick(movement.endPosition);
         if (!Cesium.defined(pickedFeature)) {
           return;
         }
@@ -311,12 +311,12 @@ Sandcastle.addToolbarMenu([
       );
 
       handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-      handler.setInputAction(function (movement) {
+      handler.setInputAction(async function (movement) {
         if (Cesium.defined(highlighted.feature)) {
           highlighted.feature.color = highlighted.originalColor;
           highlighted.feature = undefined;
         }
-        const pickedFeature = viewer.scene.pick(movement.endPosition);
+        const pickedFeature = await viewer.scene.pick(movement.endPosition);
         if (!Cesium.defined(pickedFeature)) {
           return;
         }
@@ -353,14 +353,14 @@ Sandcastle.addToolbarMenu([
       });
 
       handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-      handler.setInputAction(function (movement) {
+      handler.setInputAction(async function (movement) {
         if (Cesium.defined(highlighted.feature)) {
           highlighted.feature.primitive.style = new Cesium.Cesium3DTileStyle({
             pointSize: 10.0,
           });
           highlighted.feature = undefined;
         }
-        const pickedFeature = viewer.scene.pick(movement.endPosition);
+        const pickedFeature = await viewer.scene.pick(movement.endPosition);
         if (!Cesium.defined(pickedFeature)) {
           return;
         }
@@ -409,12 +409,12 @@ Sandcastle.addToolbarMenu([
       );
 
       handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-      handler.setInputAction(function (movement) {
+      handler.setInputAction(async function (movement) {
         if (Cesium.defined(highlighted.feature)) {
           highlighted.feature.color = highlighted.originalColor;
           highlighted.feature = undefined;
         }
-        const pickedFeature = viewer.scene.pick(movement.endPosition);
+        const pickedFeature = await viewer.scene.pick(movement.endPosition);
         if (!Cesium.defined(pickedFeature)) {
           return;
         }
@@ -461,12 +461,12 @@ Sandcastle.addToolbarMenu([
       );
 
       handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-      handler.setInputAction(function (movement) {
+      handler.setInputAction(async function (movement) {
         if (Cesium.defined(highlighted.feature)) {
           highlighted.feature.color = highlighted.originalColor;
           highlighted.feature = undefined;
         }
-        const pickedFeature = viewer.scene.pick(movement.endPosition);
+        const pickedFeature = await viewer.scene.pick(movement.endPosition);
         if (!Cesium.defined(pickedFeature)) {
           return;
         }

@@ -3,11 +3,10 @@ import customizeJasmine from "../../../Specs/customizeJasmine.js";
 import { createBaseMatchers } from "../../../Specs/createBaseMatchers.js";
 import { createRendererMatchers } from "../../../Specs/createRendererMatchers.js";
 import { createAsyncMatchers } from "../../../Specs/createAsyncMatchers.js";
+import { installWebGPUSetup } from "../../../Specs/webgpu.js";
 
 const queryString = queryToObject(window.location.search.substring(1));
 
-const webglValidation = defined(queryString.webglValidation);
-const webglStub = defined(queryString.webglStub);
 const release = window.location.search.indexOf("release") !== -1;
 const includeCategory = queryString.category;
 const excludeCategory = queryString.not;
@@ -29,6 +28,7 @@ const specFilter = new jasmine.HtmlSpecFilter({
 });
 
 const env = jasmine.getEnv();
+installWebGPUSetup(env);
 env.configure({
   stopSpecOnExpectationFailure: false,
   stopOnSpecFailure: false,
@@ -50,16 +50,16 @@ env.beforeEach(function () {
   const debug = !release;
   env.addMatchers({
     ...createBaseMatchers(debug),
+  });
+  env.addAsyncMatchers({
+    ...createAsyncMatchers(debug),
     ...createRendererMatchers(),
   });
-  env.addAsyncMatchers(createAsyncMatchers(debug));
 });
 
 customizeJasmine(env, {
   includeCategory,
   excludeCategory,
-  webglValidation,
-  webglStub,
   release,
   debugCanvasWidth,
   debugCanvasHeight,

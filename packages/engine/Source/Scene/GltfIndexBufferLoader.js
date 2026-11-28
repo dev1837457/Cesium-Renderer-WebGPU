@@ -280,7 +280,13 @@ class CreateIndexBufferJob {
 }
 
 function createIndexBuffer(typedArray, indexDatatype, context) {
+  // glTF allows byte indices. WebGPU requires 16-bit or 32-bit indices.
+  if (indexDatatype === IndexDatatype.UNSIGNED_BYTE) {
+    typedArray = new Uint16Array(typedArray);
+    indexDatatype = IndexDatatype.UNSIGNED_SHORT;
+  }
   const buffer = Buffer.createIndexBuffer({
+    keepCpuCopy: true,
     typedArray: typedArray,
     context: context,
     usage: BufferUsage.STATIC_DRAW,

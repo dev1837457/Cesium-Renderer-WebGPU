@@ -7,7 +7,6 @@ import {
   Check,
   Color,
   ComponentDatatype,
-  DeveloperError,
   Ellipsoid,
   EncodedCartesian3,
   Frozen,
@@ -18,17 +17,18 @@ import {
   defined,
   destroyObject,
 } from "@cesium/core";
+import vectorTileFeature from "../Shaders/WebGPU/VectorTileFeature.js";
+import shaderMath from "../Shaders/WebGPU/ShaderMath.js";
+import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
 import Buffer from "../Renderer/Buffer.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
-import ContextLimits from "../Renderer/ContextLimits.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import VertexArrayFacade from "../Renderer/VertexArrayFacade.js";
-import BillboardCollectionFS from "../Shaders/BillboardCollectionFS.js";
-import BillboardCollectionVS from "../Shaders/BillboardCollectionVS.js";
+import billboardShader from "../Shaders/WebGPU/BillboardCollection.js";
+import PassThrough from "../Shaders/WebGPU/PostProcessPassThrough.js";
 import Billboard from "./Billboard.js";
 import BlendingState from "./BlendingState.js";
 import BlendOption from "./BlendOption.js";
@@ -155,30 +155,6 @@ function BillboardCollection(options) {
   this._billboardsToUpdateIndex = 0;
   this._billboardsRemoved = false;
   this._createVertexArray = false;
-
-  this._shaderRotation = false;
-  this._compiledShaderRotation = false;
-
-  this._shaderAlignedAxis = false;
-  this._compiledShaderAlignedAxis = false;
-
-  this._shaderScaleByDistance = false;
-  this._compiledShaderScaleByDistance = false;
-
-  this._shaderTranslucencyByDistance = false;
-  this._compiledShaderTranslucencyByDistance = false;
-
-  this._shaderPixelOffsetScaleByDistance = false;
-  this._compiledShaderPixelOffsetScaleByDistance = false;
-
-  this._shaderDistanceDisplayCondition = false;
-  this._compiledShaderDistanceDisplayCondition = false;
-
-  this._shaderDisableDepthDistance = false;
-  this._compiledShaderDisableDepthDistance = false;
-
-  this._shaderClampToGround = false;
-  this._compiledShaderClampToGround = false;
 
   this._propertiesChanged = new Uint32Array(NUMBER_OF_PROPERTIES);
 
@@ -893,10 +869,6 @@ function writePositionScaleAndRotation(
   const scale = billboard.scale;
   const rotation = billboard.rotation;
 
-  if (rotation !== 0.0) {
-    billboardCollection._shaderRotation = true;
-  }
-
   billboardCollection._maxScale = Math.max(
     billboardCollection._maxScale,
     scale,
@@ -1038,7 +1010,6 @@ function writeCompressedAttrib1(
   let alignedAxis = billboard.alignedAxis;
   if (!Cartesian3.equals(alignedAxis, Cartesian3.ZERO)) {
     alignedAxis = Cartesian3.normalize(alignedAxis, new Cartesian3());
-    billboardCollection._shaderAlignedAxis = true;
   }
 
   let near = 0.0;
@@ -1052,12 +1023,6 @@ function writeCompressedAttrib1(
     nearValue = translucency.nearValue;
     far = translucency.far;
     farValue = translucency.farValue;
-
-    if (nearValue !== 1.0 || farValue !== 1.0) {
-      // translucency by distance calculation in shader need not be enabled
-      // until a billboard with near and far !== 1.0 is found
-      billboardCollection._shaderTranslucencyByDistance = true;
-    }
   }
 
   const imageWidth = Math.round(billboard.width ?? 0);
@@ -1193,12 +1158,6 @@ function writeScaleByDistance(
     nearValue = scale.nearValue;
     far = scale.far;
     farValue = scale.farValue;
-
-    if (nearValue !== 1.0 || farValue !== 1.0) {
-      // scale by distance calculation in shader need not be enabled
-      // until a billboard with near and far !== 1.0 is found
-      billboardCollection._shaderScaleByDistance = true;
-    }
   }
 
   writer(billboard._index, near, nearValue, far, farValue);
@@ -1222,12 +1181,6 @@ function writePixelOffsetScaleByDistance(
     nearValue = pixelOffsetScale.nearValue;
     far = pixelOffsetScale.far;
     farValue = pixelOffsetScale.farValue;
-
-    if (nearValue !== 1.0 || farValue !== 1.0) {
-      // pixelOffsetScale by distance calculation in shader need not be enabled
-      // until a billboard with near and far !== 1.0 is found
-      billboardCollection._shaderPixelOffsetScaleByDistance = true;
-    }
   }
 
   writer(billboard._index, near, nearValue, far, farValue);
@@ -1250,8 +1203,6 @@ function writeCompressedAttribute3(
 
     near *= near;
     far *= far;
-
-    billboardCollection._shaderDistanceDisplayCondition = true;
   }
 
   let disableDepthTestDistance = billboard.disableDepthTestDistance;
@@ -1261,7 +1212,6 @@ function writeCompressedAttribute3(
 
   disableDepthTestDistance *= disableDepthTestDistance;
   if (clampToGround || disableDepthTestDistance > 0.0) {
-    billboardCollection._shaderDisableDepthDistance = true;
     if (disableDepthTestDistance === Number.POSITIVE_INFINITY) {
       disableDepthTestDistance = -1.0;
     }
@@ -1291,17 +1241,6 @@ function writeTextureCoordinateBoundsOrLabelTranslate(
   vafWriters,
   billboard,
 ) {
-  if (isHeightReferenceClamp(billboard.heightReference)) {
-    const scene = billboardCollection._scene;
-    const context = frameState.context;
-    const globeTranslucent = frameState.globeTranslucencyState.translucent;
-    const depthTestAgainstTerrain =
-      defined(scene.globe) && scene.globe.depthTestAgainstTerrain;
-
-    // Only do manual depth test if the globe is opaque and writes depth
-    billboardCollection._shaderClampToGround =
-      context.depthTexture && !globeTranslucent && depthTestAgainstTerrain;
-  }
   const writer =
     vafWriters[attributeLocations.textureCoordinateBoundsOrLabelTranslate];
 
@@ -1534,20 +1473,100 @@ function updateBoundingVolume(collection, frameState, boundingVolume) {
   boundingVolume.radius += size + offset;
 }
 
-function createDebugCommand(billboardCollection, context) {
-  const fs =
-    "uniform sampler2D billboard_texture; \n" +
-    "in vec2 v_textureCoordinates; \n" +
-    "void main() \n" +
-    "{ \n" +
-    "    out_FragColor = texture(billboard_texture, v_textureCoordinates); \n" +
-    "} \n";
+function createBillboardBindings(pipeline, command, context) {
+  const state = context.uniformState;
+  const values = new Float32Array(76);
+  Matrix4.pack(state.projection, values, 0);
+  Matrix4.pack(state.modelViewRelativeToEye, values, 16);
+  Matrix4.pack(state.modelView3D, values, 32);
+  Cartesian3.pack(state.encodedCameraPositionMCHigh, values, 48);
+  Cartesian3.pack(state.encodedCameraPositionMCLow, values, 52);
+  values[56] = state.viewport.width;
+  values[57] = state.viewport.height;
+  values[58] = state.pixelRatio;
+  values[59] = state.splitPosition;
+  values[60] = state.currentFrustum.x;
+  values[61] = state.farDepthFromNearPlusOne;
+  values[62] = state.oneOverLog2FarDepthFromNearPlusOne;
+  values[63] = state.frameState.useLogDepth ? 1 : 0;
+  values[64] = state.minimumDisableDepthTestDistance;
+  values[65] =
+    state.frameState.mode === SceneMode.SCENE2D ? state.eyeHeight2D.y : -1;
+  values[66] = command.owner._sdf ? 1 : 0;
+  values[67] = 1.0 - SDFSettings.CUTOFF;
+  Color.pack(command.uniformMap.u_highlightColor(), values, 68);
+  const batchTable = command.owner._batchTable;
+  values[72] = batchTable?.featuresLength ?? 0;
+  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
+  context.destroyAfterFrame(buffer);
+  const atlas = command.uniformMap.u_atlas();
+  const entries = [
+    { binding: 0, resource: { buffer: buffer._getBuffer() } },
+    { binding: 1, resource: atlas.view },
+    { binding: 2, resource: atlas.gpuSampler },
+  ];
+  if (
+    defined(batchTable) &&
+    command.shaderProgram.fragmentShaderEntryPoint === "pick"
+  ) {
+    const pick =
+      command.uniformMap.tile_pickTexture() ?? context.defaultTexture;
+    entries.push({ binding: 3, resource: pick.view });
+  }
+  return [
+    context.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries,
+    }),
+  ];
+}
 
-  const drawCommand = context.createViewportQuadCommand(fs, {
+function createBillboardShader(
+  context,
+  shaderProgram,
+  fragmentShaderEntryPoint,
+  sdf,
+  batched,
+) {
+  const source = billboardShader
+    .replace("SDF_ATTRIBUTE", sdf ? "@location(12) sdf: vec2f," : "")
+    .replace("SDF_DATA", sdf ? "input.sdf" : "vec2f(0.0)")
+    .replace("BATCH_ATTRIBUTE", batched ? "@location(11) batchId: f32," : "")
+    .replace(
+      "BATCH_VARYING",
+      batched ? "@location(5) @interpolate(flat) batchId: u32," : "",
+    )
+    .replace("BATCH_VALUE", batched ? "u32(input.batchId)," : "")
+    .replace(
+      "BATCH_TEXTURE",
+      batched ? "@group(0) @binding(3) var pickColors: texture_2d<f32>;" : "",
+    )
+    .replace(
+      "PICK_COLOR",
+      batched
+        ? "vectorFeaturePickColor(input.batchId, u32(uniforms.batch.x), pickColors)"
+        : "input.pickColor",
+    );
+  return ShaderProgram.replaceCache({
+    context,
+    shaderProgram,
+    vertexShaderSource: `${shaderMath}\n${source}\n${weightedTranslucency}\n${vectorTileFeature}`,
+    fragmentShaderSource: `${shaderMath}\n${source}\n${weightedTranslucency}\n${vectorTileFeature}`,
+    vertexShaderEntryPoint: "vertex",
+    fragmentShaderEntryPoint,
+    pickFragmentEntryPoint: "pick",
+    oitFragmentEntryPoint:
+      fragmentShaderEntryPoint === "translucent" ? "oitTranslucent" : "oit",
+    bindingKey: "billboardCollection",
+    getBindGroups: createBillboardBindings,
+  });
+}
+
+function createDebugCommand(billboardCollection, context) {
+  const drawCommand = context.createViewportQuadCommand(PassThrough, {
+    textureBindings: [{ texture: "colorTexture", sampler: true }],
     uniformMap: {
-      billboard_texture: function () {
-        return billboardCollection.textureAtlas.texture;
-      },
+      colorTexture: () => billboardCollection.textureAtlas.texture,
     },
   });
   drawCommand.pass = Pass.OVERLAY;
@@ -1574,17 +1593,6 @@ BillboardCollection.prototype.update = function (frameState) {
   }
 
   const context = frameState.context;
-
-  if (
-    !context.instancedArrays ||
-    !(ContextLimits.maximumVertexTextureImageUnits > 0)
-  ) {
-    throw new DeveloperError(
-      "Beginning in CesiumJS 1.140, billboards and labels require device support for WebGL 2, " +
-        "or WebGL 1 with ANGLE_instanced_arrays and MAX_VERTEX_TEXTURE_IMAGE_UNITS > 0. For more " +
-        "information or to share feedback, see: https://github.com/CesiumGS/cesium/issues/13053",
-    );
-  }
 
   let billboards = this._billboards;
   let billboardsLength = billboards.length;
@@ -1861,182 +1869,26 @@ BillboardCollection.prototype.update = function (frameState) {
     }
   }
 
-  this._shaderDisableDepthDistance =
-    this._shaderDisableDepthDistance ||
-    frameState.minimumDisableDepthTestDistance !== 0.0;
-
-  let vsSource;
-  let fsSource;
-  let vs;
-  let fs;
-  let vertDefines;
-
-  if (
-    blendOptionChanged ||
-    this._shaderRotation !== this._compiledShaderRotation ||
-    this._shaderAlignedAxis !== this._compiledShaderAlignedAxis ||
-    this._shaderScaleByDistance !== this._compiledShaderScaleByDistance ||
-    this._shaderTranslucencyByDistance !==
-      this._compiledShaderTranslucencyByDistance ||
-    this._shaderPixelOffsetScaleByDistance !==
-      this._compiledShaderPixelOffsetScaleByDistance ||
-    this._shaderDistanceDisplayCondition !==
-      this._compiledShaderDistanceDisplayCondition ||
-    this._shaderDisableDepthDistance !==
-      this._compiledShaderDisableDepthDistance ||
-    this._shaderClampToGround !== this._compiledShaderClampToGround ||
-    this._sdf !== this._compiledSDF
-  ) {
-    vsSource = BillboardCollectionVS;
-    fsSource = BillboardCollectionFS;
-
-    vertDefines = ["INSTANCED"];
-    if (defined(this._batchTable)) {
-      vertDefines.push("VECTOR_TILE");
-      vsSource = this._batchTable.getVertexShaderCallback(
-        false,
-        "a_batchId",
-        undefined,
-      )(vsSource);
-      fsSource = this._batchTable.getFragmentShaderCallback(
-        false,
-        undefined,
-      )(fsSource);
-    }
-
-    vs = new ShaderSource({
-      defines: vertDefines,
-      sources: [vsSource],
-    });
-
-    if (this._shaderRotation) {
-      vs.defines.push("ROTATION");
-    }
-    if (this._shaderAlignedAxis) {
-      vs.defines.push("ALIGNED_AXIS");
-    }
-    if (this._shaderScaleByDistance) {
-      vs.defines.push("EYE_DISTANCE_SCALING");
-    }
-    if (this._shaderTranslucencyByDistance) {
-      vs.defines.push("EYE_DISTANCE_TRANSLUCENCY");
-    }
-    if (this._shaderPixelOffsetScaleByDistance) {
-      vs.defines.push("EYE_DISTANCE_PIXEL_OFFSET");
-    }
-    if (this._shaderDistanceDisplayCondition) {
-      vs.defines.push("DISTANCE_DISPLAY_CONDITION");
-    }
-    if (this._shaderDisableDepthDistance) {
-      vs.defines.push("DISABLE_DEPTH_DISTANCE");
-    }
-    if (this._shaderClampToGround) {
-      vs.defines.push("VS_THREE_POINT_DEPTH_CHECK");
-    }
-
-    const sdfEdge = 1.0 - SDFSettings.CUTOFF;
-
-    if (this._sdf) {
-      vs.defines.push("SDF");
-    }
-
-    const vectorFragDefine = defined(this._batchTable) ? "VECTOR_TILE" : "";
-
-    if (this._blendOption === BlendOption.OPAQUE_AND_TRANSLUCENT) {
-      fs = new ShaderSource({
-        defines: ["OPAQUE", vectorFragDefine],
-        sources: [fsSource],
-      });
-      if (this._shaderClampToGround) {
-        fs.defines.push("VS_THREE_POINT_DEPTH_CHECK");
-      }
-
-      if (this._sdf) {
-        fs.defines.push("SDF");
-        fs.defines.push(`SDF_EDGE ${sdfEdge}`);
-      }
-
-      this._sp = ShaderProgram.replaceCache({
-        context: context,
-        shaderProgram: this._sp,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: attributeLocations,
-      });
-
-      fs = new ShaderSource({
-        defines: ["TRANSLUCENT", vectorFragDefine],
-        sources: [fsSource],
-      });
-      if (this._shaderClampToGround) {
-        fs.defines.push("VS_THREE_POINT_DEPTH_CHECK");
-      }
-      if (this._sdf) {
-        fs.defines.push("SDF");
-        fs.defines.push(`SDF_EDGE ${sdfEdge}`);
-      }
-      this._spTranslucent = ShaderProgram.replaceCache({
-        context: context,
-        shaderProgram: this._spTranslucent,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: attributeLocations,
-      });
-    }
-
-    if (this._blendOption === BlendOption.OPAQUE) {
-      fs = new ShaderSource({
-        defines: [vectorFragDefine],
-        sources: [fsSource],
-      });
-      if (this._shaderClampToGround) {
-        fs.defines.push("VS_THREE_POINT_DEPTH_CHECK");
-      }
-      if (this._sdf) {
-        fs.defines.push("SDF");
-        fs.defines.push(`SDF_EDGE ${sdfEdge}`);
-      }
-      this._sp = ShaderProgram.replaceCache({
-        context: context,
-        shaderProgram: this._sp,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: attributeLocations,
-      });
-    }
-
-    if (this._blendOption === BlendOption.TRANSLUCENT) {
-      fs = new ShaderSource({
-        defines: [vectorFragDefine],
-        sources: [fsSource],
-      });
-      if (this._shaderClampToGround) {
-        fs.defines.push("VS_THREE_POINT_DEPTH_CHECK");
-      }
-      if (this._sdf) {
-        fs.defines.push("SDF");
-        fs.defines.push(`SDF_EDGE ${sdfEdge}`);
-      }
-      this._spTranslucent = ShaderProgram.replaceCache({
-        context: context,
-        shaderProgram: this._spTranslucent,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: attributeLocations,
-      });
-    }
-
-    this._compiledShaderRotation = this._shaderRotation;
-    this._compiledShaderAlignedAxis = this._shaderAlignedAxis;
-    this._compiledShaderScaleByDistance = this._shaderScaleByDistance;
-    this._compiledShaderTranslucencyByDistance =
-      this._shaderTranslucencyByDistance;
-    this._compiledShaderPixelOffsetScaleByDistance =
-      this._shaderPixelOffsetScaleByDistance;
-    this._compiledShaderDistanceDisplayCondition =
-      this._shaderDistanceDisplayCondition;
-    this._compiledShaderDisableDepthDistance = this._shaderDisableDepthDistance;
-    this._compiledShaderClampToGround = this._shaderClampToGround;
+  if (blendOptionChanged || this._sdf !== this._compiledSDF) {
+    const mixed = this._blendOption === BlendOption.OPAQUE_AND_TRANSLUCENT;
+    this._sp = this._rsOpaque
+      ? createBillboardShader(
+          context,
+          this._sp,
+          mixed ? "opaque" : "fragment",
+          this._sdf,
+          defined(this._batchTable),
+        )
+      : this._sp?.destroy();
+    this._spTranslucent = this._rsTranslucent
+      ? createBillboardShader(
+          context,
+          this._spTranslucent,
+          mixed ? "translucent" : "fragment",
+          this._sdf,
+          defined(this._batchTable),
+        )
+      : this._spTranslucent?.destroy();
     this._compiledSDF = this._sdf;
   }
 
@@ -2052,14 +1904,9 @@ BillboardCollection.prototype.update = function (frameState) {
     const va = this._vaf.va;
     const vaLength = va.length;
 
-    let uniforms = this._uniforms;
-    let pickId;
-    if (defined(this._batchTable)) {
-      uniforms = this._batchTable.getUniformMapCallback()(uniforms);
-      pickId = this._batchTable.getPickId();
-    } else {
-      pickId = "v_pickColor";
-    }
+    const uniforms = defined(this._batchTable)
+      ? this._batchTable.getUniformMapCallback()(this._uniforms)
+      : this._uniforms;
 
     colorList.length = vaLength;
     const totalLength = opaqueAndTranslucent ? vaLength * 2 : vaLength;
@@ -2086,7 +1933,7 @@ BillboardCollection.prototype.update = function (frameState) {
         ? this._rsOpaque
         : this._rsTranslucent;
       command.debugShowBoundingVolume = this.debugShowBoundingVolume;
-      command.pickId = pickId;
+      command.pickId = "pick";
 
       command.count = 6;
       command.instanceCount = billboardsLength;

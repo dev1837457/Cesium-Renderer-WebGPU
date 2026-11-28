@@ -25,7 +25,6 @@ import {
   Visibility,
   WebMercatorProjection,
   clone,
-  combine,
   defined,
   destroyObject,
 } from "@cesium/core";
@@ -42,6 +41,7 @@ import BlendingState from "./BlendingState.js";
 import ClippingPlaneCollection from "./ClippingPlaneCollection.js";
 import ClippingPolygonCollection from "./ClippingPolygonCollection.js";
 import DepthFunction from "./DepthFunction.js";
+import { getGlobeMaterialTextureCount } from "./GlobeMaterial.js";
 import GlobeSurfaceTile from "./GlobeSurfaceTile.js";
 import HeightReference from "./HeightReference.js";
 import ImageryLayer from "./ImageryLayer.js";
@@ -133,9 +133,6 @@ class GlobeSurfaceTileProvider {
     this.undergroundColorAlphaByDistance = undefined;
 
     this.lambertDiffuseMultiplier = 0.0;
-
-    this.materialUniformMap = undefined;
-    this._materialUniformMap = undefined;
 
     this._quadtree = undefined;
     this._terrainProvider = options.terrainProvider;
@@ -2260,10 +2257,6 @@ function createTileUniformMap(frameState, globeSurfaceTileProvider) {
     },
   };
 
-  if (defined(globeSurfaceTileProvider.materialUniformMap)) {
-    return combine(uniformMap, globeSurfaceTileProvider.materialUniformMap);
-  }
-
   return uniformMap;
 }
 
@@ -2639,6 +2632,9 @@ function addDrawCommandsForTile(tileProvider, tile, frameState) {
     maxTextures -= 3;
   }
 
+  maxTextures -= getGlobeMaterialTextureCount(
+    tileProvider._surfaceShaderSet.material,
+  );
   maxTextures -= VectorProvider.getTextureCount(surfaceTile.vectorData);
   maxTextures -= globeTranslucencyState.numberOfTextureUniforms;
 
@@ -2783,19 +2779,6 @@ function addDrawCommandsForTile(tileProvider, tile, frameState) {
 
   if (!defined(tileProvider._debug.boundingSphereTile)) {
     debugDestroyPrimitive();
-  }
-
-  const materialUniformMapChanged =
-    tileProvider._materialUniformMap !== tileProvider.materialUniformMap;
-  if (materialUniformMapChanged) {
-    tileProvider._materialUniformMap = tileProvider.materialUniformMap;
-    const drawCommandsLength = tileProvider._drawCommands.length;
-    for (let i = 0; i < drawCommandsLength; ++i) {
-      tileProvider._uniformMaps[i] = createTileUniformMap(
-        frameState,
-        tileProvider,
-      );
-    }
   }
 
   do {
@@ -3276,6 +3259,7 @@ function addDrawCommandsForTile(tileProvider, tile, frameState) {
     surfaceShaderSetOptions.showUndergroundColor = showUndergroundColor;
     surfaceShaderSetOptions.translucent = translucent;
     surfaceShaderSetOptions.applyVectors = applyVectors;
+    surfaceShaderSetOptions.applyMaterial = imageryIndex >= imageryLen;
 
     let count = surfaceTile.renderedMesh.indices.length;
     if (!showSkirts) {

@@ -26,7 +26,8 @@ import {
   Primitive,
   StencilConstants,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import { withWebGPUValidation } from "../../../../Specs/webgpu.js";
 
 describe(
   "Scene/TranslucentTileClassification",
@@ -44,8 +45,8 @@ describe(
     let translucentPrimitive;
     let groundPolylinePrimitive;
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
       scene.postProcessStages.fxaa.enabled = false;
       scene.render(); // generate globeDepth.framebuffer
 
@@ -218,24 +219,23 @@ describe(
       expect(defined(translucentTileClassification._compositeCommand)).toBe(
         toBeDefined,
       );
-      expect(defined(translucentTileClassification._copyCommand)).toBe(
-        toBeDefined,
-      );
     }
 
-    it("does not create resources if unsupported", function () {
+    it("does not create resources if unsupported", async function () {
       const translucentTileClassification = new TranslucentTileClassification({
         depthTexture: false,
       });
 
       expectResources(translucentTileClassification, false);
 
-      translucentTileClassification.executeTranslucentCommands(
-        scene,
-        executeCommand,
-        passState,
-        translucentPrimitive.commands,
-        undefined,
+      await submitCommands(() =>
+        translucentTileClassification.executeTranslucentCommands(
+          scene,
+          executeCommand,
+          passState,
+          translucentPrimitive.commands,
+          undefined,
+        ),
       );
 
       expectResources(translucentTileClassification, false);
@@ -243,7 +243,7 @@ describe(
       translucentTileClassification.destroy();
     });
 
-    it("creates resources on demand", function () {
+    it("creates resources on demand", async function () {
       const translucentTileClassification = new TranslucentTileClassification(
         context,
       );
@@ -255,22 +255,26 @@ describe(
 
       expectResources(translucentTileClassification, false);
 
-      translucentTileClassification.executeTranslucentCommands(
-        scene,
-        executeCommand,
-        passState,
-        [],
-        globeDepthFramebuffer.depthStencilTexture,
+      await submitCommands(() =>
+        translucentTileClassification.executeTranslucentCommands(
+          scene,
+          executeCommand,
+          passState,
+          [],
+          globeDepthFramebuffer.depthStencilTexture,
+        ),
       );
 
       expectResources(translucentTileClassification, false);
 
-      translucentTileClassification.executeTranslucentCommands(
-        scene,
-        executeCommand,
-        passState,
-        translucentPrimitive.commands,
-        globeDepthFramebuffer.depthStencilTexture,
+      await submitCommands(() =>
+        translucentTileClassification.executeTranslucentCommands(
+          scene,
+          executeCommand,
+          passState,
+          translucentPrimitive.commands,
+          globeDepthFramebuffer.depthStencilTexture,
+        ),
       );
 
       expectResources(translucentTileClassification, true);
@@ -278,9 +282,19 @@ describe(
       translucentTileClassification.destroy();
     });
 
-    function readPixels(fbo) {
-      return context.readPixels({
-        framebuffer: fbo,
+    async function readPixels(framebuffer) {
+      return Array.from(
+        await withWebGPUValidation(context, () =>
+          context.readPixels({ framebuffer }),
+        ),
+      );
+    }
+
+    async function submitCommands(encode) {
+      await withWebGPUValidation(context, () => {
+        context.beginFrame();
+        encode();
+        context.endFrame();
       });
     }
 
@@ -288,7 +302,7 @@ describe(
       command.execute(scene.context, passState);
     }
 
-    it("draws translucent commands into a buffer for depth", function () {
+    it("draws translucent commands into a buffer for depth", async function () {
       const translucentTileClassification = new TranslucentTileClassification(
         context,
       );
@@ -297,25 +311,27 @@ describe(
       }
       scene.render(); // prep scene
 
-      const packedDepthFBO = translucentTileClassification._packFBO.framebuffer;
-
-      translucentTileClassification.executeTranslucentCommands(
-        scene,
-        executeCommand,
-        passState,
-        translucentPrimitive.commands,
-        globeDepthFramebuffer.depthStencilTexture,
+      await submitCommands(() =>
+        translucentTileClassification.executeTranslucentCommands(
+          scene,
+          executeCommand,
+          passState,
+          translucentPrimitive.commands,
+          globeDepthFramebuffer.depthStencilTexture,
+        ),
       );
 
       expect(translucentTileClassification.hasTranslucentDepth).toBe(true);
 
-      const postTranslucentPixels = readPixels(packedDepthFBO);
+      const postTranslucentPixels = await readPixels(
+        translucentTileClassification._packFBO.framebuffer,
+      );
       expect(postTranslucentPixels).not.toEqual([0, 0, 0, 0]);
 
       translucentTileClassification.destroy();
     });
 
-    it("draws classification commands into a buffer", function () {
+    it("draws classification commands into a buffer", async function () {
       const translucentTileClassification = new TranslucentTileClassification(
         context,
       );
@@ -324,17 +340,19 @@ describe(
       }
       scene.render(); // prep scene
 
-      translucentTileClassification.executeTranslucentCommands(
-        scene,
-        executeCommand,
-        passState,
-        translucentPrimitive.commands,
-        globeDepthFramebuffer.depthStencilTexture,
+      await submitCommands(() =>
+        translucentTileClassification.executeTranslucentCommands(
+          scene,
+          executeCommand,
+          passState,
+          translucentPrimitive.commands,
+          globeDepthFramebuffer.depthStencilTexture,
+        ),
       );
 
       const drawClassificationFBO =
         translucentTileClassification._drawClassificationFBO.framebuffer;
-      const preClassifyPixels = readPixels(drawClassificationFBO);
+      const preClassifyPixels = await readPixels(drawClassificationFBO);
 
       const frustumCommands = {
         commands: [],
@@ -342,22 +360,25 @@ describe(
       };
       frustumCommands.commands[Pass.CESIUM_3D_TILE_CLASSIFICATION] =
         groundPolylinePrimitive.commands;
-      frustumCommands.indices[Pass.CESIUM_3D_TILE_CLASSIFICATION] = [1];
+      frustumCommands.indices[Pass.CESIUM_3D_TILE_CLASSIFICATION] =
+        groundPolylinePrimitive.commands.length;
 
-      translucentTileClassification.executeClassificationCommands(
-        scene,
-        executeCommand,
-        passState,
-        frustumCommands,
+      await submitCommands(() =>
+        translucentTileClassification.executeClassificationCommands(
+          scene,
+          executeCommand,
+          passState,
+          frustumCommands,
+        ),
       );
 
-      const postClassifyPixels = readPixels(drawClassificationFBO);
+      const postClassifyPixels = await readPixels(drawClassificationFBO);
       expect(postClassifyPixels).not.toEqual(preClassifyPixels);
 
       translucentTileClassification.destroy();
     });
 
-    it("draws classification commands into a separate accumulation buffer for multifrustum", function () {
+    it("draws classification commands into a separate accumulation buffer for multifrustum", async function () {
       const translucentTileClassification = new TranslucentTileClassification(
         context,
       );
@@ -366,12 +387,14 @@ describe(
       }
       scene.render(); // prep scene
 
-      translucentTileClassification.executeTranslucentCommands(
-        scene,
-        executeCommand,
-        passState,
-        translucentPrimitive.commands,
-        globeDepthFramebuffer.depthStencilTexture,
+      await submitCommands(() =>
+        translucentTileClassification.executeTranslucentCommands(
+          scene,
+          executeCommand,
+          passState,
+          translucentPrimitive.commands,
+          globeDepthFramebuffer.depthStencilTexture,
+        ),
       );
 
       const accumulationFBO =
@@ -385,49 +408,48 @@ describe(
       };
       frustumCommands.commands[Pass.CESIUM_3D_TILE_CLASSIFICATION] =
         groundPolylinePrimitive.commands;
-      frustumCommands.indices[Pass.CESIUM_3D_TILE_CLASSIFICATION] = [1];
+      frustumCommands.indices[Pass.CESIUM_3D_TILE_CLASSIFICATION] =
+        groundPolylinePrimitive.commands.length;
 
-      translucentTileClassification.executeClassificationCommands(
-        scene,
-        executeCommand,
-        passState,
-        frustumCommands,
+      await submitCommands(() =>
+        translucentTileClassification.executeClassificationCommands(
+          scene,
+          executeCommand,
+          passState,
+          frustumCommands,
+        ),
       );
 
-      expect(readPixels(accumulationFBO)).toEqual([0, 0, 0, 0]);
+      expect(await readPixels(accumulationFBO)).toEqual([0, 0, 0, 0]);
 
-      translucentTileClassification.executeTranslucentCommands(
-        scene,
-        executeCommand,
-        passState,
-        translucentPrimitive.commands,
-        globeDepthFramebuffer.depthStencilTexture,
+      await submitCommands(() =>
+        translucentTileClassification.executeTranslucentCommands(
+          scene,
+          executeCommand,
+          passState,
+          translucentPrimitive.commands,
+          globeDepthFramebuffer.depthStencilTexture,
+        ),
       );
-      translucentTileClassification.executeClassificationCommands(
-        scene,
-        executeCommand,
-        passState,
-        frustumCommands,
+      await submitCommands(() =>
+        translucentTileClassification.executeClassificationCommands(
+          scene,
+          executeCommand,
+          passState,
+          frustumCommands,
+        ),
       );
 
       const secondFrustumAccumulation = accumulationFBO;
-      const accumulationPixels = readPixels(secondFrustumAccumulation);
-      const classificationPixels = readPixels(drawClassificationFBO);
-      const expectedPixels = [
-        // Multiply by two to account for premultiplied alpha
-        classificationPixels[0] * 2,
-        classificationPixels[1] * 2,
-        classificationPixels[2] * 2,
-        classificationPixels[3],
-      ];
-
+      const accumulationPixels = await readPixels(secondFrustumAccumulation);
+      const classificationPixels = await readPixels(drawClassificationFBO);
       expect(accumulationPixels).not.toEqual([0, 0, 0, 0]);
-      expect(accumulationPixels).toEqualEpsilon(expectedPixels, 1);
+      expect(accumulationPixels).toEqualEpsilon(classificationPixels, 1);
 
       translucentTileClassification.destroy();
     });
 
-    it("does not draw classification commands if there is no translucent depth", function () {
+    it("does not draw classification commands if there is no translucent depth", async function () {
       const translucentTileClassification = new TranslucentTileClassification(
         context,
       );
@@ -436,18 +458,15 @@ describe(
       }
       scene.render(); // prep scene
 
-      const drawClassificationFBO =
-        translucentTileClassification._drawClassificationFBO.framebuffer;
-
-      translucentTileClassification.executeTranslucentCommands(
-        scene,
-        executeCommand,
-        passState,
-        [],
-        globeDepthFramebuffer.depthStencilTexture,
+      await submitCommands(() =>
+        translucentTileClassification.executeTranslucentCommands(
+          scene,
+          executeCommand,
+          passState,
+          [],
+          globeDepthFramebuffer.depthStencilTexture,
+        ),
       );
-
-      const preClassifyPixels = readPixels(drawClassificationFBO);
 
       const frustumCommands = {
         commands: [],
@@ -455,22 +474,26 @@ describe(
       };
       frustumCommands.commands[Pass.CESIUM_3D_TILE_CLASSIFICATION] =
         groundPolylinePrimitive.commands;
-      frustumCommands.indices[Pass.CESIUM_3D_TILE_CLASSIFICATION] = [1];
+      frustumCommands.indices[Pass.CESIUM_3D_TILE_CLASSIFICATION] =
+        groundPolylinePrimitive.commands.length;
 
-      translucentTileClassification.executeClassificationCommands(
-        scene,
-        executeCommand,
-        passState,
-        frustumCommands,
+      await submitCommands(() =>
+        translucentTileClassification.executeClassificationCommands(
+          scene,
+          executeCommand,
+          passState,
+          frustumCommands,
+        ),
       );
 
-      const postClassifyPixels = readPixels(drawClassificationFBO);
-      expect(postClassifyPixels).toEqual(preClassifyPixels);
+      expect(
+        translucentTileClassification._drawClassificationFBO.framebuffer,
+      ).toBeUndefined();
 
       translucentTileClassification.destroy();
     });
 
-    it("composites classification into a buffer", function () {
+    it("composites classification into a buffer", async function () {
       const translucentTileClassification = new TranslucentTileClassification(
         context,
       );
@@ -493,12 +516,14 @@ describe(
 
       scene.render(); // prep scene
 
-      translucentTileClassification.executeTranslucentCommands(
-        scene,
-        executeCommand,
-        passState,
-        translucentPrimitive.commands,
-        globeDepthFramebuffer.depthStencilTexture,
+      await submitCommands(() =>
+        translucentTileClassification.executeTranslucentCommands(
+          scene,
+          executeCommand,
+          passState,
+          translucentPrimitive.commands,
+          globeDepthFramebuffer.depthStencilTexture,
+        ),
       );
 
       const frustumCommands = {
@@ -507,26 +532,31 @@ describe(
       };
       frustumCommands.commands[Pass.CESIUM_3D_TILE_CLASSIFICATION] =
         groundPolylinePrimitive.commands;
-      frustumCommands.indices[Pass.CESIUM_3D_TILE_CLASSIFICATION] = [1];
+      frustumCommands.indices[Pass.CESIUM_3D_TILE_CLASSIFICATION] =
+        groundPolylinePrimitive.commands.length;
 
-      translucentTileClassification.executeClassificationCommands(
-        scene,
-        executeCommand,
-        passState,
-        frustumCommands,
+      await submitCommands(() =>
+        translucentTileClassification.executeClassificationCommands(
+          scene,
+          executeCommand,
+          passState,
+          frustumCommands,
+        ),
       );
 
-      const preCompositePixels = readPixels(targetColorFBO);
-      const pixelsToComposite = readPixels(
+      const preCompositePixels = await readPixels(targetColorFBO);
+      const pixelsToComposite = await readPixels(
         translucentTileClassification._drawClassificationFBO.framebuffer,
       );
 
       const framebuffer = passState.framebuffer;
       passState.framebuffer = targetColorFBO;
-      translucentTileClassification.execute(scene, passState);
+      await submitCommands(() =>
+        translucentTileClassification.execute(scene, passState),
+      );
       passState.framebuffer = framebuffer;
 
-      const postCompositePixels = readPixels(targetColorFBO);
+      const postCompositePixels = await readPixels(targetColorFBO);
       expect(postCompositePixels).not.toEqual(preCompositePixels);
 
       const red = Math.round(pixelsToComposite[0]) + preCompositePixels[0];
@@ -543,7 +573,7 @@ describe(
       targetColorFBO.destroy();
     });
 
-    it("composites from an accumulation texture when there are multiple frustums", function () {
+    it("composites from an accumulation texture when there are multiple frustums", async function () {
       const translucentTileClassification = new TranslucentTileClassification(
         context,
       );
@@ -574,12 +604,14 @@ describe(
 
       scene.render(); // prep scene
 
-      translucentTileClassification.executeTranslucentCommands(
-        scene,
-        executeCommand,
-        passState,
-        translucentPrimitive.commands,
-        globeDepthFramebuffer.depthStencilTexture,
+      await submitCommands(() =>
+        translucentTileClassification.executeTranslucentCommands(
+          scene,
+          executeCommand,
+          passState,
+          translucentPrimitive.commands,
+          globeDepthFramebuffer.depthStencilTexture,
+        ),
       );
 
       const frustumCommands = {
@@ -590,29 +622,36 @@ describe(
       // First Frustum
       frustumCommands.commands[Pass.CESIUM_3D_TILE_CLASSIFICATION] =
         groundPolylinePrimitive.commands;
-      frustumCommands.indices[Pass.CESIUM_3D_TILE_CLASSIFICATION] = [1];
+      frustumCommands.indices[Pass.CESIUM_3D_TILE_CLASSIFICATION] =
+        groundPolylinePrimitive.commands.length;
 
-      translucentTileClassification.executeClassificationCommands(
-        scene,
-        executeCommand,
-        passState,
-        frustumCommands,
+      await submitCommands(() =>
+        translucentTileClassification.executeClassificationCommands(
+          scene,
+          executeCommand,
+          passState,
+          frustumCommands,
+        ),
       );
 
       // Second Frustum
-      translucentTileClassification.executeTranslucentCommands(
-        scene,
-        executeCommand,
-        passState,
-        translucentPrimitive.commands,
-        globeDepthFramebuffer.depthStencilTexture,
+      await submitCommands(() =>
+        translucentTileClassification.executeTranslucentCommands(
+          scene,
+          executeCommand,
+          passState,
+          translucentPrimitive.commands,
+          globeDepthFramebuffer.depthStencilTexture,
+        ),
       );
 
-      translucentTileClassification.executeClassificationCommands(
-        scene,
-        executeCommand,
-        passState,
-        frustumCommands,
+      await submitCommands(() =>
+        translucentTileClassification.executeClassificationCommands(
+          scene,
+          executeCommand,
+          passState,
+          frustumCommands,
+        ),
       );
 
       const framebuffer = passState.framebuffer;
@@ -620,23 +659,25 @@ describe(
       // Replace classification and accumulation colors to distinguish which is composited
       passState.framebuffer =
         translucentTileClassification._drawClassificationFBO.framebuffer;
-      clearCommandRed.execute(context, passState);
+      await submitCommands(() => clearCommandRed.execute(context, passState));
       passState.framebuffer =
         translucentTileClassification._accumulationFBO.framebuffer;
-      clearCommandGreen.execute(context, passState);
+      await submitCommands(() => clearCommandGreen.execute(context, passState));
 
       passState.framebuffer = targetColorFBO;
-      translucentTileClassification.execute(scene, passState);
+      await submitCommands(() =>
+        translucentTileClassification.execute(scene, passState),
+      );
       passState.framebuffer = framebuffer;
 
-      const postCompositePixels = readPixels(targetColorFBO);
+      const postCompositePixels = await readPixels(targetColorFBO);
       expect(postCompositePixels).toEqual([0, 255, 0, 255]);
 
       translucentTileClassification.destroy();
       targetColorFBO.destroy();
     });
 
-    it("does not composite classification if there is no translucent depth", function () {
+    it("does not composite classification if there is no translucent depth", async function () {
       const translucentTileClassification = new TranslucentTileClassification(
         context,
       );
@@ -659,12 +700,14 @@ describe(
 
       scene.render(); // prep scene
 
-      translucentTileClassification.executeTranslucentCommands(
-        scene,
-        executeCommand,
-        passState,
-        [],
-        globeDepthFramebuffer.depthStencilTexture,
+      await submitCommands(() =>
+        translucentTileClassification.executeTranslucentCommands(
+          scene,
+          executeCommand,
+          passState,
+          [],
+          globeDepthFramebuffer.depthStencilTexture,
+        ),
       );
 
       const frustumCommands = {
@@ -673,30 +716,35 @@ describe(
       };
       frustumCommands.commands[Pass.CESIUM_3D_TILE_CLASSIFICATION] =
         groundPolylinePrimitive.commands;
-      frustumCommands.indices[Pass.CESIUM_3D_TILE_CLASSIFICATION] = [1];
+      frustumCommands.indices[Pass.CESIUM_3D_TILE_CLASSIFICATION] =
+        groundPolylinePrimitive.commands.length;
 
-      translucentTileClassification.executeClassificationCommands(
-        scene,
-        executeCommand,
-        passState,
-        frustumCommands,
+      await submitCommands(() =>
+        translucentTileClassification.executeClassificationCommands(
+          scene,
+          executeCommand,
+          passState,
+          frustumCommands,
+        ),
       );
 
-      const preCompositePixels = readPixels(targetColorFBO);
+      const preCompositePixels = await readPixels(targetColorFBO);
 
       const framebuffer = passState.framebuffer;
       passState.framebuffer = targetColorFBO;
-      translucentTileClassification.execute(scene, passState);
+      await submitCommands(() =>
+        translucentTileClassification.execute(scene, passState),
+      );
       passState.framebuffer = framebuffer;
 
-      const postCompositePixels = readPixels(targetColorFBO);
+      const postCompositePixels = await readPixels(targetColorFBO);
       expect(postCompositePixels).toEqual(preCompositePixels);
 
       translucentTileClassification.destroy();
       targetColorFBO.destroy();
     });
 
-    it("clears the classification buffer", function () {
+    it("clears the classification buffer", async function () {
       const translucentTileClassification = new TranslucentTileClassification(
         context,
       );
@@ -705,17 +753,19 @@ describe(
       }
       scene.render(); // prep scene
 
-      translucentTileClassification.executeTranslucentCommands(
-        scene,
-        executeCommand,
-        passState,
-        translucentPrimitive.commands,
-        globeDepthFramebuffer.depthStencilTexture,
+      await submitCommands(() =>
+        translucentTileClassification.executeTranslucentCommands(
+          scene,
+          executeCommand,
+          passState,
+          translucentPrimitive.commands,
+          globeDepthFramebuffer.depthStencilTexture,
+        ),
       );
 
       const drawClassificationFBO =
         translucentTileClassification._drawClassificationFBO.framebuffer;
-      const preClassifyPixels = readPixels(drawClassificationFBO);
+      const preClassifyPixels = await readPixels(drawClassificationFBO);
 
       const frustumCommands = {
         commands: [],
@@ -723,28 +773,33 @@ describe(
       };
       frustumCommands.commands[Pass.CESIUM_3D_TILE_CLASSIFICATION] =
         groundPolylinePrimitive.commands;
-      frustumCommands.indices[Pass.CESIUM_3D_TILE_CLASSIFICATION] = [1];
+      frustumCommands.indices[Pass.CESIUM_3D_TILE_CLASSIFICATION] =
+        groundPolylinePrimitive.commands.length;
 
-      translucentTileClassification.executeClassificationCommands(
-        scene,
-        executeCommand,
-        passState,
-        frustumCommands,
+      await submitCommands(() =>
+        translucentTileClassification.executeClassificationCommands(
+          scene,
+          executeCommand,
+          passState,
+          frustumCommands,
+        ),
       );
 
-      const postClassifyPixels = readPixels(drawClassificationFBO);
+      const postClassifyPixels = await readPixels(drawClassificationFBO);
       expect(postClassifyPixels).not.toEqual(preClassifyPixels);
 
-      translucentTileClassification.execute(scene, passState);
+      await submitCommands(() =>
+        translucentTileClassification.execute(scene, passState),
+      );
 
-      const postClearPixels = readPixels(drawClassificationFBO);
+      const postClearPixels = await readPixels(drawClassificationFBO);
       expect(postClearPixels).not.toEqual(postClassifyPixels);
       expect(postClearPixels).toEqual(preClassifyPixels);
 
       translucentTileClassification.destroy();
     });
 
-    it("does not clear the classification buffer if there is no translucent depth", function () {
+    it("does not clear the classification buffer if there is no translucent depth", async function () {
       const translucentTileClassification = new TranslucentTileClassification(
         context,
       );
@@ -754,7 +809,9 @@ describe(
 
       spyOn(translucentTileClassification._clearColorCommand, "execute");
 
-      translucentTileClassification.execute(scene, passState);
+      await submitCommands(() =>
+        translucentTileClassification.execute(scene, passState),
+      );
 
       expect(
         translucentTileClassification._clearColorCommand.execute,

@@ -32,8 +32,10 @@ blackAndWhite.uniforms.gradations = 5.0;
 let handler;
 function addMouseOver(stage) {
   handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
-  handler.setInputAction(function (movement) {
-    const pickedObject = viewer.scene.pick(movement.endPosition);
+  handler.setInputAction(async function (movement) {
+    const pickedObject = /** @type {{primitive: object} | undefined} */ (
+      await viewer.scene.pick(movement.endPosition)
+    );
     if (Cesium.defined(pickedObject)) {
       stage.selected = [pickedObject.primitive];
     } else {

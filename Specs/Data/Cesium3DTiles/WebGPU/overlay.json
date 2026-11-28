@@ -1,0 +1,40 @@
+{
+  "asset": {
+    "version": "1.1",
+    "gltfUpAxis": "Z"
+  },
+  "geometricError": 100000,
+  "root": {
+    "boundingVolume": {
+      "sphere": [
+        0,
+        0,
+        0,
+        75000
+      ]
+    },
+    "transform": [
+      0,
+      1,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+      1,
+      0,
+      0,
+      0,
+      6588137,
+      0,
+      0,
+      1
+    ],
+    "geometricError": 0,
+    "refine": "ADD",
+    "content": {
+      "uri": "overlay.gltf"
+    }
+  }
+}

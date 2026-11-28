@@ -1,10 +1,10 @@
 import { Cartesian3, defined } from "@cesium/core";
+import { SpecularEnvironmentCubeMap } from "../../index.js";
+import { createWebGPUContext } from "../../../../Specs/createContext.js";
 import {
-  ComputeEngine,
-  Pass,
-  SpecularEnvironmentCubeMap,
-} from "../../index.js";
-import createContext from "../../../../Specs/createContext.js";
+  expectWebGPUPixels,
+  readWebGPUPixels,
+} from "../../../../Specs/webgpu.js";
 import createFrameState from "../../../../Specs/createFrameState.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 
@@ -12,29 +12,27 @@ describe(
   "Scene/SpecularEnvironmentCubeMap",
   function () {
     let context;
-    let computeEngine;
     let cubeMap;
 
     const environmentMapUrl =
       "./Data/EnvironmentMap/kiara_6_afternoon_2k_ibl.ktx2";
 
-    const fsCubeMap =
-      "uniform samplerCube cubeMap;" +
-      "uniform vec3 direction;" +
-      "uniform float mipLevel;" +
-      "void main() {" +
-      "   vec4 rgba = czm_textureCube(cubeMap, direction, mipLevel);" +
-      "   out_FragColor = vec4(rgba.rgb, 1.0);" +
-      "}";
+    const fsCubeMap = `
+      @group(0) @binding(0) var cube: texture_cube<f32>;
+      @group(0) @binding(1) var cubeSampler: sampler;
+      @group(0) @binding(2) var<uniform> samplePoint: vec4f;
+      @fragment fn main() -> @location(0) vec4f {
+        let color = textureSampleLevel(cube, cubeSampler, samplePoint.xyz, samplePoint.w);
+        return vec4f(color.rgb, 1.0);
+      }
+    `;
 
-    beforeAll(function () {
-      context = createContext();
-      computeEngine = new ComputeEngine(context);
+    beforeAll(async function () {
+      context = await createWebGPUContext();
     });
 
     afterAll(function () {
       context.destroyForSpecs();
-      computeEngine.destroy();
     });
 
     afterEach(function () {
@@ -42,35 +40,22 @@ describe(
       context.textureCache.destroyReleasedTextures();
     });
 
-    function executeCommands(frameState) {
-      const length = frameState.commandList.length;
-      for (let i = 0; i < length; ++i) {
-        const command = frameState.commandList[i];
-        if (command.pass === Pass.COMPUTE) {
-          command.execute(computeEngine);
-        } else {
-          command.execute(context);
-        }
-      }
-      frameState.commandList.length = 0;
-    }
-
-    function sampleCubeMap(cubeMap, direction, mipLevel, callback) {
-      expect({
-        context: context,
-        fragmentShader: fsCubeMap,
+    async function sampleCubeMap(cubeMap, direction, mipLevel) {
+      const command = context.createViewportQuadCommand(fsCubeMap, {
         uniformMap: {
-          cubeMap: function () {
-            return cubeMap._texture;
-          },
-          direction: function () {
-            return direction;
-          },
-          mipLevel: function () {
-            return mipLevel;
-          },
+          cube: () => cubeMap.texture,
+          samplePoint: () =>
+            new Float32Array([direction.x, direction.y, direction.z, mipLevel]),
         },
-      }).contextToRenderAndCall(callback);
+        textureBindings: [{ texture: "cube", sampler: true }],
+        uniformBinding: (uniforms) => uniforms.samplePoint(),
+        bindingKey: "sampleSpecularEnvironment",
+      });
+      try {
+        return await readWebGPUPixels(context, () => command.execute(context));
+      } finally {
+        command.shaderProgram.destroy();
+      }
     }
 
     it("correctly samples the given cube map at all mip levels", async function () {
@@ -82,15 +67,10 @@ describe(
       const frameState = createFrameState(context);
 
       await pollToPromise(function () {
-        // We manually call update and execute the commands
-        // because calling scene.renderForSpecs does not
-        // actually execute these commands, and we need
-        // to get the output of the texture.
         cubeMap.update(frameState);
-        executeCommands(frameState);
-
         return cubeMap.ready;
       });
+      expect(cubeMap.maximumMipmapLevel).toBe(7);
       const directions = {
         positiveX: new Cartesian3(1, 0, 0),
         negativeX: new Cartesian3(-1, 0, 0),
@@ -176,14 +156,8 @@ describe(
             const direction = directions[key];
             const expectedColor = directionalColors[mipLevel][key];
 
-            sampleCubeMap(
-              cubeMap,
-              direction,
-              mipLevel,
-              function (cubeMapColor) {
-                expect(cubeMapColor).toEqualEpsilon(expectedColor, 1);
-              },
-            );
+            const color = await sampleCubeMap(cubeMap, direction, mipLevel);
+            expectWebGPUPixels(color, expectedColor, 1);
           }
         }
       }
@@ -218,7 +192,9 @@ describe(
         return;
       }
 
-      const cubeMap = new SpecularEnvironmentCubeMap("http://invalid.url");
+      cubeMap = new SpecularEnvironmentCubeMap(
+        "./Data/EnvironmentMap/missing.ktx2",
+      );
       const frameState = createFrameState(context);
       let error;
 

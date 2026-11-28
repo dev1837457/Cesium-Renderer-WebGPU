@@ -1,5 +1,7 @@
 # `CustomShader` Documentation
 
+Custom shader callbacks use WebGPU Shading Language (WGSL). Create the scene with `await Cesium.Viewer.create("cesiumContainer")` before adding models or tilesets.
+
 ## Constructor
 
 ```js
@@ -9,21 +11,21 @@ const customShader = new Cesium.CustomShader({
   uniforms: {
     u_time: {
       value: 0, // initial value
-      type: Cesium.UniformType.FLOAT
+      type: Cesium.UniformType.FLOAT,
     },
     // Textures can be loaded from a URL, a Resource, or a TypedArray.
     // See the Uniforms section for more detail
     u_externalTexture: {
       value: new Cesium.TextureUniform({
-        url: "http://example.com/image.png"
+        url: "http://example.com/image.png",
       }),
-      type: Cesium.UniformType.SAMPLER_2D
-    }
-  }
+      type: Cesium.UniformType.SAMPLER_2D,
+    },
+  },
   // Custom varyings that will appear in the custom vertex and fragment shader
   // text.
   varyings: {
-    v_customTexCoords: Cesium.VaryingType.VEC2
+    v_customTexCoords: Cesium.VaryingType.VEC2,
   },
   // configure where in the fragment shader's materials/lighting pipeline the
   // custom shader goes. More on this below.
@@ -39,7 +41,7 @@ const customShader = new Cesium.CustomShader({
   vertexShaderText: `
     // IMPORTANT: the function signature must use these parameter names. This
     // makes it easier for the runtime to generate the shader and make optimizations.
-    void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
+    fn vertexMain(vsInput: VertexInput, vsOutput: ptr<function, ModelVertexOutput>) {
         // code goes here. An empty body is a no-op.
     }
   `,
@@ -49,10 +51,10 @@ const customShader = new Cesium.CustomShader({
   fragmentShaderText: `
     // IMPORTANT: the function signature must use these parameter names. This
     // makes it easier for the runtime to generate the shader and make optimizations.
-    void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
+    fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
         // code goes here. e.g. to set the diffuse color to a translucent red:
-        material.diffuse = vec3(1.0, 0.0, 0.0);
-        material.alpha = 0.5;
+        (*material).diffuse = vec3f(1.0, 0.0, 0.0);
+        (*material).alpha = 0.5;
     }
   `,
 });
@@ -68,14 +70,16 @@ const customShader = new Cesium.CustomShader(/* ... */);
 
 // Applying to all tiles in a tileset.
 const tileset = await Cesium.Cesium3DTileset.fromUrl(
-  "http://example.com/tileset.json", {
+  "http://example.com/tileset.json",
+  {
     customShader: customShader,
-});
+  },
+);
 viewer.scene.primitives.add(tileset);
 
 // Applying to a model directly
-const model = await Cesium.Model.fromGltfAsync({,
-  url: "http://example.com/model.gltf",
+const model = await Cesium.Model.fromGltfAsync({
+  gltf: "http://example.com/model.gltf",
   customShader: customShader,
 });
 
@@ -93,26 +97,26 @@ Voxels and Gaussian Splats only support subsets of custom shader functionality. 
 
 ## Uniforms
 
-Custom Shaders currently supports the following uniform types:
+Access scalar, vector, and matrix uniforms through `customUniforms`. For example, read the value of `u_time` as `customUniforms.u_time`. Boolean values use integer storage. Compare them to zero to get WGSL booleans.
 
-| UniformType  | GLSL type   | JS type          |
-| ------------ | ----------- | ---------------- |
-| `FLOAT`      | `float`     | `Number`         |
-| `VEC2`       | `vec2`      | `Cartesian2`     |
-| `VEC3`       | `vec3`      | `Cartesian3`     |
-| `VEC4`       | `vec4`      | `Cartesian4`     |
-| `INT`        | `int`       | `Number`         |
-| `INT_VEC2`   | `ivec2`     | `Cartesian2`     |
-| `INT_VEC3`   | `ivec3`     | `Cartesian3`     |
-| `INT_VEC4`   | `ivec4`     | `Cartesian4`     |
-| `BOOL`       | `bool`      | `Boolean`        |
-| `BOOL_VEC2`  | `bvec2`     | `Cartesian2`     |
-| `BOOL_VEC3`  | `bvec3`     | `Cartesian3`     |
-| `BOOL_VEC4`  | `bvec4`     | `Cartesian4`     |
-| `MAT2`       | `mat2`      | `Matrix2`        |
-| `MAT3`       | `mat3`      | `Matrix3`        |
-| `MAT4`       | `mat4`      | `Matrix4`        |
-| `SAMPLER_2D` | `sampler2D` | `TextureUniform` |
+| UniformType  | WGSL type         | JS type          |
+| ------------ | ----------------- | ---------------- |
+| `FLOAT`      | `f32`             | `Number`         |
+| `VEC2`       | `vec2f`           | `Cartesian2`     |
+| `VEC3`       | `vec3f`           | `Cartesian3`     |
+| `VEC4`       | `vec4f`           | `Cartesian4`     |
+| `INT`        | `i32`             | `Number`         |
+| `INT_VEC2`   | `vec2i`           | `Cartesian2`     |
+| `INT_VEC3`   | `vec3i`           | `Cartesian3`     |
+| `INT_VEC4`   | `vec4i`           | `Cartesian4`     |
+| `BOOL`       | `u32`             | `Boolean`        |
+| `BOOL_VEC2`  | `vec2u`           | `Cartesian2`     |
+| `BOOL_VEC3`  | `vec3u`           | `Cartesian3`     |
+| `BOOL_VEC4`  | `vec4u`           | `Cartesian4`     |
+| `MAT2`       | `mat2x2f`         | `Matrix2`        |
+| `MAT3`       | `mat3x3f`         | `Matrix3`        |
+| `MAT4`       | `mat4x4f`         | `Matrix4`        |
+| `SAMPLER_2D` | `texture_2d<f32>` | `TextureUniform` |
 
 ### Texture Uniforms
 
@@ -142,11 +146,11 @@ const textureWithSampler = new Cesium.TextureUniform({
 });
 ```
 
+A texture uniform such as `u_externalTexture` is available as a WGSL texture variable. Reference `u_externalTextureSampler` to make its sampler available, for example `textureSample(u_externalTexture, u_externalTextureSampler, uv)`.
+
 ## Varyings
 
-Varyings are declared in the `CustomShader` constructor. This automatically
-adds lines such as `out float v_userDefinedVarying;` and `in float v_userDefinedVarying;` to the top of the
-GLSL vertex and fragment shaders respectively.
+Declare varyings in the `CustomShader` constructor. Cesium supplies storage for each named varying and transports it from the vertex callback to the fragment callback.
 
 The user is responsible for assigning a value to this varying in
 `vertexShaderText` and using it in `fragmentShaderText`. For example:
@@ -159,19 +163,19 @@ const customShader = new Cesium.CustomShader({
   },
   // User assigns the varying in the vertex shader
   vertexShaderText: `
-    void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
-        float positiveX = step(0.0, vsOutput.positionMC.x);
+    fn vertexMain(vsInput: VertexInput, vsOutput: ptr<function, ModelVertexOutput>) {
+        let positiveX = step(0.0, (*vsOutput).positionMC.x);
         v_selectedColor = mix(
             vsInput.attributes.color_0,
             vsInput.attributes.color_1,
-            vsOutput.positionMC.x
+            positiveX,
         );
     }
   `,
   // User uses the varying in the fragment shader
   fragmentShaderText: `
-    void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
-        material.diffuse = v_selectedColor.rgb;
+    fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+        (*material).diffuse = v_selectedColor.rgb;
     }
   `,
 });
@@ -179,15 +183,15 @@ const customShader = new Cesium.CustomShader({
 
 Custom Shaders supports the following varying types:
 
-| VaryingType | GLSL type |
+| VaryingType | WGSL type |
 | ----------- | --------- |
-| `FLOAT`     | `float`   |
-| `VEC2`      | `vec2`    |
-| `VEC3`      | `vec3`    |
-| `VEC4`      | `vec4`    |
-| `MAT2`      | `mat2`    |
-| `MAT3`      | `mat3`    |
-| `MAT4`      | `mat4`    |
+| `FLOAT`     | `f32`     |
+| `VEC2`      | `vec2f`   |
+| `VEC3`      | `vec3f`   |
+| `VEC4`      | `vec4f`   |
+| `MAT2`      | `mat2x2f` |
+| `MAT3`      | `mat3x3f` |
+| `MAT4`      | `mat4x4f` |
 
 ## Custom Shader Modes
 
@@ -203,21 +207,21 @@ In the above, "material" does preprocessing of textures, resulting in a `czm_mod
 
 ## `VertexInput` struct
 
-An automatically-generated GLSL struct that contains attributes.
+Cesium generates a WGSL struct with the attributes, feature IDs, and metadata read by the vertex callback.
 
-```glsl
+```wgsl
 struct VertexInput {
     // Processed attributes. See the Attributes Struct section below.
-    Attributes attributes;
+    attributes: Attributes,
     // Feature IDs/Batch IDs. See the FeatureIds Struct section below.
-    FeatureIds featureIds;
+    featureIds: FeatureIds,
     // Metadata properties. See the Metadata Struct section below.
-    Metadata metadata;
+    metadata: Metadata,
     // Metadata class properties. See the MetadataClass Struct section below.
-    MetadataClass metadataClass;
+    metadataClass: MetadataClass,
     // Metadata statistics. See the Metadata Statistics Struct section below
-    MetadataStatistics metadataStatistics;
-};
+    metadataStatistics: MetadataStatistics,
+}
 ```
 
 ## `FragmentInput` struct
@@ -225,19 +229,19 @@ struct VertexInput {
 This struct is similar to `VertexInput`, but there are a few more automatic
 variables for positions in various coordinate spaces.
 
-```glsl
+```wgsl
 struct FragmentInput {
     // Processed attribute values. See the Attributes Struct section below.
-    Attributes attributes;
+    attributes: Attributes,
     // Feature IDs/Batch IDs. See the FeatureIds Struct section below.
-    FeatureIds featureIds;
+    featureIds: FeatureIds,
     // Metadata properties. See the Metadata Struct section below.
-    Metadata metadata;
+    metadata: Metadata,
     // Metadata class properties. See the MetadataClass Struct section below.
-    MetadataClass metadataClass;
+    metadataClass: MetadataClass,
     // Metadata statistics. See the Metadata Statistics Struct section below
-    MetadataStatistics metadataStatistics;
-};
+    metadataStatistics: MetadataStatistics,
+}
 ```
 
 ## `Attributes` Struct
@@ -258,21 +262,21 @@ The full list of built-in attributes are as follows. Some attributes have a set
 index, which is one of `0, 1, 2, ...` (e.g. `texCoord_0`), these are denoted
 with an `N`.
 
-| Corresponding Attribute in Model | variable in shader | Type    | Available in Vertex Shader? | Available in Fragment Shader? | Description                                                                                                                                                              |
-| -------------------------------- | ------------------ | ------- | --------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `POSITION`                       | `positionMC`       | `vec3`  | Yes                         | Yes                           | Position in model coordinates                                                                                                                                            |
-| `POSITION`                       | `positionWC`       | `vec3`  | No                          | Yes                           | Position in world coordinates (WGS84 ECEF `(x, y, z)`). Low precision.                                                                                                   |
-| `POSITION`                       | `positionEC`       | `vec3`  | No                          | Yes                           | Position in eye coordinates.                                                                                                                                             |
-| `NORMAL`                         | `normalMC`         | `vec3`  | Yes                         | No                            | Unit-length normal vector in model coordinates. Only available in the vertex shader                                                                                      |
-| `NORMAL`                         | `normalEC`         | `vec3`  | No                          | Yes                           | Unit-length normal vector in eye coordinates. Only available in the fragment shader                                                                                      |
-| `TANGENT`                        | `tangentMC`        | `vec3`  | Yes                         | No                            | Unit-length tangent vector in model coordinates. This is always a `vec3`. For models that provide a `w` component, that is removed after computing the bitangent vector. |
-| `TANGENT`                        | `tangentEC`        | `vec3`  | No                          | Yes                           | Unit-length tangent vector in eye coordinates. This is always a `vec3`. For models that provide a `w` component, that is removed after computing the bitangent vector.   |
-| `NORMAL` & `TANGENT`             | `bitangentMC`      | `vec3`  | Yes                         | No                            | Unit-length bitangent vector in model coordinates. Only available when both normal and tangent vectors are available.                                                    |
-| `NORMAL` & `TANGENT`             | `bitangentEC`      | `vec3`  | No                          | Yes                           | Unit-length bitangent vector in eye coordinates. Only available when both normal and tangent vectors are available.                                                      |
-| `TEXCOORD_N`                     | `texCoord_N`       | `vec2`  | Yes                         | Yes                           | `N`-th set of texture coordinates.                                                                                                                                       |
-| `COLOR_N`                        | `color_N`          | `vec4`  | Yes                         | Yes                           | `N`-th set of vertex colors. This is always a `vec4`; if the model does not specify an alpha value, it is assumed to be 1.                                               |
-| `JOINTS_N`                       | `joints_N`         | `ivec4` | Yes                         | Yes                           | `N`-th set of joint indices                                                                                                                                              |
-| `WEIGHTS_N`                      | `weights_N`        | `vec4`  | Yes                         | Yes                           | `N`-th set of weights                                                                                                                                                    |
+| Corresponding Attribute in Model | variable in shader | Type    | Available in Vertex Shader? | Available in Fragment Shader? | Description                                                                                                                                                               |
+| -------------------------------- | ------------------ | ------- | --------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POSITION`                       | `positionMC`       | `vec3f` | Yes                         | Yes                           | Position in model coordinates                                                                                                                                             |
+| `POSITION`                       | `positionWC`       | `vec3f` | No                          | Yes                           | Position in world coordinates (WGS84 ECEF `(x, y, z)`). Low precision.                                                                                                    |
+| `POSITION`                       | `positionEC`       | `vec3f` | No                          | Yes                           | Position in eye coordinates.                                                                                                                                              |
+| `NORMAL`                         | `normalMC`         | `vec3f` | Yes                         | No                            | Unit-length normal vector in model coordinates. Only available in the vertex shader                                                                                       |
+| `NORMAL`                         | `normalEC`         | `vec3f` | No                          | Yes                           | Unit-length normal vector in eye coordinates. Only available in the fragment shader                                                                                       |
+| `TANGENT`                        | `tangentMC`        | `vec3f` | Yes                         | No                            | Unit-length tangent vector in model coordinates. This is always a `vec3f`. For models that provide a `w` component, that is removed after computing the bitangent vector. |
+| `TANGENT`                        | `tangentEC`        | `vec3f` | No                          | Yes                           | Unit-length tangent vector in eye coordinates. This is always a `vec3f`. For models that provide a `w` component, that is removed after computing the bitangent vector.   |
+| `NORMAL` & `TANGENT`             | `bitangentMC`      | `vec3f` | Yes                         | No                            | Unit-length bitangent vector in model coordinates. Only available when both normal and tangent vectors are available.                                                     |
+| `NORMAL` & `TANGENT`             | `bitangentEC`      | `vec3f` | No                          | Yes                           | Unit-length bitangent vector in eye coordinates. Only available when both normal and tangent vectors are available.                                                       |
+| `TEXCOORD_N`                     | `texCoord_N`       | `vec2f` | Yes                         | Yes                           | `N`-th set of texture coordinates.                                                                                                                                        |
+| `COLOR_N`                        | `color_N`          | `vec4f` | Yes                         | Yes                           | `N`-th set of vertex colors. This is always a `vec4f`; if the model does not specify an alpha value, it is assumed to be 1.                                               |
+| `JOINTS_N`                       | `joints_N`         | `vec4i` | Yes                         | Yes                           | `N`-th set of joint indices                                                                                                                                               |
+| `WEIGHTS_N`                      | `weights_N`        | `vec4f` | Yes                         | Yes                           | `N`-th set of weights                                                                                                                                                     |
 
 Custom attributes are also available, though they are renamed to use lowercase
 letters and underscores. For example, an attribute called `_SURFACE_TEMPERATURE`
@@ -284,12 +288,7 @@ This struct is dynamically generated to gather all the various feature IDs into
 a single collection, regardless of whether the value came from an attribute,
 texture or varying.
 
-Feature IDs are represented as a GLSL `int`, though in WebGL 1 this has a couple
-limitations:
-
-- Above `2^24`, values may have a loss of precision since WebGL 1 implements
-  `highp int` as a floating point value.
-- Ideally the type would be `uint` but this is not available until WebGL 2
+Feature IDs use WGSL `i32`.
 
 ### 3D Tiles 1.0 Batch IDs
 
@@ -588,14 +587,12 @@ The following types of metadata are currently supported:
 - property textures from the `EXT_structural_metadata` glTF extension.
 - property tables from the `EXT_structural_metadata` glTF extension.
 
-Not all data types are currently supported. In WebGL 1, only `UINT8` is supported. In
-WebGL 2, most basic types are supported (e.g. floating point numbers and signed and unsigned integers
-of various precisions), with the following limitations:
-
-- No support for boolean-type metadata.
-- No support for strings or variable-length arrays.
-- No support for matrix-type metadata.
-- No support for data types exceeding 4 bytes (e.g. larger fixed-size arrays, vectors of large component types. Note: single-component 64-bit numeric types _are_ supported, but downcast to 32-bit types).
+The GPU supports numeric properties using scalar and vector values. Property
+textures are available in the fragment shader, and table properties follow
+the shader stages of their feature ID source. Packed values must fit in four
+bytes per texel. Single-component 64-bit table properties are downcast to
+32-bit values. Strings, booleans, matrices, and variable-length arrays are
+available through the CPU metadata APIs.
 
 Regardless of the source of metadata, the properties are collected into a single
 struct by property ID. Consider the following metadata class:
@@ -618,9 +615,9 @@ struct by property ID. Consider the following metadata class:
 
 This will show up in the shader as the struct field as follows:
 
-```glsl
+```wgsl
 struct Metadata {
-  float temperature;
+  temperature: f32,
 }
 ```
 
@@ -630,7 +627,7 @@ Now the temperature can be accessed as `vsInput.metadata.temperature` or
 ### Normalized values
 
 If the class property specifies `normalized: true`, the property will appear
-in the shader as the appropriate floating point type (e.g. `float` or `vec3`).
+in the shader as the appropriate floating point type (e.g. `f32` or `vec3f`).
 All components will be between the range of `[0, 1]` (unsigned) or `[-1, 1]`
 (signed).
 
@@ -655,7 +652,7 @@ For example,
 }
 ```
 
-This will appear as a `float` value from 0.0 to 1.0, accessible via
+This will appear as a `f32` value from 0.0 to 1.0, accessible via
 `(vsInput|fsInput).metadata.damageAmount`
 
 ### Offset and scale
@@ -696,21 +693,17 @@ converting this to Celsius or Fahrenheit:
 }
 ```
 
-In the shader, `(vsInput|fsInput).metadata.temperatureCelsius` will be a `float`
+In the shader, `(vsInput|fsInput).metadata.temperatureCelsius` will be a `f32`
 with a value between 0.0 and 100.0, while
-`(vsInput|fsInput).metadata.temperatureFahrenheit` will be a `float` with a
+`(vsInput|fsInput).metadata.temperatureFahrenheit` will be a `f32` with a
 range of `[32.0, 212.0]`.
 
 ### Property ID Sanitization
 
-GLSL only supports alphanumeric identifiers, i.e. identifiers that do not
-start with a number. Additionally, identifiers with consecutive
-underscores (`__`), as well as identifiers with the `gl_` prefix, are
-reserved in GLSL. To circumvent these limitations, the property IDs are
-modified as follows:
+Cesium uses the same property names across shader stages and applies the following rules.
 
 1. Replace all sequences of non-alphanumeric characters with a single `_`.
-2. Remove the reserved `gl_` prefix if present.
+2. Remove the legacy `gl_` prefix if present.
 3. If the identifier begins with a digit (`[0-9]`), prefix with an `_`
 
 Here are a couple examples of property ID and the resulting variable name in
@@ -762,15 +755,15 @@ struct by property ID. Consider the following metadata class:
 
 This will show up in the shader in the struct field as follows:
 
-```glsl
+```wgsl
 struct floatMetadataClass {
-  float noData;
-  float defaultValue; // 'default' is a reserved word in GLSL
-  float minValue; // 'min' is a reserved word in GLSL
-  float maxValue; // 'max' is a reserved word in GLSL
+  noData: f32,
+  defaultValue: f32,
+  minValue: f32,
+  maxValue: f32,
 }
 struct MetadataClass {
-  floatMetadataClass temperature;
+  temperature: floatMetadataClass,
 }
 ```
 
@@ -780,11 +773,11 @@ property.
 
 Now the noData and default values can be accessed as follows in the vertex shader:
 
-```glsl
-float noData = vsInput.metadataClass.temperature.noData;            // == -9999.0
-float defaultTemp = vsInput.metadataClass.temperature.defaultValue; // == 72.0
-float minTemp = vsInput.metadataClass.temperature.minValue;         // == -40.0
-float maxTemp = vsInput.metadataClass.temperature.maxValue;         // == 500.0
+```wgsl
+let noData = vsInput.metadataClass.temperature.noData;            // == -9999.0
+let defaultTemp = vsInput.metadataClass.temperature.defaultValue; // == 72.0
+let minTemp = vsInput.metadataClass.temperature.minValue;         // == -40.0
+let maxTemp = vsInput.metadataClass.temperature.maxValue;         // == 500.0
 ```
 
 or similarly from the `fsInput` struct in the fragment shader.
@@ -826,26 +819,26 @@ Regardless of the source of the metadata, the properties are collected into a si
 
 This will show up in the shader in the struct field as follows:
 
-```glsl
+```wgsl
 struct floatMetadataStatistics {
-  float minValue; // 'min' is a reserved word in GLSL
-  float maxValue; // 'max' is a reserved word in GLSL
-  float mean;
-  float median;
-  float standardDeviation;
-  float variance;
-  float sum;
+  minValue: f32,
+  maxValue: f32,
+  mean: f32,
+  median: f32,
+  standardDeviation: f32,
+  variance: f32,
+  sum: f32,
 }
 struct MetadataStatistics {
-  floatMetadataStatistics intensity;
+  intensity: floatMetadataStatistics,
 }
 ```
 
 The statistics values can be accessed from within the vertex shader as follows:
 
-```glsl
-float minValue = vsInput.metadataStatistics.intensity.minValue;
-float mean = vsInput.metadataStatistics.intensity.mean;
+```wgsl
+let minValue = vsInput.metadataStatistics.intensity.minValue;
+let mean = vsInput.metadataStatistics.intensity.mean;
 ```
 
 or similarly from the `fsInput` struct in the fragment shader.
@@ -856,27 +849,25 @@ For `SCALAR`, `VECN`, and `MATN` type properties, the statistics struct fields `
 
 For `ENUM` type metadata, the statistics struct for that property should contain an `occurrence` field, but this field is not yet implemented.
 
-## `czm_modelVertexOutput` struct
+## `ModelVertexOutput` struct
 
-This struct is built-in, see the [documentation comment](../../packages/engine/Source/Shaders/Builtin/Structs/modelVertexOutput.glsl).
+Access the writable output through `(*vsOutput)` in `vertexMain`.
 
 This struct contains the output of the custom vertex shader. This includes:
 
 - `positionMC` - The vertex position in model space coordinates. This struct
   field can be used e.g. to perturb or animate vertices. It is initialized to
   `vsInput.attributes.positionMC`. The custom shader may modify this, and the
-  result is used to compute `gl_Position`.
-- `pointSize` - corresponds to `gl_PointSize`. This is only applied for models
-  rendered as `gl.POINTS`, and ignored otherwise. This overrides any point size
-  style that is applied to the model by `Cesium3DTileStyle`.
+  result is used to compute the vertex clip position.
+- `pointSize` sets the point diameter in pixels and overrides the point size style for point-cloud quads. Read `fsInput.attributes.pointCoord` for the fragment position within the point sprite.
 
 > **Implementation Note**: `positionMC` does not modify the primitive's bounding
 > sphere. If vertices are moved outside the bounding sphere, the primitive may
 > be unintentionally culled depending on the view frustum.
 
-## `czm_modelMaterial` struct
+## `ModelMaterial` struct
 
-This struct is a built-in, see the [documentation comment](../../packages/engine/Source/Shaders/Builtin/Structs/modelMaterial.glsl). This is similar to `czm_material` from the old Fabric system, but has slightly different fields as this one supports PBR lighting.
+Access the material through `(*material)` in `fragmentMain`. The [WGSL declaration](../../packages/engine/Source/Shaders/WebGPU/Model.wgsl) lists the color, alpha, normal, and physically based rendering fields.
 
 This struct serves as the basic input/output of the fragment shader pipeline stages. For example:
 
@@ -921,11 +912,11 @@ tileset.customShader = new Cesium.CustomShader({
     },
   },
   fragmentShaderText: `
-    void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
-      material.diffuse *= u_tint;
+    fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+      (*material).diffuse *= customUniforms.u_tint;
       // Hide the splats of the feature with ID 0
-      if (fsInput.attributes.featureId_0 == 0) {
-        material.alpha = 0.0;
+      if fsInput.attributes.featureId_0 == 0 {
+        (*material).alpha = 0.0;
       }
     }
   `,
@@ -938,17 +929,18 @@ Since there is no custom vertex shader, `varyings` are not supported. Uniforms, 
 
 The `FragmentInput` struct for Gaussian splats only contains an `Attributes` struct, with the following properties:
 
-| Attribute                     | Type   | Description                                                                                                                                                                                                           |
-| ----------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `positionEC`                  | `vec3` | Position of the fragment in eye coordinates, reconstructed from the depth of the splat quad. All fragments of a splat lie on a plane facing the camera, at the depth of the splat center.                             |
-| `positionWC`                  | `vec3` | Same position in world coordinates (ECEF).                                                                                                                                                                            |
-| `normalEC`                    | `vec3` | Always `vec3(0.0, 0.0, 1.0)`: splats have no surface normal, so the quad is treated as facing the camera.                                                                                                             |
-| `color_0`                     | `vec4` | Color of the splat at this fragment, not premultiplied. `rgb` includes the view-dependent spherical harmonics contribution, if present. `a` is the splat opacity multiplied by the Gaussian falloff at this fragment. |
-| `featureId_0`...`featureId_3` | `int`  | Per-splat feature IDs from `EXT_mesh_features`, one field per feature ID set. At most 4 sets are supported; additional sets are ignored. `featureId_0` is `0` when the tileset has no feature IDs.                    |
+| Attribute                     | Type    | Description                                                                                                                                                                                                           |
+| ----------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `positionEC`                  | `vec3f` | Position of the splat center in eye coordinates.                                                                                                                                                                      |
+| `positionMC`                  | `vec3f` | Position of the splat center in model coordinates.                                                                                                                                                                    |
+| `positionWC`                  | `vec3f` | Same position in world coordinates (ECEF).                                                                                                                                                                            |
+| `normalEC`                    | `vec3f` | Always `vec3f(0.0, 0.0, 1.0)`: splats have no surface normal, so the quad is treated as facing the camera.                                                                                                            |
+| `color_0`                     | `vec4f` | Color of the splat at this fragment, not premultiplied. `rgb` includes the view-dependent spherical harmonics contribution, if present. `a` is the splat opacity multiplied by the Gaussian falloff at this fragment. |
+| `featureId_0`...`featureId_3` | `i32`   | Per-splat feature IDs from `EXT_mesh_features`, one field per feature ID set. At most 4 sets are supported; additional sets are ignored. `featureId_0` is `0` when the tileset has no feature IDs.                    |
 
 `FeatureIds`, `Metadata`, `MetadataClass` and `MetadataStatistics` are not present in Gaussian splat shaders. Feature IDs are accessed through `fsInput.attributes.featureId_N` rather than `fsInput.featureIds`.
 
-The `material` passed to `fragmentMain` is initialized with the splat color: `material.diffuse` is `color_0.rgb` and `material.alpha` is `color_0.a`. No lighting is applied to Gaussian splats, so only `material.diffuse` and `material.alpha` affect the final color. Other material properties, as well as `mode` and `lightingModel`, are ignored.
+The `material` passed to `fragmentMain` is initialized with the splat color: `material.diffuse` is `color_0.rgb` and `material.alpha` is `color_0.a`. Gaussian splats blend the sum of `(*material).diffuse` and `(*material).emissive` using `(*material).alpha`. The `mode` and `lightingModel` options apply to mesh materials.
 
 The `translucencyMode` option controls how splats are blended:
 

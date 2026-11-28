@@ -6,21 +6,14 @@ import pollToPromise from "../../../../../Specs/pollToPromise.js";
 describe(
   "Scene/Model/TextureManager",
   function () {
-    let sceneWithWebgl1;
-    let sceneWithWebgl2;
+    let scene;
 
     beforeAll(function () {
-      sceneWithWebgl1 = createScene({
-        contextOptions: {
-          requestWebgl1: true,
-        },
-      });
-      sceneWithWebgl2 = createScene();
+      scene = createScene();
     });
 
     afterAll(function () {
-      sceneWithWebgl1.destroyForSpecs();
-      sceneWithWebgl2.destroyForSpecs();
+      scene.destroyForSpecs();
     });
 
     const textureManagers = [];
@@ -34,9 +27,7 @@ describe(
       textureManagers.length = 0;
     });
 
-    function waitForTextureLoad(textureManager, textureId, webgl2) {
-      const scene = webgl2 ? sceneWithWebgl2 : sceneWithWebgl1;
-
+    function waitForTextureLoad(textureManager, textureId) {
       const oldValue = textureManager.getTexture(textureId);
       return pollToPromise(function () {
         scene.renderForSpecs();
@@ -113,14 +104,12 @@ describe(
         }),
       );
 
-      return waitForTextureLoad(textureManager, id, false).then(
-        function (texture) {
-          expect(texture._hasMipmap).toBe(true);
-        },
-      );
+      return waitForTextureLoad(textureManager, id).then(function (texture) {
+        expect(texture.gpuTexture.mipLevelCount).toBe(5);
+      });
     });
 
-    it("resizes image to power-of-two dimensions if needed", function () {
+    it("keeps image dimensions when generating mipmaps", function () {
       const textureManager = new TextureManager();
       textureManagers.push(textureManager);
       const id = "testTexture";
@@ -133,16 +122,14 @@ describe(
         }),
       );
 
-      return waitForTextureLoad(textureManager, id, false).then(
-        function (texture) {
-          expect(texture.width).toBe(16);
-          expect(texture.height).toBe(16);
-          expect(texture._hasMipmap).toBe(true);
-        },
-      );
+      return waitForTextureLoad(textureManager, id).then(function (texture) {
+        expect(texture.width).toBe(10);
+        expect(texture.height).toBe(10);
+        expect(texture.gpuTexture.mipLevelCount).toBe(4);
+      });
     });
 
-    it("can resize a texture supplied as a Uint8Array", function () {
+    it("generates mipmaps from a non-power-of-two Uint8Array texture", function () {
       const redPixels3x3 = Array(9).fill([255, 0, 0, 255]).flat();
       const uint8array3x3 = new Uint8Array(redPixels3x3);
 
@@ -160,17 +147,13 @@ describe(
       textureManager.loadTexture2D(id, textureUniform);
 
       return waitForTextureLoad(textureManager, id).then(function (texture) {
-        expect(texture.width).toBe(4);
-        expect(texture.height).toBe(4);
-        expect(texture._hasMipmap).toBe(true);
+        expect(texture.width).toBe(3);
+        expect(texture.height).toBe(3);
+        expect(texture.gpuTexture.mipLevelCount).toBe(2);
       });
     });
 
-    it("generates mipmaps without resizing in WebGL2", function () {
-      if (!sceneWithWebgl2.context.webgl2) {
-        return;
-      }
-
+    it("generates non-power-of-two mipmaps with nearest filtering", function () {
       const textureManager = new TextureManager();
       textureManagers.push(textureManager);
       const id = "testTexture";
@@ -183,15 +166,11 @@ describe(
         }),
       );
 
-      const webgl2 = true;
-
-      return waitForTextureLoad(textureManager, id, webgl2).then(
-        function (texture) {
-          expect(texture.width).toBe(10);
-          expect(texture.height).toBe(10);
-          expect(texture._hasMipmap).toBe(true);
-        },
-      );
+      return waitForTextureLoad(textureManager, id).then(function (texture) {
+        expect(texture.width).toBe(10);
+        expect(texture.height).toBe(10);
+        expect(texture.gpuTexture.mipLevelCount).toBe(4);
+      });
     });
 
     it("destroys old texture before adding a new one", function () {
@@ -247,7 +226,7 @@ describe(
 
       // Call update first to ensure the default texture is available
       // when the fetchImage() call rejects
-      textureManager.update(sceneWithWebgl1.frameState);
+      textureManager.update(scene.frameState);
       textureManager.loadTexture2D(
         id,
         new TextureUniform({
@@ -256,8 +235,7 @@ describe(
       );
       return waitForTextureLoad(textureManager, id)
         .then(function (texture) {
-          const defaultTexture =
-            sceneWithWebgl1.frameState.context.defaultTexture;
+          const defaultTexture = scene.frameState.context.defaultTexture;
           expect(texture).toBe(defaultTexture);
         })
         .catch(console.error);

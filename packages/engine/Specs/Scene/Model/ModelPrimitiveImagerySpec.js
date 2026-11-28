@@ -291,10 +291,6 @@ describe("Scene/Model/ModelPrimitiveImagery", function () {
   });
 
   it("properly reports _mappedPositionsNeedUpdate", async function () {
-    if (!scene.context.webgl2) {
-      return;
-    }
-
     const tileset = await loadTestTilesetWithImagery(scene);
 
     const root = tileset.root;
@@ -315,10 +311,6 @@ describe("Scene/Model/ModelPrimitiveImagery", function () {
   });
 
   it("_computeMappedPositionsPerEllipsoid computes the mapped positions", async function () {
-    if (!scene.context.webgl2) {
-      return;
-    }
-
     const tileset = await loadTestTilesetWithImagery(scene);
 
     const root = tileset.root;
@@ -343,10 +335,6 @@ describe("Scene/Model/ModelPrimitiveImagery", function () {
   });
 
   it("_computeImageryTexCoordsAttributesPerProjection computes the attributes", async function () {
-    if (!scene.context.webgl2) {
-      return;
-    }
-
     const tileset = await loadTestTilesetWithImagery(scene);
 
     const root = tileset.root;
@@ -371,10 +359,6 @@ describe("Scene/Model/ModelPrimitiveImagery", function () {
   });
 
   it("_createImageryTexCoordAttributes computes the attributes", async function () {
-    if (!scene.context.webgl2) {
-      return;
-    }
-
     const tileset = await loadTestTilesetWithImagery(scene);
 
     const root = tileset.root;
@@ -400,10 +384,6 @@ describe("Scene/Model/ModelPrimitiveImagery", function () {
   });
 
   it("coveragesForImageryLayer throws for unknown imagery layer", async function () {
-    if (!scene.context.webgl2) {
-      return;
-    }
-
     const tileset = await loadTestTilesetWithImagery(scene);
 
     const root = tileset.root;
@@ -425,10 +405,6 @@ describe("Scene/Model/ModelPrimitiveImagery", function () {
   });
 
   it("coveragesForImageryLayer provides the proper coverages", async function () {
-    if (!scene.context.webgl2) {
-      return;
-    }
-
     const tileset = await loadTestTilesetWithImagery(scene);
 
     const root = tileset.root;
@@ -456,10 +432,6 @@ describe("Scene/Model/ModelPrimitiveImagery", function () {
   });
 
   it("reference counting for imagery works", async function () {
-    if (!scene.context.webgl2) {
-      return;
-    }
-
     const tileset = await loadTestTilesetWithImagery(scene);
     const root = tileset.root;
     const content = root.content;
@@ -500,10 +472,6 @@ describe("Scene/Model/ModelPrimitiveImagery", function () {
   });
 
   it("_uploadImageryTexCoordAttributes throws without context", async function () {
-    if (!scene.context.webgl2) {
-      return;
-    }
-
     const tileset = await loadTestTilesetWithImagery(scene);
     const root = tileset.root;
     const content = root.content;
@@ -518,10 +486,6 @@ describe("Scene/Model/ModelPrimitiveImagery", function () {
   });
 
   it("_uploadImageryTexCoordAttributes uploads attribute data into buffers", async function () {
-    if (!scene.context.webgl2) {
-      return;
-    }
-
     const tileset = await loadTestTilesetWithImagery(scene);
     const root = tileset.root;
     const content = root.content;
@@ -546,10 +510,6 @@ describe("Scene/Model/ModelPrimitiveImagery", function () {
   });
 
   it("_destroyImageryTexCoordAttributes destroys the attributes and their buffers", async function () {
-    if (!scene.context.webgl2) {
-      return;
-    }
-
     const tileset = await loadTestTilesetWithImagery(scene);
     const root = tileset.root;
     const content = root.content;
@@ -584,9 +544,6 @@ describe("Scene/Model/ModelPrimitiveImagery", function () {
   // tileset in a scene, so they are added here
 
   it("ModelImageryMapping createCartographicPositions throws without primitivePositionAttribute", async function () {
-    if (!scene.context.webgl2) {
-      return;
-    }
     const primitivePositionAttribute = undefined;
     const primitivePositionTransform = Matrix4.IDENTITY;
     const ellipsoid = Ellipsoid.WGS84;
@@ -601,10 +558,6 @@ describe("Scene/Model/ModelPrimitiveImagery", function () {
   });
 
   it("ModelImageryMapping createCartographicPositions throws without primitivePositionTransform", async function () {
-    if (!scene.context.webgl2) {
-      return;
-    }
-
     const tileset = await loadTestTilesetWithImagery(scene);
     const root = tileset.root;
     const content = root.content;
@@ -625,10 +578,6 @@ describe("Scene/Model/ModelPrimitiveImagery", function () {
   });
 
   it("ModelImageryMapping createCartographicPositions throws without ellipsoid", async function () {
-    if (!scene.context.webgl2) {
-      return;
-    }
-
     const tileset = await loadTestTilesetWithImagery(scene);
     const root = tileset.root;
     const content = root.content;
@@ -649,10 +598,6 @@ describe("Scene/Model/ModelPrimitiveImagery", function () {
   });
 
   it("ModelImageryMapping createCartographicPositions creates cartographic positions", async function () {
-    if (!scene.context.webgl2) {
-      return;
-    }
-
     const tileset = await loadTestTilesetWithImagery(scene);
     const root = tileset.root;
     const content = root.content;

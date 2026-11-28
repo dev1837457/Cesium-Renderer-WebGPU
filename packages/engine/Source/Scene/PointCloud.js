@@ -1,21 +1,17 @@
 import {
+  AttributeCompression,
   BoundingSphere,
+  Cartesian2,
   Cartesian3,
   Cartesian4,
   Check,
   Color,
-  ComponentDatatype,
   FixedFrameTransforms,
   Math as CesiumMath,
   Matrix4,
-  OrthographicFrustum,
   PrimitiveType,
-  RuntimeError,
-  clone,
-  combine,
   defined,
   destroyObject,
-  oneTimeWarning,
 } from "@cesium/core";
 import Buffer from "../Renderer/Buffer.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
@@ -28,13 +24,13 @@ import MersenneTwister from "mersenne-twister";
 import BlendingState from "./BlendingState.js";
 import Cesium3DTileBatchTable from "./Cesium3DTileBatchTable.js";
 import DracoLoader from "./DracoLoader.js";
-import getClipAndStyleCode from "./getClipAndStyleCode.js";
-import getClippingFunction from "./getClippingFunction.js";
+import clippingPlanesShader from "../Shaders/WebGPU/ClippingPlanes.js";
+import pointCloudShader from "../Shaders/WebGPU/PointCloud.js";
+import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
 import PntsParser from "./PntsParser.js";
 import SceneMode from "./SceneMode.js";
 import ShadowMode from "./ShadowMode.js";
 import SplitDirection from "./SplitDirection.js";
-import Splitter from "./Splitter.js";
 import StencilConstants from "./StencilConstants.js";
 
 const DecodingState = {
@@ -76,14 +72,14 @@ function PointCloud(options) {
   this._quantizedVolumeScale = undefined;
   this._quantizedVolumeOffset = undefined;
 
-  // These values are used to regenerate the shader when the style changes
-  this._styleableShaderAttributes = undefined;
+  this._styledPoints = undefined;
+  this._styleTime = undefined;
+  this._styleUsesTime = false;
   this._isQuantized = false;
   this._isOctEncoded16P = false;
   this._isRGB565 = false;
   this._hasColors = false;
   this._hasNormals = false;
-  this._hasBatchIds = false;
 
   // Draco
   this._decodingState = DecodingState.READY;
@@ -95,11 +91,9 @@ function PointCloud(options) {
 
   // Use per-point normals to hide back-facing points.
   this.backFaceCulling = false;
-  this._backFaceCulling = false;
 
   // Whether to enable normal shading
   this.normalShading = true;
-  this._normalShading = true;
 
   this._opaqueRenderState = undefined;
   this._translucentRenderState = undefined;
@@ -110,11 +104,7 @@ function PointCloud(options) {
   this._pointsLength = 0;
   this._geometryByteLength = 0;
 
-  this._vertexShaderLoaded = options.vertexShaderLoaded;
-  this._fragmentShaderLoaded = options.fragmentShaderLoaded;
-  this._uniformMapLoaded = options.uniformMapLoaded;
-  this._batchTableLoaded = options.batchTableLoaded;
-  this._pickIdLoaded = options.pickIdLoaded;
+  this._pickId = options.pickId;
   this._opaquePass = options.opaquePass ?? Pass.OPAQUE;
   this._cull = options.cull ?? true;
 
@@ -131,14 +121,12 @@ function PointCloud(options) {
 
   this.clippingPlanes = undefined;
   this.isClipped = false;
-  this.clippingPlanesDirty = false;
   // If defined, use this matrix to position the clipping planes instead of the modelMatrix.
   // This is so that when point clouds are part of a tileset they all get clipped relative
   // to the root tile.
   this.clippingPlanesOriginMatrix = undefined;
 
   this.attenuation = false;
-  this._attenuation = false;
 
   // Options for geometric error based attenuation
   this.geometricError = 0.0;
@@ -152,7 +140,6 @@ function PointCloud(options) {
    * @default {@link SplitDirection.NONE}
    */
   this.splitDirection = options.splitDirection ?? SplitDirection.NONE;
-  this._splittingEnabled = false;
 
   this._error = undefined;
   initialize(this, options);
@@ -208,7 +195,6 @@ function initialize(pointCloud, options) {
   pointCloud._rtcCenter = parsedContent.rtcCenter;
   pointCloud._hasNormals = parsedContent.hasNormals;
   pointCloud._hasColors = parsedContent.hasColors;
-  pointCloud._hasBatchIds = parsedContent.hasBatchIds;
   pointCloud._isTranslucent = parsedContent.isTranslucent;
 
   // If points are not batched and there are per-point properties, use the
@@ -254,24 +240,6 @@ function initialize(pointCloud, options) {
       pointCloud._hasColors = false;
     }
     pointCloud._isRGB565 = colors.isRGB565;
-  }
-
-  // PntsParser parses BATCH_ID as _FEATURE_ID_0 for EXT_mesh_features.
-  // These properties aren't used but rename them to BATCH_ID to avoid
-  // confusion when debugging.
-  const batchIds = parsedContent.batchIds;
-  if (defined(parsedContent.batchIds)) {
-    batchIds.name = "BATCH_ID";
-    batchIds.semantic = "BATCH_ID";
-    batchIds.setIndex = undefined;
-  }
-
-  if (parsedContent.hasBatchIds) {
-    pointCloud._batchTableLoaded(
-      parsedContent.batchLength,
-      parsedContent.batchTableJson,
-      parsedContent.batchTableBinary,
-    );
   }
 
   pointCloud._pointsLength = parsedContent.pointsLength;
@@ -321,848 +289,381 @@ function computeApproximateBoundingSphereFromPositions(positions) {
   return boundingSphere;
 }
 
-function prepareVertexAttribute(typedArray, name) {
-  // WebGL does not support UNSIGNED_INT, INT, or DOUBLE vertex attributes. Convert these to FLOAT.
-  const componentDatatype = ComponentDatatype.fromTypedArray(typedArray);
-  if (
-    componentDatatype === ComponentDatatype.INT ||
-    componentDatatype === ComponentDatatype.UNSIGNED_INT ||
-    componentDatatype === ComponentDatatype.DOUBLE
-  ) {
-    oneTimeWarning(
-      "Cast pnts property to floats",
-      `Point cloud property "${name}" will be cast to a float array because INT, UNSIGNED_INT, and DOUBLE are not valid WebGL vertex attribute types. Some precision may be lost.`,
-    );
-    return new Float32Array(typedArray);
+const coordinateComponents = 6;
+const styleComponents = 5;
+const scratchColor = new Color();
+const scratchClippingTransform = new Matrix4();
+const scratchNormalTransform = new Matrix4();
+
+function unpackPointCoordinates(pointCloud) {
+  const { positions, normals } = pointCloud._parsedContent;
+  const coordinates = new Float32Array(
+    Math.max(1, pointCloud._pointsLength) * coordinateComponents,
+  );
+  const scale =
+    pointCloud._isQuantized || pointCloud._isQuantizedDraco
+      ? Cartesian3.divideByScalar(
+          pointCloud._quantizedVolumeScale,
+          pointCloud._quantizedRange,
+          new Cartesian3(),
+        )
+      : new Cartesian3(1.0, 1.0, 1.0);
+  const position = new Cartesian3();
+  const normal = new Cartesian3(1.0, 1.0, 1.0);
+  for (let i = 0; i < pointCloud._pointsLength; i++) {
+    Cartesian3.unpack(positions.typedArray, i * 3, position);
+    Cartesian3.multiplyComponents(position, scale, position);
+    if (pointCloud._isOctEncoded16P) {
+      AttributeCompression.octDecode(
+        normals.typedArray[i * 2],
+        normals.typedArray[i * 2 + 1],
+        normal,
+      );
+    } else if (pointCloud._isOctEncodedDraco) {
+      AttributeCompression.octDecodeInRange(
+        normals.typedArray[i * 2],
+        normals.typedArray[i * 2 + 1],
+        pointCloud._octEncodedRange,
+        normal,
+      );
+      Cartesian3.fromElements(normal.z, normal.x, normal.y, normal);
+    } else if (normals !== undefined) {
+      Cartesian3.unpack(normals.typedArray, i * 3, normal);
+    }
+    const offset = i * coordinateComponents;
+    Cartesian3.pack(position, coordinates, offset);
+    Cartesian3.pack(normal, coordinates, offset + 3);
   }
-  return typedArray;
+  return coordinates;
 }
 
-const scratchPointSizeAndTimeAndGeometricErrorAndDepthMultiplier =
-  new Cartesian4();
-const scratchQuantizedVolumeScaleAndOctEncodedRange = new Cartesian4();
-const scratchColor = new Color();
+function getPointColor(pointCloud, index, result) {
+  if (!pointCloud._hasColors) {
+    return Color.clone(pointCloud._constantColor, result);
+  }
+  const colors = pointCloud._parsedContent.colors.typedArray;
+  if (pointCloud._isRGB565) {
+    const value = colors[index];
+    return Color.fromBytes(
+      ((value >> 11) & 31) << 3,
+      ((value >> 5) & 63) << 2,
+      (value & 31) << 3,
+      255,
+      result,
+    );
+  }
+  const rgba = pointCloud._isTranslucent;
+  const offset = index * (rgba ? 4 : 3);
+  return Color.fromBytes(
+    colors[offset],
+    colors[offset + 1],
+    colors[offset + 2],
+    rgba ? colors[offset + 3] : 255,
+    result,
+  );
+}
 
-const positionLocation = 0;
-const colorLocation = 1;
-const normalLocation = 2;
-const batchIdLocation = 3;
-const numberOfAttributes = 4;
-
-const scratchClippingPlanesMatrix = new Matrix4();
-const scratchInverseTransposeClippingPlanesMatrix = new Matrix4();
-
-function createResources(pointCloud, frameState) {
-  const context = frameState.context;
-  const parsedContent = pointCloud._parsedContent;
-  const pointsLength = pointCloud._pointsLength;
-  const positions = parsedContent.positions;
-  const colors = parsedContent.colors;
-  const normals = parsedContent.normals;
-  const batchIds = parsedContent.batchIds;
-  const styleableProperties = parsedContent.styleableProperties;
-  const hasStyleableProperties = defined(styleableProperties);
-  const isQuantized = pointCloud._isQuantized;
-  const isQuantizedDraco = pointCloud._isQuantizedDraco;
-  const isOctEncoded16P = pointCloud._isOctEncoded16P;
-  const isOctEncodedDraco = pointCloud._isOctEncodedDraco;
-  const quantizedRange = pointCloud._quantizedRange;
-  const octEncodedRange = pointCloud._octEncodedRange;
-  const isRGB565 = pointCloud._isRGB565;
-  const isTranslucent = pointCloud._isTranslucent;
-  const hasColors = pointCloud._hasColors;
-  const hasNormals = pointCloud._hasNormals;
-  const hasBatchIds = pointCloud._hasBatchIds;
-
-  let componentsPerAttribute;
-  let componentDatatype;
-
-  const styleableVertexAttributes = [];
-  const styleableShaderAttributes = {};
-  pointCloud._styleableShaderAttributes = styleableShaderAttributes;
-
-  if (hasStyleableProperties) {
-    let attributeLocation = numberOfAttributes;
-
-    for (const name in styleableProperties) {
-      if (styleableProperties.hasOwnProperty(name)) {
-        const property = styleableProperties[name];
-        const typedArray = prepareVertexAttribute(property.typedArray, name);
-        componentsPerAttribute = property.componentCount;
-        componentDatatype = ComponentDatatype.fromTypedArray(typedArray);
-
-        const vertexBuffer = Buffer.createVertexBuffer({
-          context: context,
-          typedArray: typedArray,
-          usage: BufferUsage.STATIC_DRAW,
-        });
-
-        pointCloud._geometryByteLength += vertexBuffer.sizeInBytes;
-
-        const vertexAttribute = {
-          index: attributeLocation,
-          vertexBuffer: vertexBuffer,
-          componentsPerAttribute: componentsPerAttribute,
-          componentDatatype: componentDatatype,
-          normalize: false,
-          offsetInBytes: 0,
-          strideInBytes: 0,
-        };
-
-        styleableVertexAttributes.push(vertexAttribute);
-        styleableShaderAttributes[name] = {
-          location: attributeLocation,
-          componentCount: componentsPerAttribute,
-        };
-        ++attributeLocation;
+function updatePointStyle(pointCloud) {
+  const style = pointCloud._style;
+  const coordinates = pointCloud._coordinates;
+  const styledPoints = pointCloud._styledPoints;
+  const properties = pointCloud._parsedContent.styleableProperties;
+  const modelMatrix = pointCloud._drawCommand.modelMatrix;
+  const position = new Cartesian3();
+  const normal = new Cartesian3();
+  const colorVector = new Cartesian4();
+  let index = 0;
+  const feature = {
+    content: { tileset: { timeSinceLoad: pointCloud.time } },
+    getPropertyInherited(name) {
+      const offset = index * coordinateComponents;
+      switch (name) {
+        case "POSITION":
+          return Cartesian3.unpack(coordinates, offset, position);
+        case "POSITION_ABSOLUTE":
+          Cartesian3.unpack(coordinates, offset, position);
+          return Matrix4.multiplyByPoint(modelMatrix, position, position);
+        case "COLOR":
+          return colorVector;
+        case "NORMAL":
+          return Cartesian3.unpack(coordinates, offset + 3, normal);
       }
+      const property = properties?.[name];
+      if (property === undefined) {
+        return undefined;
+      }
+      const { typedArray, componentCount } = property;
+      const start = index * componentCount;
+      switch (componentCount) {
+        case 1:
+          return typedArray[start];
+        case 2:
+          return Cartesian2.unpack(typedArray, start);
+        case 3:
+          return Cartesian3.unpack(typedArray, start);
+        case 4:
+          return Cartesian4.unpack(typedArray, start);
+      }
+    },
+  };
+
+  let translucent = false;
+  for (; index < pointCloud._pointsLength; index++) {
+    const base = getPointColor(pointCloud, index, scratchColor);
+    Cartesian4.fromElements(
+      base.red,
+      base.green,
+      base.blue,
+      base.alpha,
+      colorVector,
+    );
+    const color = style?.color?.evaluateColor(feature, scratchColor) ?? base;
+    const offset = index * styleComponents;
+    Color.pack(color, styledPoints, offset);
+    Cartesian4.fromElements(
+      color.red,
+      color.green,
+      color.blue,
+      color.alpha,
+      colorVector,
+    );
+    const show = style?.show?.evaluate(feature) ?? true;
+    const pointSize = style?.pointSize?.evaluate(feature) ?? -1.0;
+    styledPoints[offset + 4] = show ? pointSize : 0.0;
+    translucent ||= show && color.alpha > 0.0 && color.alpha < 1.0;
+  }
+  if (styledPoints.length > 0) {
+    pointCloud._styleBuffer.copyFromArrayView(styledPoints);
+  }
+  pointCloud._styleTranslucent = translucent;
+  pointCloud._styleTime = pointCloud.time;
+}
+
+function bindPointCloud(pipeline, command, context) {
+  const state = context.uniformState;
+  const pointCloud = command.owner;
+  const values = new Float32Array(104);
+  Matrix4.pack(state.modelView, values, 0);
+  Matrix4.pack(state.projection, values, 16);
+  Matrix4.fromRotationTranslation(
+    state.normal,
+    Cartesian3.ZERO,
+    scratchNormalTransform,
+  );
+  Matrix4.pack(scratchNormalTransform, values, 32);
+
+  const clipping = pointCloud.isClipped ? pointCloud.clippingPlanes : undefined;
+  if (clipping?.texture !== undefined) {
+    const origin =
+      pointCloud.clippingPlanesOriginMatrix ?? pointCloud._modelMatrix;
+    Matrix4.multiply(state.view3D, origin, scratchClippingTransform);
+    Matrix4.multiply(
+      scratchClippingTransform,
+      clipping.modelMatrix,
+      scratchClippingTransform,
+    );
+    Matrix4.inverseTranspose(
+      scratchClippingTransform,
+      scratchClippingTransform,
+    );
+    Matrix4.pack(scratchClippingTransform, values, 48);
+    Color.pack(clipping.edgeColor, values, 72);
+    values[75] = clipping.edgeWidth;
+    values[96] = clipping.length;
+    values[97] = clipping.unionClippingRegions ? 1.0 : 0.0;
+    values[98] =
+      (2.0 * state.pixelRatio) /
+      (Math.abs(state.projection[0]) * context.drawingBufferWidth);
+    values[99] =
+      (2.0 * state.pixelRatio) /
+      (Math.abs(state.projection[5]) * context.drawingBufferHeight);
+  }
+
+  Color.pack(pointCloud._highlightColor, values, 64);
+  Color.pack(pointCloud._pickId.color, values, 68);
+  Cartesian3.pack(state.lightDirectionEC, values, 76);
+  values[79] = pointCloud._hasNormals && pointCloud.normalShading ? 1.0 : 0.0;
+  Cartesian3.pack(state.lightColor, values, 80);
+  values[83] = pointCloud._hasNormals && pointCloud.backFaceCulling ? 1.0 : 0.0;
+
+  values[84] = 1.0 / state.viewportCartesian4.z;
+  values[85] = 1.0 / state.viewportCartesian4.w;
+  values[100] = state.viewportCartesian4.x;
+  values[101] =
+    context.framebufferHeight -
+    state.viewportCartesian4.y -
+    state.viewportCartesian4.w;
+  values[86] = state.splitPosition;
+  values[87] = pointCloud.splitDirection;
+  values[88] = pointCloud._pointSize;
+  values[89] = state.pixelRatio;
+  if (pointCloud.attenuation) {
+    const frustum = state.frameState.camera.frustum;
+    values[88] = pointCloud.maximumAttenuation;
+    if (frustum.sseDenominator !== undefined) {
+      values[90] =
+        (pointCloud.geometricError *
+          pointCloud.geometricErrorScale *
+          context.drawingBufferHeight) /
+        frustum.sseDenominator;
     }
   }
 
-  const positionsVertexBuffer = Buffer.createVertexBuffer({
-    context: context,
-    typedArray: positions.typedArray,
+  values[91] = state.frameState.highDynamicRange ? state.gamma : 0.0;
+  values[92] = state.currentFrustum.x;
+  values[93] = state.farDepthFromNearPlusOne;
+  values[94] = state.oneOverLog2FarDepthFromNearPlusOne;
+  values[95] = state.frameState.useLogDepth ? 1.0 : 0.0;
+
+  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
+  context.destroyAfterFrame(buffer);
+  return [
+    context.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: buffer._getBuffer() } },
+        {
+          binding: 1,
+          resource: (clipping?.texture ?? context.defaultTexture).view,
+        },
+      ],
+    }),
+  ];
+}
+
+const shaderSource = `${clippingPlanesShader}\n${weightedTranslucency}\n${pointCloudShader}`;
+
+function createResources(pointCloud, context) {
+  const coordinates = unpackPointCoordinates(pointCloud);
+  pointCloud._coordinates = coordinates;
+  pointCloud._styledPoints = new Float32Array(
+    pointCloud._pointsLength * styleComponents,
+  );
+  const coordinateBuffer = Buffer.createVertexBuffer({
+    context,
+    typedArray: coordinates,
     usage: BufferUsage.STATIC_DRAW,
   });
-  pointCloud._geometryByteLength += positionsVertexBuffer.sizeInBytes;
-
-  let colorsVertexBuffer;
-  if (hasColors) {
-    colorsVertexBuffer = Buffer.createVertexBuffer({
-      context: context,
-      typedArray: colors.typedArray,
-      usage: BufferUsage.STATIC_DRAW,
-    });
-    pointCloud._geometryByteLength += colorsVertexBuffer.sizeInBytes;
-  }
-
-  let normalsVertexBuffer;
-  if (hasNormals) {
-    normalsVertexBuffer = Buffer.createVertexBuffer({
-      context: context,
-      typedArray: normals.typedArray,
-      usage: BufferUsage.STATIC_DRAW,
-    });
-    pointCloud._geometryByteLength += normalsVertexBuffer.sizeInBytes;
-  }
-
-  let batchIdsVertexBuffer;
-  if (hasBatchIds) {
-    batchIds.typedArray = prepareVertexAttribute(
-      batchIds.typedArray,
-      "batchIds",
-    );
-    batchIdsVertexBuffer = Buffer.createVertexBuffer({
-      context: context,
-      typedArray: batchIds.typedArray,
-      usage: BufferUsage.STATIC_DRAW,
-    });
-    pointCloud._geometryByteLength += batchIdsVertexBuffer.sizeInBytes;
-  }
-
-  let attributes = [];
-
-  if (isQuantized) {
-    componentDatatype = ComponentDatatype.UNSIGNED_SHORT;
-  } else if (isQuantizedDraco) {
-    componentDatatype =
-      quantizedRange <= 255
-        ? ComponentDatatype.UNSIGNED_BYTE
-        : ComponentDatatype.UNSIGNED_SHORT;
-  } else {
-    componentDatatype = ComponentDatatype.FLOAT;
-  }
-
-  attributes.push({
-    index: positionLocation,
-    vertexBuffer: positionsVertexBuffer,
-    componentsPerAttribute: 3,
-    componentDatatype: componentDatatype,
-    normalize: false,
-    offsetInBytes: 0,
-    strideInBytes: 0,
+  const styleBuffer = Buffer.createVertexBuffer({
+    context,
+    sizeInBytes:
+      Math.max(1, pointCloud._pointsLength) *
+      styleComponents *
+      Float32Array.BYTES_PER_ELEMENT,
+    usage: BufferUsage.DYNAMIC_DRAW,
   });
+  pointCloud._styleBuffer = styleBuffer;
+  pointCloud._geometryByteLength =
+    coordinateBuffer.sizeInBytes + styleBuffer.sizeInBytes;
 
-  if (pointCloud._cull) {
-    if (isQuantized || isQuantizedDraco) {
-      pointCloud._boundingSphere = BoundingSphere.fromCornerPoints(
-        Cartesian3.ZERO,
-        pointCloud._quantizedVolumeScale,
-      );
-    } else {
-      pointCloud._boundingSphere =
-        computeApproximateBoundingSphereFromPositions(positions.typedArray);
-    }
-  }
-
-  if (hasColors) {
-    if (isRGB565) {
-      attributes.push({
-        index: colorLocation,
-        vertexBuffer: colorsVertexBuffer,
-        componentsPerAttribute: 1,
-        componentDatatype: ComponentDatatype.UNSIGNED_SHORT,
-        normalize: false,
-        offsetInBytes: 0,
-        strideInBytes: 0,
-      });
-    } else {
-      const colorComponentsPerAttribute = isTranslucent ? 4 : 3;
-      attributes.push({
-        index: colorLocation,
-        vertexBuffer: colorsVertexBuffer,
-        componentsPerAttribute: colorComponentsPerAttribute,
-        componentDatatype: ComponentDatatype.UNSIGNED_BYTE,
-        normalize: true,
-        offsetInBytes: 0,
-        strideInBytes: 0,
-      });
-    }
-  }
-
-  if (hasNormals) {
-    if (isOctEncoded16P) {
-      componentsPerAttribute = 2;
-      componentDatatype = ComponentDatatype.UNSIGNED_BYTE;
-    } else if (isOctEncodedDraco) {
-      componentsPerAttribute = 2;
-      componentDatatype =
-        octEncodedRange <= 255
-          ? ComponentDatatype.UNSIGNED_BYTE
-          : ComponentDatatype.UNSIGNED_SHORT;
-    } else {
-      componentsPerAttribute = 3;
-      componentDatatype = ComponentDatatype.FLOAT;
-    }
-    attributes.push({
-      index: normalLocation,
-      vertexBuffer: normalsVertexBuffer,
-      componentsPerAttribute: componentsPerAttribute,
-      componentDatatype: componentDatatype,
-      normalize: false,
-      offsetInBytes: 0,
-      strideInBytes: 0,
-    });
-  }
-
-  if (hasBatchIds) {
-    attributes.push({
-      index: batchIdLocation,
-      vertexBuffer: batchIdsVertexBuffer,
-      componentsPerAttribute: 1,
-      componentDatatype: ComponentDatatype.fromTypedArray(batchIds.typedArray),
-      normalize: false,
-      offsetInBytes: 0,
-      strideInBytes: 0,
-    });
-  }
-
-  if (hasStyleableProperties) {
-    attributes = attributes.concat(styleableVertexAttributes);
+  if (pointCloud._pointsLength === 0) {
+    pointCloud._boundingSphere = new BoundingSphere();
+  } else if (pointCloud._cull) {
+    pointCloud._boundingSphere =
+      pointCloud._isQuantized || pointCloud._isQuantizedDraco
+        ? BoundingSphere.fromCornerPoints(
+            Cartesian3.ZERO,
+            pointCloud._quantizedVolumeScale,
+          )
+        : computeApproximateBoundingSphereFromPositions(
+            pointCloud._parsedContent.positions.typedArray,
+          );
   }
 
   const vertexArray = new VertexArray({
-    context: context,
-    attributes: attributes,
+    context,
+    attributes: [
+      {
+        index: 0,
+        vertexBuffer: coordinateBuffer,
+        componentsPerAttribute: 3,
+        strideInBytes: coordinateComponents * 4,
+        instanceDivisor: 1,
+      },
+      {
+        index: 1,
+        vertexBuffer: coordinateBuffer,
+        componentsPerAttribute: 3,
+        offsetInBytes: 12,
+        strideInBytes: coordinateComponents * 4,
+        instanceDivisor: 1,
+      },
+      {
+        index: 2,
+        vertexBuffer: styleBuffer,
+        componentsPerAttribute: 4,
+        strideInBytes: styleComponents * 4,
+        instanceDivisor: 1,
+      },
+      {
+        index: 3,
+        vertexBuffer: styleBuffer,
+        componentsPerAttribute: 1,
+        offsetInBytes: 16,
+        strideInBytes: styleComponents * 4,
+        instanceDivisor: 1,
+      },
+    ],
   });
 
-  const opaqueRenderState = {
-    depthTest: {
-      enabled: true,
-    },
-  };
-
-  const translucentRenderState = {
-    depthTest: {
-      enabled: true,
-    },
+  const opaque = { depthTest: { enabled: true } };
+  const translucent = {
+    depthTest: { enabled: true },
     depthMask: false,
     blending: BlendingState.ALPHA_BLEND,
   };
-
   if (pointCloud._opaquePass === Pass.CESIUM_3D_TILE) {
-    opaqueRenderState.stencilTest = StencilConstants.setCesium3DTileBit();
-    opaqueRenderState.stencilMask = StencilConstants.CESIUM_3D_TILE_MASK;
-    translucentRenderState.stencilTest = StencilConstants.setCesium3DTileBit();
-    translucentRenderState.stencilMask = StencilConstants.CESIUM_3D_TILE_MASK;
+    opaque.stencilTest = translucent.stencilTest =
+      StencilConstants.setCesium3DTileBit();
+    opaque.stencilMask = translucent.stencilMask =
+      StencilConstants.CESIUM_3D_TILE_MASK;
   }
+  pointCloud._opaqueRenderState = RenderState.fromCache(opaque);
+  pointCloud._translucentRenderState = RenderState.fromCache(translucent);
 
-  pointCloud._opaqueRenderState = RenderState.fromCache(opaqueRenderState);
-  pointCloud._translucentRenderState = RenderState.fromCache(
-    translucentRenderState,
-  );
-
+  const shaderProgram = ShaderProgram.fromCache({
+    context,
+    vertexShaderSource: shaderSource,
+    fragmentShaderSource: shaderSource,
+    vertexShaderEntryPoint: "vertex",
+    fragmentShaderEntryPoint: "fragment",
+    pickFragmentEntryPoint: "pick",
+    oitFragmentEntryPoint: "oit",
+    pointCloudQuads: true,
+    supportsShadows: true,
+    pointShadowCasterSource: `
+      @fragment fn castPointShadow(input: PointFragment) -> @location(0) vec4f {
+        _ = checkVisibility(input);
+        return encodePointShadow(input.positionEC);
+      }`,
+    shadowReceiverSource: `
+      fn shadowedPoint(input: PointFragment) -> PointOutput {
+        let output = shadePoint(input);
+        let visibility = shadowMultiplier(input.positionEC, normalize(input.normalEC));
+        return PointOutput(vec4f(output.color.rgb * visibility, output.color.a), output.depth);
+      }
+      @fragment fn receiveShadow(input: PointFragment) -> PointOutput {
+        return shadowedPoint(input);
+      }
+      @fragment fn receiveShadowOit(input: PointFragment) -> TranslucencyOutput {
+        let output = shadowedPoint(input);
+        return encodeTranslucency(output.color, output.depth, input.position.z);
+      }`,
+    getBindGroups: bindPointCloud,
+    bindingKey: "timeDynamicPointCloud",
+  });
   pointCloud._drawCommand = new DrawCommand({
     boundingVolume: new BoundingSphere(),
     cull: pointCloud._cull,
     modelMatrix: new Matrix4(),
-    primitiveType: PrimitiveType.POINTS,
-    vertexArray: vertexArray,
-    count: pointsLength,
-    shaderProgram: undefined, // Updated in createShaders
-    uniformMap: undefined, // Updated in createShaders
-    renderState: isTranslucent
-      ? pointCloud._translucentRenderState
-      : pointCloud._opaqueRenderState,
-    pass: isTranslucent ? Pass.TRANSLUCENT : pointCloud._opaquePass,
+    primitiveType: PrimitiveType.TRIANGLES,
+    vertexArray,
+    count: pointCloud._pointsLength === 0 ? 0 : 6,
+    instanceCount: pointCloud._pointsLength,
+    shaderProgram,
     owner: pointCloud,
-    castShadows: false,
-    receiveShadows: false,
-    pickId: pointCloud._pickIdLoaded(),
+    pickId: pointCloud._pickId,
   });
-}
-
-function createUniformMap(pointCloud, frameState) {
-  const context = frameState.context;
-  const isQuantized = pointCloud._isQuantized;
-  const isQuantizedDraco = pointCloud._isQuantizedDraco;
-  const isOctEncodedDraco = pointCloud._isOctEncodedDraco;
-
-  let uniformMap = {
-    u_pointSizeAndTimeAndGeometricErrorAndDepthMultiplier: function () {
-      const scratch =
-        scratchPointSizeAndTimeAndGeometricErrorAndDepthMultiplier;
-      scratch.x = pointCloud._attenuation
-        ? pointCloud.maximumAttenuation
-        : pointCloud._pointSize;
-      scratch.x *= frameState.pixelRatio;
-
-      scratch.y = pointCloud.time;
-
-      if (pointCloud._attenuation) {
-        const frustum = frameState.camera.frustum;
-        let depthMultiplier;
-        // Attenuation is maximumAttenuation in 2D/ortho
-        if (
-          frameState.mode === SceneMode.SCENE2D ||
-          frustum instanceof OrthographicFrustum
-        ) {
-          depthMultiplier = Number.POSITIVE_INFINITY;
-        } else {
-          depthMultiplier =
-            context.drawingBufferHeight /
-            frameState.camera.frustum.sseDenominator;
-        }
-
-        scratch.z = pointCloud.geometricError * pointCloud.geometricErrorScale;
-        scratch.w = depthMultiplier;
-      }
-
-      return scratch;
-    },
-    u_highlightColor: function () {
-      return pointCloud._highlightColor;
-    },
-    u_constantColor: function () {
-      return pointCloud._constantColor;
-    },
-    u_clippingPlanes: function () {
-      const clippingPlanes = pointCloud.clippingPlanes;
-      const isClipped = pointCloud.isClipped;
-      return isClipped ? clippingPlanes.texture : context.defaultTexture;
-    },
-    u_clippingPlanesEdgeStyle: function () {
-      const clippingPlanes = pointCloud.clippingPlanes;
-      if (!defined(clippingPlanes)) {
-        return Color.TRANSPARENT;
-      }
-
-      const style = Color.clone(clippingPlanes.edgeColor, scratchColor);
-      style.alpha = clippingPlanes.edgeWidth;
-      return style;
-    },
-    u_clippingPlanesMatrix: function () {
-      const clippingPlanes = pointCloud.clippingPlanes;
-      if (!defined(clippingPlanes)) {
-        return Matrix4.IDENTITY;
-      }
-
-      const clippingPlanesOriginMatrix =
-        pointCloud.clippingPlanesOriginMatrix ?? pointCloud._modelMatrix;
-      Matrix4.multiply(
-        context.uniformState.view3D,
-        clippingPlanesOriginMatrix,
-        scratchClippingPlanesMatrix,
-      );
-      const transform = Matrix4.multiply(
-        scratchClippingPlanesMatrix,
-        clippingPlanes.modelMatrix,
-        scratchClippingPlanesMatrix,
-      );
-
-      return Matrix4.inverseTranspose(
-        transform,
-        scratchInverseTransposeClippingPlanesMatrix,
-      );
-    },
-  };
-
-  Splitter.addUniforms(pointCloud, uniformMap);
-
-  if (isQuantized || isQuantizedDraco || isOctEncodedDraco) {
-    uniformMap = combine(uniformMap, {
-      u_quantizedVolumeScaleAndOctEncodedRange: function () {
-        const scratch = scratchQuantizedVolumeScaleAndOctEncodedRange;
-        if (defined(pointCloud._quantizedVolumeScale)) {
-          const scale = Cartesian3.clone(
-            pointCloud._quantizedVolumeScale,
-            scratch,
-          );
-          Cartesian3.divideByScalar(scale, pointCloud._quantizedRange, scratch);
-        }
-        scratch.w = pointCloud._octEncodedRange;
-        return scratch;
-      },
-    });
-  }
-
-  if (defined(pointCloud._uniformMapLoaded)) {
-    uniformMap = pointCloud._uniformMapLoaded(uniformMap);
-  }
-
-  pointCloud._drawCommand.uniformMap = uniformMap;
-}
-
-function getStyleablePropertyIds(source, propertyIds) {
-  // Get all the property IDs used by this style
-  const regex = /czm_3dtiles_property_(\d+)/g;
-  let matches = regex.exec(source);
-  while (matches !== null) {
-    const id = parseInt(matches[1]);
-    if (propertyIds.indexOf(id) === -1) {
-      propertyIds.push(id);
-    }
-    matches = regex.exec(source);
-  }
-}
-
-function getBuiltinPropertyNames(source, propertyNames) {
-  // Get all the builtin property names used by this style, ignoring the function signature
-  source = source.slice(source.indexOf("\n"));
-  const regex = /czm_3dtiles_builtin_property_(\w+)/g;
-  let matches = regex.exec(source);
-  while (matches !== null) {
-    const name = matches[1];
-    if (propertyNames.indexOf(name) === -1) {
-      propertyNames.push(name);
-    }
-    matches = regex.exec(source);
-  }
-}
-
-function getVertexAttribute(vertexArray, index) {
-  const numberOfAttributes = vertexArray.numberOfAttributes;
-  for (let i = 0; i < numberOfAttributes; ++i) {
-    const attribute = vertexArray.getAttribute(i);
-    if (attribute.index === index) {
-      return attribute;
-    }
-  }
-}
-
-const builtinVariableSubstitutionMap = {
-  POSITION: "czm_3dtiles_builtin_property_POSITION",
-  POSITION_ABSOLUTE: "czm_3dtiles_builtin_property_POSITION_ABSOLUTE",
-  COLOR: "czm_3dtiles_builtin_property_COLOR",
-  NORMAL: "czm_3dtiles_builtin_property_NORMAL",
-};
-
-function createShaders(pointCloud, frameState, style) {
-  let i;
-  let name;
-  let attribute;
-
-  const context = frameState.context;
-  const hasStyle = defined(style);
-  const isQuantized = pointCloud._isQuantized;
-  const isQuantizedDraco = pointCloud._isQuantizedDraco;
-  const isOctEncoded16P = pointCloud._isOctEncoded16P;
-  const isOctEncodedDraco = pointCloud._isOctEncodedDraco;
-  const isRGB565 = pointCloud._isRGB565;
-  const isTranslucent = pointCloud._isTranslucent;
-  const hasColors = pointCloud._hasColors;
-  const hasNormals = pointCloud._hasNormals;
-  const hasBatchIds = pointCloud._hasBatchIds;
-  const backFaceCulling = pointCloud._backFaceCulling;
-  const normalShading = pointCloud._normalShading;
-  const vertexArray = pointCloud._drawCommand.vertexArray;
-  const clippingPlanes = pointCloud.clippingPlanes;
-  const attenuation = pointCloud._attenuation;
-
-  let colorStyleFunction;
-  let showStyleFunction;
-  let pointSizeStyleFunction;
-  let styleTranslucent = isTranslucent;
-
-  const variableSubstitutionMap = clone(builtinVariableSubstitutionMap);
-  const propertyIdToAttributeMap = {};
-  const styleableShaderAttributes = pointCloud._styleableShaderAttributes;
-  for (name in styleableShaderAttributes) {
-    if (styleableShaderAttributes.hasOwnProperty(name)) {
-      attribute = styleableShaderAttributes[name];
-      variableSubstitutionMap[name] =
-        `czm_3dtiles_property_${attribute.location}`;
-      propertyIdToAttributeMap[attribute.location] = attribute;
-    }
-  }
-
-  if (hasStyle) {
-    const shaderState = {
-      translucent: false,
-    };
-    const parameterList =
-      "(" +
-      "vec3 czm_3dtiles_builtin_property_POSITION, " +
-      "vec3 czm_3dtiles_builtin_property_POSITION_ABSOLUTE, " +
-      "vec4 czm_3dtiles_builtin_property_COLOR, " +
-      "vec3 czm_3dtiles_builtin_property_NORMAL" +
-      ")";
-    colorStyleFunction = style.getColorShaderFunction(
-      `getColorFromStyle${parameterList}`,
-      variableSubstitutionMap,
-      shaderState,
-    );
-    showStyleFunction = style.getShowShaderFunction(
-      `getShowFromStyle${parameterList}`,
-      variableSubstitutionMap,
-      shaderState,
-    );
-    pointSizeStyleFunction = style.getPointSizeShaderFunction(
-      `getPointSizeFromStyle${parameterList}`,
-      variableSubstitutionMap,
-      shaderState,
-    );
-    if (defined(colorStyleFunction) && shaderState.translucent) {
-      styleTranslucent = true;
-    }
-  }
-
-  pointCloud._styleTranslucent = styleTranslucent;
-
-  const hasColorStyle = defined(colorStyleFunction);
-  const hasShowStyle = defined(showStyleFunction);
-  const hasPointSizeStyle = defined(pointSizeStyleFunction);
-  const hasClippedContent = pointCloud.isClipped;
-
-  // Get the properties in use by the style
-  const styleablePropertyIds = [];
-  const builtinPropertyNames = [];
-
-  if (hasColorStyle) {
-    getStyleablePropertyIds(colorStyleFunction, styleablePropertyIds);
-    getBuiltinPropertyNames(colorStyleFunction, builtinPropertyNames);
-  }
-  if (hasShowStyle) {
-    getStyleablePropertyIds(showStyleFunction, styleablePropertyIds);
-    getBuiltinPropertyNames(showStyleFunction, builtinPropertyNames);
-  }
-  if (hasPointSizeStyle) {
-    getStyleablePropertyIds(pointSizeStyleFunction, styleablePropertyIds);
-    getBuiltinPropertyNames(pointSizeStyleFunction, builtinPropertyNames);
-  }
-
-  const usesColorSemantic = builtinPropertyNames.indexOf("COLOR") >= 0;
-  const usesNormalSemantic = builtinPropertyNames.indexOf("NORMAL") >= 0;
-
-  if (usesNormalSemantic && !hasNormals) {
-    throw new RuntimeError(
-      "Style references the NORMAL semantic but the point cloud does not have normals",
-    );
-  }
-
-  // Disable vertex attributes that aren't used in the style, enable attributes that are
-  for (name in styleableShaderAttributes) {
-    if (styleableShaderAttributes.hasOwnProperty(name)) {
-      attribute = styleableShaderAttributes[name];
-      const enabled = styleablePropertyIds.indexOf(attribute.location) >= 0;
-      const vertexAttribute = getVertexAttribute(
-        vertexArray,
-        attribute.location,
-      );
-      vertexAttribute.enabled = enabled;
-    }
-  }
-
-  const usesColors = hasColors && (!hasColorStyle || usesColorSemantic);
-  if (hasColors) {
-    // Disable the color vertex attribute if the color style does not reference the color semantic
-    const colorVertexAttribute = getVertexAttribute(vertexArray, colorLocation);
-    colorVertexAttribute.enabled = usesColors;
-  }
-
-  const usesNormals =
-    hasNormals && (normalShading || backFaceCulling || usesNormalSemantic);
-  if (hasNormals) {
-    // Disable the normal vertex attribute if normals are not used
-    const normalVertexAttribute = getVertexAttribute(
-      vertexArray,
-      normalLocation,
-    );
-    normalVertexAttribute.enabled = usesNormals;
-  }
-
-  const attributeLocations = {
-    a_position: positionLocation,
-  };
-  if (usesColors) {
-    attributeLocations.a_color = colorLocation;
-  }
-  if (usesNormals) {
-    attributeLocations.a_normal = normalLocation;
-  }
-  if (hasBatchIds) {
-    attributeLocations.a_batchId = batchIdLocation;
-  }
-
-  let attributeDeclarations = "";
-
-  const length = styleablePropertyIds.length;
-  for (i = 0; i < length; ++i) {
-    const propertyId = styleablePropertyIds[i];
-    attribute = propertyIdToAttributeMap[propertyId];
-    const componentCount = attribute.componentCount;
-    const attributeName = `czm_3dtiles_property_${propertyId}`;
-    let attributeType;
-    if (componentCount === 1) {
-      attributeType = "float";
-    } else {
-      attributeType = `vec${componentCount}`;
-    }
-
-    attributeDeclarations += `in ${attributeType} ${attributeName}; \n`;
-    attributeLocations[attributeName] = attribute.location;
-  }
-
-  createUniformMap(pointCloud, frameState);
-
-  let vs =
-    "in vec3 a_position; \n" +
-    "out vec4 v_color; \n" +
-    "uniform vec4 u_pointSizeAndTimeAndGeometricErrorAndDepthMultiplier; \n" +
-    "uniform vec4 u_constantColor; \n" +
-    "uniform vec4 u_highlightColor; \n";
-
-  // The time variable is named differently for compatibility with custom
-  // shaders in Model.
-  vs += "float u_pointSize; \n" + "float tiles3d_tileset_time; \n";
-
-  if (attenuation) {
-    vs += "float u_geometricError; \n" + "float u_depthMultiplier; \n";
-  }
-
-  vs += attributeDeclarations;
-
-  if (usesColors) {
-    if (isTranslucent) {
-      vs += "in vec4 a_color; \n";
-    } else if (isRGB565) {
-      vs +=
-        "in float a_color; \n" +
-        "const float SHIFT_RIGHT_11 = 1.0 / 2048.0; \n" +
-        "const float SHIFT_RIGHT_5 = 1.0 / 32.0; \n" +
-        "const float SHIFT_LEFT_11 = 2048.0; \n" +
-        "const float SHIFT_LEFT_5 = 32.0; \n" +
-        "const float NORMALIZE_6 = 1.0 / 64.0; \n" +
-        "const float NORMALIZE_5 = 1.0 / 32.0; \n";
-    } else {
-      vs += "in vec3 a_color; \n";
-    }
-  }
-  if (usesNormals) {
-    if (isOctEncoded16P || isOctEncodedDraco) {
-      vs += "in vec2 a_normal; \n";
-    } else {
-      vs += "in vec3 a_normal; \n";
-    }
-  }
-
-  if (hasBatchIds) {
-    vs += "in float a_batchId; \n";
-  }
-
-  if (isQuantized || isQuantizedDraco || isOctEncodedDraco) {
-    vs += "uniform vec4 u_quantizedVolumeScaleAndOctEncodedRange; \n";
-  }
-
-  if (hasColorStyle) {
-    vs += colorStyleFunction;
-  }
-
-  if (hasShowStyle) {
-    vs += showStyleFunction;
-  }
-
-  if (hasPointSizeStyle) {
-    vs += pointSizeStyleFunction;
-  }
-
-  vs +=
-    "void main() \n" +
-    "{ \n" +
-    "    u_pointSize = u_pointSizeAndTimeAndGeometricErrorAndDepthMultiplier.x; \n" +
-    "    tiles3d_tileset_time = u_pointSizeAndTimeAndGeometricErrorAndDepthMultiplier.y; \n";
-
-  if (attenuation) {
-    vs +=
-      "    u_geometricError = u_pointSizeAndTimeAndGeometricErrorAndDepthMultiplier.z; \n" +
-      "    u_depthMultiplier = u_pointSizeAndTimeAndGeometricErrorAndDepthMultiplier.w; \n";
-  }
-
-  if (usesColors) {
-    if (isTranslucent) {
-      vs += "    vec4 color = a_color; \n";
-    } else if (isRGB565) {
-      vs +=
-        "    float compressed = a_color; \n" +
-        "    float r = floor(compressed * SHIFT_RIGHT_11); \n" +
-        "    compressed -= r * SHIFT_LEFT_11; \n" +
-        "    float g = floor(compressed * SHIFT_RIGHT_5); \n" +
-        "    compressed -= g * SHIFT_LEFT_5; \n" +
-        "    float b = compressed; \n" +
-        "    vec3 rgb = vec3(r * NORMALIZE_5, g * NORMALIZE_6, b * NORMALIZE_5); \n" +
-        "    vec4 color = vec4(rgb, 1.0); \n";
-    } else {
-      vs += "    vec4 color = vec4(a_color, 1.0); \n";
-    }
-  } else {
-    vs += "    vec4 color = u_constantColor; \n";
-  }
-
-  if (isQuantized || isQuantizedDraco) {
-    vs +=
-      "    vec3 position = a_position * u_quantizedVolumeScaleAndOctEncodedRange.xyz; \n";
-  } else {
-    vs += "    vec3 position = a_position; \n";
-  }
-  vs +=
-    "    vec3 position_absolute = vec3(czm_model * vec4(position, 1.0)); \n";
-
-  if (usesNormals) {
-    if (isOctEncoded16P) {
-      vs += "    vec3 normal = czm_octDecode(a_normal); \n";
-    } else if (isOctEncodedDraco) {
-      // Draco oct-encoding decodes to zxy order
-      vs +=
-        "    vec3 normal = czm_octDecode(a_normal, u_quantizedVolumeScaleAndOctEncodedRange.w).zxy; \n";
-    } else {
-      vs += "    vec3 normal = a_normal; \n";
-    }
-    vs += "    vec3 normalEC = czm_normal * normal; \n";
-  } else {
-    vs += "    vec3 normal = vec3(1.0); \n";
-  }
-
-  if (hasColorStyle) {
-    vs +=
-      "    color = getColorFromStyle(position, position_absolute, color, normal); \n";
-  }
-
-  if (hasShowStyle) {
-    vs +=
-      "    float show = float(getShowFromStyle(position, position_absolute, color, normal)); \n";
-  }
-
-  if (hasPointSizeStyle) {
-    vs +=
-      "    gl_PointSize = getPointSizeFromStyle(position, position_absolute, color, normal) * czm_pixelRatio; \n";
-  } else if (attenuation) {
-    vs +=
-      "    vec4 positionEC = czm_modelView * vec4(position, 1.0); \n" +
-      "    float depth = -positionEC.z; \n" +
-      // compute SSE for this point
-      "    gl_PointSize = min((u_geometricError / depth) * u_depthMultiplier, u_pointSize); \n";
-  } else {
-    vs += "    gl_PointSize = u_pointSize; \n";
-  }
-
-  vs += "    color = color * u_highlightColor; \n";
-
-  if (usesNormals && normalShading) {
-    vs +=
-      "    float diffuseStrength = czm_getLambertDiffuse(czm_lightDirectionEC, normalEC); \n" +
-      "    diffuseStrength = max(diffuseStrength, 0.4); \n" + // Apply some ambient lighting
-      "    color.xyz *= diffuseStrength * czm_lightColor; \n";
-  }
-
-  vs +=
-    "    v_color = color; \n" +
-    "    gl_Position = czm_modelViewProjection * vec4(position, 1.0); \n";
-
-  if (usesNormals && backFaceCulling) {
-    vs +=
-      "    float visible = step(-normalEC.z, 0.0); \n" +
-      "    gl_Position *= visible; \n" +
-      "    gl_PointSize *= visible; \n";
-  }
-
-  if (hasShowStyle) {
-    vs +=
-      "    gl_Position.w *= float(show); \n" +
-      "    gl_PointSize *= float(show); \n";
-  }
-
-  vs += "} \n";
-
-  let fs = "in vec4 v_color; \n";
-
-  if (hasClippedContent) {
-    fs +=
-      "uniform highp sampler2D u_clippingPlanes; \n" +
-      "uniform mat4 u_clippingPlanesMatrix; \n" +
-      "uniform vec4 u_clippingPlanesEdgeStyle; \n";
-    fs += "\n";
-    fs += getClippingFunction(clippingPlanes, context);
-    fs += "\n";
-  }
-
-  fs +=
-    "void main() \n" +
-    "{ \n" +
-    "    out_FragColor = czm_gammaCorrect(v_color); \n";
-
-  if (hasClippedContent) {
-    fs += getClipAndStyleCode(
-      "u_clippingPlanes",
-      "u_clippingPlanesMatrix",
-      "u_clippingPlanesEdgeStyle",
-    );
-  }
-
-  fs += "} \n";
-
-  if (pointCloud.splitDirection !== SplitDirection.NONE) {
-    fs = Splitter.modifyFragmentShader(fs);
-  }
-
-  if (defined(pointCloud._vertexShaderLoaded)) {
-    vs = pointCloud._vertexShaderLoaded(vs);
-  }
-
-  if (defined(pointCloud._fragmentShaderLoaded)) {
-    fs = pointCloud._fragmentShaderLoaded(fs);
-  }
-
-  const drawCommand = pointCloud._drawCommand;
-  if (defined(drawCommand.shaderProgram)) {
-    // Destroy the old shader
-    drawCommand.shaderProgram.destroy();
-  }
-  drawCommand.shaderProgram = ShaderProgram.fromCache({
-    context: context,
-    vertexShaderSource: vs,
-    fragmentShaderSource: fs,
-    attributeLocations: attributeLocations,
-  });
-
-  try {
-    // Check if the shader compiles correctly. If not there is likely a syntax error with the style.
-    drawCommand.shaderProgram._bind();
-  } catch (error) {
-    // Rephrase the error.
-    throw new RuntimeError(
-      "Error generating style shader: this may be caused by a type mismatch, index out-of-bounds, or other syntax error.",
-    );
-  }
 }
 
 function decodeDraco(pointCloud, context) {
@@ -1286,7 +787,7 @@ PointCloud.prototype.update = function (frameState) {
     return;
   }
 
-  let shadersDirty = false;
+  let styleDirty = this.styleDirty;
   let modelMatrixDirty = !Matrix4.equals(this._modelMatrix, this.modelMatrix);
 
   if (this._mode !== frameState.mode) {
@@ -1295,11 +796,9 @@ PointCloud.prototype.update = function (frameState) {
   }
 
   if (!defined(this._drawCommand)) {
-    createResources(this, frameState);
+    createResources(this, context);
     modelMatrixDirty = true;
-    shadersDirty = true;
-    this._ready = true;
-    this._parsedContent = undefined; // Unload
+    styleDirty = true;
   }
 
   if (modelMatrixDirty) {
@@ -1341,50 +840,30 @@ PointCloud.prototype.update = function (frameState) {
     }
   }
 
-  if (this.clippingPlanesDirty) {
-    this.clippingPlanesDirty = false;
-    shadersDirty = true;
-  }
-
-  if (this._attenuation !== this.attenuation) {
-    this._attenuation = this.attenuation;
-    shadersDirty = true;
-  }
-
-  if (this.backFaceCulling !== this._backFaceCulling) {
-    this._backFaceCulling = this.backFaceCulling;
-    shadersDirty = true;
-  }
-
-  if (this.normalShading !== this._normalShading) {
-    this._normalShading = this.normalShading;
-    shadersDirty = true;
-  }
-
-  if (this._style !== this.style || this.styleDirty) {
+  styleDirty ||= this._style !== this.style;
+  if (styleDirty) {
     this._style = this.style;
+    this._styleUsesTime = JSON.stringify(this.style?.style ?? {}).includes(
+      "tiles3d_tileset_time",
+    );
+  }
+  if (
+    styleDirty ||
+    this._styleTime === undefined ||
+    (this._styleUsesTime && this._styleTime !== this.time) ||
+    (modelMatrixDirty && this._style !== undefined)
+  ) {
+    updatePointStyle(this);
     this.styleDirty = false;
-    shadersDirty = true;
   }
-
-  const splittingEnabled = this.splitDirection !== SplitDirection.NONE;
-  if (this._splittingEnabled !== splittingEnabled) {
-    this._splittingEnabled = splittingEnabled;
-    shadersDirty = true;
-  }
-
-  if (shadersDirty) {
-    createShaders(this, frameState, this._style);
-  }
+  this._ready = true;
 
   this._drawCommand.castShadows = ShadowMode.castShadows(this.shadows);
   this._drawCommand.receiveShadows = ShadowMode.receiveShadows(this.shadows);
 
   // Update the render state
   const isTranslucent =
-    this._highlightColor.alpha < 1.0 ||
-    this._constantColor.alpha < 1.0 ||
-    this._styleTranslucent;
+    this._highlightColor.alpha < 1.0 || this._styleTranslucent;
   this._drawCommand.renderState = isTranslucent
     ? this._translucentRenderState
     : this._opaqueRenderState;
@@ -1393,7 +872,7 @@ PointCloud.prototype.update = function (frameState) {
   const commandList = frameState.commandList;
 
   const passes = frameState.passes;
-  if (passes.render || passes.pick) {
+  if (this._pointsLength > 0 && (passes.render || passes.pick)) {
     commandList.push(this._drawCommand);
   }
 };

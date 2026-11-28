@@ -6,7 +6,9 @@ import {
 } from "@cesium/core";
 import { Cesium3DTileStyle, PointCloudEyeDomeLighting } from "../../index.js";
 import Cesium3DTilesTester from "../../../../Specs/Cesium3DTilesTester.js";
-import createScene from "../../../../Specs/createScene.js";
+import createCanvas from "../../../../Specs/createCanvas.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import { readWebGPUScenePixels } from "../../../../Specs/webgpu.js";
 
 describe(
   "Scene/PointCloudEyeDomeLighting",
@@ -24,12 +26,12 @@ describe(
       scene.camera.lookAt(center, new HeadingPitchRange(0.0, -1.57, 5.0));
     }
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene({ canvas: createCanvas(64, 64) });
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     beforeEach(function () {
@@ -52,16 +54,28 @@ describe(
       }
 
       return Cesium3DTilesTester.loadTileset(scene, pointCloudNoColorUrl).then(
-        function (tileset) {
+        async function (tileset) {
           tileset.pointCloudShading.eyeDomeLighting = true;
 
-          scene.renderForSpecs();
+          expect(PointCloudEyeDomeLighting.isSupported(scene.context)).toBe(
+            true,
+          );
+          const original = await readWebGPUScenePixels(scene);
           const originalLength = scene.frameState.commandList.length;
 
           tileset.pointCloudShading.attenuation = true;
-          scene.renderForSpecs();
+          const shaded = await readWebGPUScenePixels(scene);
           const newLength = scene.frameState.commandList.length;
           expect(newLength).toEqual(originalLength + 2);
+          const countVisible = (pixels) => {
+            let count = 0;
+            for (let i = 0; i < pixels.length; i += 4) {
+              count += Number(pixels[i] > 0);
+            }
+            return count;
+          };
+          expect(countVisible(original)).toBeGreaterThan(0);
+          expect(countVisible(shaded)).toBeGreaterThan(countVisible(original));
         },
       );
     });
@@ -72,14 +86,14 @@ describe(
       }
 
       return Cesium3DTilesTester.loadTileset(scene, pointCloudNoColorUrl).then(
-        function (tileset) {
+        async function (tileset) {
           tileset.pointCloudShading.eyeDomeLighting = true;
 
-          scene.pickForSpecs();
+          await scene.pickForSpecs();
           const originalLength = scene.frameState.commandList.length;
 
           tileset.pointCloudShading.attenuation = true;
-          scene.pickForSpecs();
+          await scene.pickForSpecs();
           const newLength = scene.frameState.commandList.length;
           expect(newLength).toEqual(originalLength);
         },

@@ -254,8 +254,11 @@ let currentShow;
 let attributes;
 
 const handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-handler.setInputAction(function (movement) {
-  const pickedObject = scene.pick(movement.endPosition);
+handler.setInputAction(async function (movement) {
+  const pickedObject =
+    /** @type {{id?: string, primitive?: Cesium.Primitive | Cesium.GroundPrimitive | Cesium.ClassificationPrimitive} | undefined} */ (
+      await scene.pick(movement.endPosition)
+    );
   if (Cesium.defined(pickedObject) && Cesium.defined(pickedObject.id)) {
     if (pickedObject.id === currentObjectId) {
       return;

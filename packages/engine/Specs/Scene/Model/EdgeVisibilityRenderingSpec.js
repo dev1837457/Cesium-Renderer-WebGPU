@@ -1,11 +1,18 @@
 import {
   Cartesian3,
+  HeadingPitchRange,
   FixedFrameTransforms as Transforms,
   defined,
 } from "@cesium/core";
 import { EdgeDisplayMode, Model, Pass } from "../../../index.js";
 import createScene from "../../../../../Specs/createScene.js";
 import pollToPromise from "../../../../../Specs/pollToPromise.js";
+import {
+  readWebGPUPixels,
+  readWebGPUScenePixels,
+  renderWebGPUFrame,
+  withWebGPUCanvasSize,
+} from "../../../../../Specs/webgpu.js";
 
 describe("Scene/Model/EdgeVisibilityRendering", function () {
   let scene;
@@ -67,10 +74,6 @@ describe("Scene/Model/EdgeVisibilityRendering", function () {
   });
 
   it("builds edge geometry when edges become displayed and destroys it when hidden again", async function () {
-    if (!!window.webglStub) {
-      pending("Skipping test in WebGL stub environment");
-    }
-
     scene._enableEdgeVisibility = false;
     const model = await loadEdgeVisibilityModel();
     scene.renderForSpecs();
@@ -98,10 +101,6 @@ describe("Scene/Model/EdgeVisibilityRendering", function () {
   });
 
   it("builds edge geometry for snapping in SURFACES_ONLY without enabling scene edge visibility", async function () {
-    if (!!window.webglStub) {
-      pending("Skipping test in WebGL stub environment");
-    }
-
     scene._enableEdgeVisibility = false;
     const model = await loadEdgeVisibilityModel();
     scene.renderForSpecs();
@@ -142,11 +141,6 @@ describe("Scene/Model/EdgeVisibilityRendering", function () {
   });
 
   it("validates u_isEdgePass uniform and framebuffer attachments", async function () {
-    // Skip this test in WebGL stub environment
-    if (!!window.webglStub) {
-      pending("Skipping test in WebGL stub environment");
-    }
-
     const model = await loadEdgeVisibilityModel();
     model.edgeDisplayMode = EdgeDisplayMode.SURFACES_AND_EDGES;
 
@@ -198,129 +192,77 @@ describe("Scene/Model/EdgeVisibilityRendering", function () {
     }
   });
 
-  it("validates EdgeVisibility shader code and uniforms", async function () {
-    // Skip this test in WebGL stub environment
-    if (!!window.webglStub) {
-      pending("Skipping test in WebGL stub environment");
-    }
+  it("writes edge color, type, and depth to the same pixels", async function () {
+    await withWebGPUCanvasSize(scene, 96, 96, async () => {
+      const model = await loadEdgeVisibilityModel(
+        EdgeDisplayMode.SURFACES_AND_EDGES,
+      );
+      scene.camera.viewBoundingSphere(
+        model.boundingSphere,
+        new HeadingPitchRange(0.5, -0.65, 0),
+      );
+      await renderWebGPUFrame(scene);
 
-    const model = await loadEdgeVisibilityModel();
-    model.edgeDisplayMode = EdgeDisplayMode.SURFACES_AND_EDGES;
+      const { context } = scene;
+      const { framebuffer } = scene._view.edgeFramebuffer;
+      const readAttachment = (colorAttachment) =>
+        readWebGPUPixels(context, () => {}, { framebuffer, colorAttachment });
+      const colors = await readAttachment(0);
+      const types = await readAttachment(1);
+      const depths = await readAttachment(2);
+      const edgePixel = types.findIndex(
+        (value, index) => index % 4 === 0 && value > 0,
+      );
 
-    scene._enableEdgeVisibility = true;
-    scene.renderForSpecs();
-
-    const commands = scene.frameState.commandList;
-    let edgeCommand;
-
-    for (let i = 0; i < commands.length; i++) {
-      const command = commands[i];
-      if (command.pass === Pass.CESIUM_3D_TILE_EDGES) {
-        edgeCommand = command;
-        break;
-      }
-    }
-
-    expect(edgeCommand).toBeDefined();
-
-    const vertexShader = edgeCommand.shaderProgram._vertexShaderText;
-    const fragmentShader = edgeCommand.shaderProgram._fragmentShaderText;
-
-    // Verify EdgeVisibility stage shader defines
-    expect(vertexShader).toContain("HAS_EDGE_VISIBILITY");
-    expect(fragmentShader).toContain("HAS_EDGE_VISIBILITY");
-    expect(fragmentShader).toContain("HAS_EDGE_VISIBILITY_MRT");
-
-    // Verify MRT output (color attachment 1 and 2)
-    expect(fragmentShader).toContain("out_id");
-    expect(fragmentShader).toContain("out_edgeDepth");
-
-    expect(edgeCommand.uniformMap.u_isEdgePass()).toBe(true);
+      expect(edgePixel).toBeGreaterThanOrEqual(0);
+      expect(colors[edgePixel + 3]).toBeGreaterThan(0);
+      expect(depths[edgePixel]).toBeGreaterThan(0);
+    });
   });
 
-  it("validates EdgeDetection shader code and texture sampling", async function () {
-    // Skip this test in WebGL stub environment
-    if (!!window.webglStub) {
-      pending("Skipping test in WebGL stub environment");
-    }
+  it("composites the rendered edge colors onto the visible model", async function () {
+    await withWebGPUCanvasSize(scene, 96, 96, async () => {
+      const model = await loadEdgeVisibilityModel();
+      scene.camera.viewBoundingSphere(
+        model.boundingSphere,
+        new HeadingPitchRange(0.5, -0.65, 0),
+      );
+      const surface = await readWebGPUScenePixels(scene);
+      model.edgeDisplayMode = EdgeDisplayMode.SURFACES_AND_EDGES;
+      const composited = await readWebGPUScenePixels(scene);
+      const edgeFramebuffer = scene._view.edgeFramebuffer;
+      const { context } = scene;
+      const edgeColors = await readWebGPUPixels(context, () => {}, {
+        framebuffer: edgeFramebuffer.framebuffer,
+      });
 
-    const model = await loadEdgeVisibilityModel();
-    model.edgeDisplayMode = EdgeDisplayMode.SURFACES_AND_EDGES;
-
-    scene._enableEdgeVisibility = true;
-    scene.renderForSpecs();
-
-    const commands = scene.frameState.commandList;
-    let regularCommand = null;
-
-    // Prefer the regular 3D Tiles pass command
-    for (let i = 0; i < commands.length; i++) {
-      const command = commands[i];
-      if (command.pass === Pass.CESIUM_3D_TILE) {
-        regularCommand = command;
-        break;
-      }
-    }
-
-    // Fallback to content search if not found by pass
-    if (!regularCommand) {
-      for (let i = 0; i < commands.length; i++) {
-        const cmd = commands[i];
-        if (
-          cmd.shaderProgram &&
-          typeof cmd.shaderProgram._fragmentShaderText === "string" &&
-          cmd.shaderProgram._fragmentShaderText.indexOf(
-            "edgeDetectionStage",
-          ) !== -1
-        ) {
-          regularCommand = cmd;
-          break;
-        }
-      }
-    }
-
-    expect(regularCommand).toBeDefined();
-
-    const fragmentShader = regularCommand.shaderProgram._fragmentShaderText;
-
-    // Verify EdgeDetection stage shader includes edge detection function
-    expect(fragmentShader).toContain("edgeDetectionStage");
-    expect(fragmentShader).toContain("u_isEdgePass");
-
-    // Verify screen coordinate calculation
-    expect(fragmentShader).toContain("gl_FragCoord.xy / czm_viewport.zw");
-
-    // Verify texture sampling from EdgeVisibility pass output
-    expect(fragmentShader).toContain("czm_edgeColorTexture");
-    expect(fragmentShader).toContain("czm_edgeIdTexture");
-    expect(fragmentShader).toContain("czm_globeDepthTexture");
-
-    // Verify edge ID presence and feature IDs visibility logic exists
-    expect(fragmentShader).toContain("edgeId.r > 0.0");
-    expect(fragmentShader).toContain("edgeId.g");
-    expect(fragmentShader).toContain("featureIds.featureId_0");
-
-    // Verify depth usage for background/globe rendering
-    expect(fragmentShader).toContain("czm_unpackDepth");
-    expect(fragmentShader).toContain("geomDepthLinear > globeDepth");
-
-    // Verify the color can inherit from edge pass
-    expect(fragmentShader).toContain("color = edgeColor");
-
-    // Verify the uniforms reference correct textures
-    const uniformState = scene.context.uniformState;
-    const edgeFramebuffer = scene._view.edgeFramebuffer;
-    expect(uniformState.edgeColorTexture).toBe(edgeFramebuffer.colorTexture);
-    if (edgeFramebuffer._supportsMRT) {
-      expect(uniformState.edgeIdTexture).toBe(edgeFramebuffer.idTexture);
-    }
+      expect(context.uniformState.edgeColorTexture).toBe(
+        edgeFramebuffer.colorTexture,
+      );
+      expect(context.uniformState.edgeIdTexture).toBe(
+        edgeFramebuffer.idTexture,
+      );
+      expect(context.uniformState.edgeDepthTexture).toBe(
+        edgeFramebuffer.depthTexture,
+      );
+      const compositedEdge = edgeColors.findIndex(
+        (value, index) =>
+          index % 4 === 3 &&
+          value > 0 &&
+          [1, 2, 3].some(
+            (channel) =>
+              surface[index - channel] !== composited[index - channel],
+          ) &&
+          [1, 2, 3].every(
+            (channel) =>
+              edgeColors[index - channel] === composited[index - channel],
+          ),
+      );
+      expect(compositedEdge).toBeGreaterThanOrEqual(0);
+    });
   });
 
   it("SURFACES_ONLY produces no edge commands", async function () {
-    if (!!window.webglStub) {
-      pending("Skipping test in WebGL stub environment");
-    }
-
     const model = await loadEdgeVisibilityModel();
     model.edgeDisplayMode = EdgeDisplayMode.SURFACES_ONLY;
 
@@ -352,10 +294,6 @@ describe("Scene/Model/EdgeVisibilityRendering", function () {
   });
 
   it("SURFACES_AND_EDGES produces both surface and MRT edge commands", async function () {
-    if (!!window.webglStub) {
-      pending("Skipping test in WebGL stub environment");
-    }
-
     const model = await loadEdgeVisibilityModel();
     model.edgeDisplayMode = EdgeDisplayMode.SURFACES_AND_EDGES;
 
@@ -389,10 +327,6 @@ describe("Scene/Model/EdgeVisibilityRendering", function () {
   });
 
   it("EDGES_ONLY produces only direct edge commands with no surface commands", async function () {
-    if (!!window.webglStub) {
-      pending("Skipping test in WebGL stub environment");
-    }
-
     const model = await loadEdgeVisibilityModel();
     model.edgeDisplayMode = EdgeDisplayMode.EDGES_ONLY;
 
@@ -426,10 +360,6 @@ describe("Scene/Model/EdgeVisibilityRendering", function () {
   });
 
   it("SURFACES_AND_EDGES enables scene edge visibility for a standalone model", async function () {
-    if (!!window.webglStub) {
-      pending("Skipping test in WebGL stub environment");
-    }
-
     scene._enableEdgeVisibility = false;
     await loadEdgeVisibilityModel(EdgeDisplayMode.SURFACES_AND_EDGES);
     scene.renderForSpecs();
@@ -438,10 +368,6 @@ describe("Scene/Model/EdgeVisibilityRendering", function () {
   });
 
   it("SURFACES_AND_EDGES enables scene edge visibility when draw commands are built in prePassesUpdate", async function () {
-    if (!!window.webglStub) {
-      pending("Skipping test in WebGL stub environment");
-    }
-
     const model = await Model.fromGltfAsync({
       url: edgeVisibilityTestData,
       modelMatrix: Transforms.eastNorthUpToFixedFrame(
@@ -472,10 +398,6 @@ describe("Scene/Model/EdgeVisibilityRendering", function () {
   });
 
   it("EDGES_ONLY does not enable scene edge visibility", async function () {
-    if (!!window.webglStub) {
-      pending("Skipping test in WebGL stub environment");
-    }
-
     scene._enableEdgeVisibility = false;
     await loadEdgeVisibilityModel(EdgeDisplayMode.EDGES_ONLY);
     scene.renderForSpecs();
@@ -486,10 +408,6 @@ describe("Scene/Model/EdgeVisibilityRendering", function () {
   [EdgeDisplayMode.SURFACES_ONLY, EdgeDisplayMode.EDGES_ONLY].forEach(
     function (initialMode) {
       it(`initializes the edge framebuffer on the first requested frame after switching from mode ${initialMode} to SURFACES_AND_EDGES`, async function () {
-        if (!!window.webglStub) {
-          pending("Skipping test in WebGL stub environment");
-        }
-
         // Use a fresh scene so earlier specs cannot leave an allocated MRT.
         const requestRenderScene = createScene();
         try {
@@ -529,10 +447,6 @@ describe("Scene/Model/EdgeVisibilityRendering", function () {
   );
 
   it("registers edge vertex array as a pipeline resource and destroys it on draw command rebuild", async function () {
-    if (!!window.webglStub) {
-      pending("Skipping test in WebGL stub environment");
-    }
-
     const model = await loadEdgeVisibilityModel();
     model.edgeDisplayMode = EdgeDisplayMode.SURFACES_AND_EDGES;
 
@@ -562,10 +476,6 @@ describe("Scene/Model/EdgeVisibilityRendering", function () {
   });
 
   it("does not leak GPU buffers on draw command rebuilds or model destroy", async function () {
-    if (!!window.webglStub) {
-      pending("Skipping test in WebGL stub environment");
-    }
-
     const model = await loadEdgeVisibilityModel();
     model.edgeDisplayMode = EdgeDisplayMode.SURFACES_AND_EDGES;
 
@@ -578,19 +488,18 @@ describe("Scene/Model/EdgeVisibilityRendering", function () {
     scene.renderForSpecs();
     scene.renderForSpecs();
 
-    // Track live WebGL buffers created from this point on.
-    const gl = scene.context._gl;
-    const originalCreateBuffer = gl.createBuffer;
-    const originalDeleteBuffer = gl.deleteBuffer;
+    const { device } = scene.context;
+    const createBuffer = device.createBuffer.bind(device);
     const liveBuffers = new Set();
-    gl.createBuffer = function () {
-      const buffer = originalCreateBuffer.call(this);
+    device.createBuffer = function (descriptor) {
+      const buffer = createBuffer(descriptor);
+      const destroyBuffer = buffer.destroy.bind(buffer);
       liveBuffers.add(buffer);
+      buffer.destroy = function () {
+        liveBuffers.delete(buffer);
+        destroyBuffer();
+      };
       return buffer;
-    };
-    gl.deleteBuffer = function (buffer) {
-      liveBuffers.delete(buffer);
-      return originalDeleteBuffer.call(this, buffer);
     };
 
     try {
@@ -611,8 +520,7 @@ describe("Scene/Model/EdgeVisibilityRendering", function () {
       scene.primitives.remove(model);
       expect(liveBuffers.size).toEqual(0);
     } finally {
-      gl.createBuffer = originalCreateBuffer;
-      gl.deleteBuffer = originalDeleteBuffer;
+      delete device.createBuffer;
     }
   });
 });

@@ -13,7 +13,9 @@ import {
   DynamicEnvironmentMapManager,
   TextureMinificationFilter,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import pollToPromise from "../../../../Specs/pollToPromise.js";
+import { withWebGPUValidation } from "../../../../Specs/webgpu.js";
 import Atmosphere from "../../Source/Scene/Atmosphere.js";
 
 describe("Scene/DynamicEnvironmentMapManager", function () {
@@ -83,8 +85,8 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
 
       let scene, originalMaximumCubeMapSize, manager;
 
-      beforeAll(() => {
-        scene = createScene({
+      beforeAll(async () => {
+        scene = await createWebGPUScene({
           skyBox: false,
         });
         originalMaximumCubeMapSize = ContextLimits.maximumCubeMapSize;
@@ -107,7 +109,11 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
         this.update = function (frameState) {
           manager.update(frameState);
         };
-        this.destroy = function () {};
+        this.destroy = function () {
+          if (!manager.isDestroyed()) {
+            manager.destroy();
+          }
+        };
         this.isDestroyed = function () {
           return false;
         };
@@ -207,7 +213,6 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
 
       function itCreatesEnvironmentMap() {
         it("creates environment cubemap with specular mipmaps", async function () {
-          // Skip if required WebGL extensions are not supported
           if (!DynamicEnvironmentMapManager.isDynamicUpdateSupported(scene)) {
             return;
           }
@@ -245,18 +250,23 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
         );
       }
 
+      async function renderSphericalHarmonics() {
+        const previous = manager.sphericalHarmonicCoefficients[0];
+        await withWebGPUValidation(scene.context, () =>
+          pollToPromise(() => {
+            scene.renderForSpecs(time);
+            return manager.sphericalHarmonicCoefficients[0] !== previous;
+          }),
+        );
+      }
+
       function itCreatesSphericalHarmonics() {
         it("computes spherical harmonic coefficients", async function () {
-          // Skip if required WebGL extensions are not supported
           if (!DynamicEnvironmentMapManager.isDynamicUpdateSupported(scene)) {
             return;
           }
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           expect(manager.sphericalHarmonicCoefficients).not.toEqual(
             DynamicEnvironmentMapManager.DEFAULT_SPHERICAL_HARMONIC_COEFFICIENTS,
@@ -351,7 +361,6 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
         });
 
         it("creates environment cubemap", async function () {
-          // Skip if required WebGL extensions are not supported
           if (!DynamicEnvironmentMapManager.isDynamicUpdateSupported(scene)) {
             return;
           }
@@ -387,16 +396,11 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
         itCreatesSphericalHarmonics();
 
         it("produces radiance values with mainly blue direct light", async function () {
-          // Skip if required WebGL extensions are not supported
           if (!DynamicEnvironmentMapManager.isDynamicUpdateSupported(scene)) {
             return;
           }
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           const L0 = manager.sphericalHarmonicCoefficients[0];
           const L1_1 = manager.sphericalHarmonicCoefficients[1];
@@ -435,16 +439,11 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
         itCreatesSphericalHarmonics();
 
         it("produces radiance values with mainly blue ambient light", async function () {
-          // Skip if required WebGL extensions are not supported
           if (!DynamicEnvironmentMapManager.isDynamicUpdateSupported(scene)) {
             return;
           }
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           const L0 = manager.sphericalHarmonicCoefficients[0];
           const L1_1 = manager.sphericalHarmonicCoefficients[1];
@@ -483,16 +482,11 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
         itCreatesSphericalHarmonics();
 
         it("produces radiance values with mainly neutral ambient light", async function () {
-          // Skip if required WebGL extensions are not supported
           if (!DynamicEnvironmentMapManager.isDynamicUpdateSupported(scene)) {
             return;
           }
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           const L0 = manager.sphericalHarmonicCoefficients[0];
           const L1_1 = manager.sphericalHarmonicCoefficients[1];
@@ -527,16 +521,11 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
         itCreatesSphericalHarmonics();
 
         it("produces radiance values with mainly blue direct light", async function () {
-          // Skip if required WebGL extensions are not supported
           if (!DynamicEnvironmentMapManager.isDynamicUpdateSupported(scene)) {
             return;
           }
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           const L0 = manager.sphericalHarmonicCoefficients[0];
           const L1_1 = manager.sphericalHarmonicCoefficients[1];
@@ -574,16 +563,11 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
         itCreatesSphericalHarmonics();
 
         it("produces radiance values with mainly neutral direct light", async function () {
-          // Skip if required WebGL extensions are not supported
           if (!DynamicEnvironmentMapManager.isDynamicUpdateSupported(scene)) {
             return;
           }
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           const L0 = manager.sphericalHarmonicCoefficients[0];
           const L1_1 = manager.sphericalHarmonicCoefficients[1];
@@ -619,27 +603,18 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
         itCreatesSphericalHarmonics();
 
         it("produces brighter radiance values with higher values", async function () {
-          // Skip if required WebGL extensions are not supported
           if (!DynamicEnvironmentMapManager.isDynamicUpdateSupported(scene)) {
             return;
           }
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           const L0 = manager.sphericalHarmonicCoefficients[0];
 
           manager.brightness = 1.0;
           manager.reset();
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           expect(L0).toBeGreaterThan(manager.sphericalHarmonicCoefficients[0]);
         });
@@ -662,27 +637,18 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
         itCreatesSphericalHarmonics();
 
         it("produces brighter radiance values with higher values", async function () {
-          // Skip if required WebGL extensions are not supported
           if (!DynamicEnvironmentMapManager.isDynamicUpdateSupported(scene)) {
             return;
           }
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           const L0 = manager.sphericalHarmonicCoefficients[0];
 
           manager.atmosphereScatteringIntensity = 1.0;
           manager.reset();
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           expect(L0).toBeGreaterThan(manager.sphericalHarmonicCoefficients[0]);
         });
@@ -705,27 +671,18 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
         itCreatesSphericalHarmonics();
 
         it("produces wider range of radiance values with higher values", async function () {
-          // Skip if required WebGL extensions are not supported
           if (!DynamicEnvironmentMapManager.isDynamicUpdateSupported(scene)) {
             return;
           }
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           const L0 = manager.sphericalHarmonicCoefficients[0];
 
           manager.gamma = 1.0;
           manager.reset();
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           expect(L0).toBeLessThan(manager.sphericalHarmonicCoefficients[0]);
         });
@@ -748,16 +705,11 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
         itCreatesSphericalHarmonics();
 
         it("produces less saturated colors with lower values", async function () {
-          // Skip if required WebGL extensions are not supported
           if (!DynamicEnvironmentMapManager.isDynamicUpdateSupported(scene)) {
             return;
           }
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           const L0 = manager.sphericalHarmonicCoefficients[0];
 
@@ -786,27 +738,18 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
         itCreatesSphericalHarmonics();
 
         it("produces radiance values with the reflected color", async function () {
-          // Skip if required WebGL extensions are not supported
           if (!DynamicEnvironmentMapManager.isDynamicUpdateSupported(scene)) {
             return;
           }
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           const L0 = manager.sphericalHarmonicCoefficients[0];
 
           manager.groundColor = Color.BLUE;
           manager.reset();
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           expect(L0.x).toBeGreaterThan(
             manager.sphericalHarmonicCoefficients[0].x,
@@ -836,16 +779,11 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
         itCreatesSphericalHarmonics();
 
         it("produces radiance values with more light reflected from the ground", async function () {
-          // Skip if required WebGL extensions are not supported
           if (!DynamicEnvironmentMapManager.isDynamicUpdateSupported(scene)) {
             return;
           }
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           const L0 = manager.sphericalHarmonicCoefficients[0];
           const L1_1 = manager.sphericalHarmonicCoefficients[1];
@@ -855,11 +793,7 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
           manager.groundAlbedo = 0.0;
           manager.reset();
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           expect(L0).toBeGreaterThan(manager.sphericalHarmonicCoefficients[0]);
           expect(L1_1).toBeLessThan(manager.sphericalHarmonicCoefficients[1]);
@@ -890,27 +824,18 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
         itCreatesSphericalHarmonics();
 
         it("produces radiance values with hues corresponding to the atmopshere", async function () {
-          // Skip if required WebGL extensions are not supported
           if (!DynamicEnvironmentMapManager.isDynamicUpdateSupported(scene)) {
             return;
           }
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           const L0 = manager.sphericalHarmonicCoefficients[0];
 
           scene.atmosphere.hueShift = 0.0;
           manager.reset();
 
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
-          scene.renderForSpecs(time);
+          await renderSphericalHarmonics();
 
           expect(L0.x).toBeGreaterThan(
             manager.sphericalHarmonicCoefficients[0].x,

@@ -952,13 +952,13 @@ describe(
           ["    attributes.color_0 = v_color_0;"],
         );
         ShaderBuilderTester.expectVertexVaryings(shaderBuilder, [
-          `${scene.context.webgl2 ? "flat " : ""}out vec4 v_color_0;`,
+          "flat out vec4 v_color_0;",
           "out vec3 v_positionEC;",
           "out vec3 v_positionMC;",
           "out vec3 v_positionWC;",
         ]);
         ShaderBuilderTester.expectFragmentVaryings(shaderBuilder, [
-          `${scene.context.webgl2 ? "flat " : ""}in vec4 v_color_0;`,
+          "flat in vec4 v_color_0;",
           "in vec3 v_positionEC;",
           "in vec3 v_positionMC;",
           "in vec3 v_positionWC;",
@@ -1266,19 +1266,19 @@ describe(
           "out vec3 v_positionEC;",
           "out vec3 v_positionMC;",
           "out vec3 v_positionWC;",
-          `${scene.context.webgl2 ? "flat " : ""}out float v_featureId_0;`,
+          "flat out float v_featureId_0;",
         ]);
 
         ShaderBuilderTester.expectFragmentVaryings(shaderBuilder, [
           "in vec3 v_positionEC;",
           "in vec3 v_positionMC;",
           "in vec3 v_positionWC;",
-          `${scene.context.webgl2 ? "flat " : ""}in float v_featureId_0;`,
+          "flat in float v_featureId_0;",
         ]);
       });
     });
 
-    it("prepares Draco model for dequantization stage", function () {
+    it("prepares decoded Draco vertex attributes", function () {
       return loadGltf(dracoMilkTruck).then(function (gltfLoader) {
         const components = gltfLoader.components;
         const primitive = components.nodes[0].primitives[0];
@@ -1298,9 +1298,9 @@ describe(
         const normalAttribute = attributes[0];
         expect(normalAttribute.index).toEqual(1);
         expect(normalAttribute.vertexBuffer).toBeDefined();
-        expect(normalAttribute.componentsPerAttribute).toEqual(2);
+        expect(normalAttribute.componentsPerAttribute).toEqual(3);
         expect(normalAttribute.componentDatatype).toEqual(
-          ComponentDatatype.UNSIGNED_SHORT,
+          ComponentDatatype.FLOAT,
         );
         expect(normalAttribute.offsetInBytes).toBe(0);
         expect(normalAttribute.strideInBytes).not.toBeDefined();
@@ -1310,7 +1310,7 @@ describe(
         expect(positionAttribute.vertexBuffer).toBeDefined();
         expect(positionAttribute.componentsPerAttribute).toEqual(3);
         expect(positionAttribute.componentDatatype).toEqual(
-          ComponentDatatype.UNSIGNED_SHORT,
+          ComponentDatatype.FLOAT,
         );
         expect(positionAttribute.offsetInBytes).toBe(0);
         expect(positionAttribute.strideInBytes).not.toBeDefined();
@@ -1320,7 +1320,7 @@ describe(
         expect(texCoord0Attribute.vertexBuffer).toBeDefined();
         expect(texCoord0Attribute.componentsPerAttribute).toEqual(2);
         expect(texCoord0Attribute.componentDatatype).toEqual(
-          ComponentDatatype.UNSIGNED_SHORT,
+          ComponentDatatype.FLOAT,
         );
         expect(texCoord0Attribute.offsetInBytes).toBe(0);
         expect(texCoord0Attribute.strideInBytes).not.toBeDefined();
@@ -1347,17 +1347,20 @@ describe(
             "    vec2 texCoord_0;",
           ],
         );
-        // Initialization is skipped for dequantized attributes
         ShaderBuilderTester.expectHasVertexFunctionUnordered(
           shaderBuilder,
           GeometryPipelineStage.FUNCTION_ID_INITIALIZE_ATTRIBUTES,
           GeometryPipelineStage.FUNCTION_SIGNATURE_INITIALIZE_ATTRIBUTES,
-          [],
+          [
+            "    attributes.normalMC = a_normalMC;",
+            "    attributes.positionMC = a_positionMC;",
+            "    attributes.texCoord_0 = a_texCoord_0;",
+          ],
         );
         ShaderBuilderTester.expectHasAttributes(
           shaderBuilder,
-          "in vec3 a_quantized_positionMC;",
-          ["in vec2 a_quantized_normalMC;", "in vec2 a_quantized_texCoord_0;"],
+          "in vec3 a_positionMC;",
+          ["in vec3 a_normalMC;", "in vec2 a_texCoord_0;"],
         );
         ShaderBuilderTester.expectHasVertexDefines(shaderBuilder, [
           "HAS_NORMALS",
@@ -1372,7 +1375,7 @@ describe(
 
     // The tangents in this model aren't quantized, but they still should not
     // cause the model to crash.
-    it("prepares Draco model with tangents for dequantization stage", function () {
+    it("prepares decoded Draco vertex attributes with tangents", function () {
       return loadGltf(dracoBoxWithTangents).then(function (gltfLoader) {
         const components = gltfLoader.components;
         const primitive = components.nodes[0].primitives[0];
@@ -1394,7 +1397,7 @@ describe(
         expect(positionAttribute.vertexBuffer).toBeDefined();
         expect(positionAttribute.componentsPerAttribute).toEqual(3);
         expect(positionAttribute.componentDatatype).toEqual(
-          ComponentDatatype.UNSIGNED_SHORT,
+          ComponentDatatype.FLOAT,
         );
         expect(positionAttribute.offsetInBytes).toBe(0);
         expect(positionAttribute.strideInBytes).not.toBeDefined();
@@ -1402,9 +1405,9 @@ describe(
         const normalAttribute = attributes[1];
         expect(normalAttribute.index).toEqual(1);
         expect(normalAttribute.vertexBuffer).toBeDefined();
-        expect(normalAttribute.componentsPerAttribute).toEqual(2);
+        expect(normalAttribute.componentsPerAttribute).toEqual(3);
         expect(normalAttribute.componentDatatype).toEqual(
-          ComponentDatatype.UNSIGNED_BYTE,
+          ComponentDatatype.FLOAT,
         );
         expect(normalAttribute.offsetInBytes).toBe(0);
         expect(normalAttribute.strideInBytes).not.toBeDefined();
@@ -1424,7 +1427,7 @@ describe(
         expect(texCoord0Attribute.vertexBuffer).toBeDefined();
         expect(texCoord0Attribute.componentsPerAttribute).toEqual(2);
         expect(texCoord0Attribute.componentDatatype).toEqual(
-          ComponentDatatype.UNSIGNED_SHORT,
+          ComponentDatatype.FLOAT,
         );
         expect(texCoord0Attribute.offsetInBytes).toBe(0);
         expect(texCoord0Attribute.strideInBytes).not.toBeDefined();
@@ -1456,22 +1459,24 @@ describe(
             "    vec2 texCoord_0;",
           ],
         );
-        // Initialization is skipped for dequantized attributes
         ShaderBuilderTester.expectHasVertexFunctionUnordered(
           shaderBuilder,
           GeometryPipelineStage.FUNCTION_ID_INITIALIZE_ATTRIBUTES,
           GeometryPipelineStage.FUNCTION_SIGNATURE_INITIALIZE_ATTRIBUTES,
           [
+            "    attributes.normalMC = a_normalMC;",
+            "    attributes.positionMC = a_positionMC;",
+            "    attributes.texCoord_0 = a_texCoord_0;",
             "    attributes.tangentMC = a_tangentMC.xyz;",
             "    attributes.tangentSignMC = a_tangentMC.w;",
           ],
         );
         ShaderBuilderTester.expectHasAttributes(
           shaderBuilder,
-          "in vec3 a_quantized_positionMC;",
+          "in vec3 a_positionMC;",
           [
-            "in vec2 a_quantized_normalMC;",
-            "in vec2 a_quantized_texCoord_0;",
+            "in vec3 a_normalMC;",
+            "in vec2 a_texCoord_0;",
             "in vec4 a_tangentMC;",
           ],
         );
@@ -1513,9 +1518,9 @@ describe(
         const normalAttribute = attributes[0];
         expect(normalAttribute.index).toEqual(1);
         expect(normalAttribute.vertexBuffer).toBeDefined();
-        expect(normalAttribute.componentsPerAttribute).toEqual(2);
+        expect(normalAttribute.componentsPerAttribute).toEqual(3);
         expect(normalAttribute.componentDatatype).toEqual(
-          ComponentDatatype.UNSIGNED_SHORT,
+          ComponentDatatype.FLOAT,
         );
         expect(normalAttribute.offsetInBytes).toBe(0);
         expect(normalAttribute.strideInBytes).not.toBeDefined();
@@ -1525,7 +1530,7 @@ describe(
         expect(positionAttribute.vertexBuffer).toBeDefined();
         expect(positionAttribute.componentsPerAttribute).toEqual(3);
         expect(positionAttribute.componentDatatype).toEqual(
-          ComponentDatatype.UNSIGNED_SHORT,
+          ComponentDatatype.FLOAT,
         );
         expect(positionAttribute.offsetInBytes).toBe(0);
         expect(positionAttribute.strideInBytes).not.toBeDefined();
@@ -1545,7 +1550,7 @@ describe(
         expect(texCoord0Attribute.vertexBuffer).toBeDefined();
         expect(texCoord0Attribute.componentsPerAttribute).toEqual(2);
         expect(texCoord0Attribute.componentDatatype).toEqual(
-          ComponentDatatype.UNSIGNED_SHORT,
+          ComponentDatatype.FLOAT,
         );
         expect(texCoord0Attribute.offsetInBytes).toBe(0);
         expect(texCoord0Attribute.strideInBytes).not.toBeDefined();
@@ -1574,21 +1579,24 @@ describe(
           ],
         );
 
-        // While initialization is skipped for dequantized attributes,
-        // the 2D position attribute should still be accounted for
         ShaderBuilderTester.expectHasVertexFunctionUnordered(
           shaderBuilder,
           GeometryPipelineStage.FUNCTION_ID_INITIALIZE_ATTRIBUTES,
           GeometryPipelineStage.FUNCTION_SIGNATURE_INITIALIZE_ATTRIBUTES,
-          ["    attributes.position2D = a_position2D;"],
+          [
+            "    attributes.normalMC = a_normalMC;",
+            "    attributes.positionMC = a_positionMC;",
+            "    attributes.texCoord_0 = a_texCoord_0;",
+            "    attributes.position2D = a_position2D;",
+          ],
         );
         ShaderBuilderTester.expectHasAttributes(
           shaderBuilder,
-          "in vec3 a_quantized_positionMC;",
+          "in vec3 a_positionMC;",
           [
             "in vec3 a_position2D;",
-            "in vec2 a_quantized_normalMC;",
-            "in vec2 a_quantized_texCoord_0;",
+            "in vec3 a_normalMC;",
+            "in vec2 a_texCoord_0;",
           ],
         );
         ShaderBuilderTester.expectHasVertexDefines(shaderBuilder, [

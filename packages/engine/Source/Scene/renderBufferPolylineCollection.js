@@ -9,6 +9,7 @@ import {
   IndexDatatype,
   PrimitiveType,
   defined,
+  dequantizeComponent,
 } from "@cesium/core";
 import BufferPolyline from "./BufferPolyline.js";
 import Buffer from "../Renderer/Buffer.js";
@@ -16,16 +17,17 @@ import BufferUsage from "../Renderer/BufferUsage.js";
 import VertexArray from "../Renderer/VertexArray.js";
 import RenderState from "../Renderer/RenderState.js";
 import BlendingState from "./BlendingState.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
-import BufferPolylineMaterialVS from "../Shaders/BufferPolylineMaterialVS.js";
-import BufferPolylineMaterialFS from "../Shaders/BufferPolylineMaterialFS.js";
-import PolylineCommon from "../Shaders/PolylineCommon.js";
+import bufferPrimitiveSource from "../Shaders/WebGPU/BufferPrimitive.js";
+import bufferPolylineSource from "../Shaders/WebGPU/BufferPolyline.js";
+import polylineJoin from "../Shaders/WebGPU/PolylineJoin.js";
+import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
 import BufferPolylineMaterial from "./BufferPolylineMaterial.js";
 import BlendOption from "./BlendOption.js";
 import BufferPrimitiveCollection from "./BufferPrimitiveCollection.js";
+import bindBufferPrimitives from "./bindBufferPrimitives.js";
 
 /** @import FrameState from "./FrameState.js"; */
 /** @import BufferPolylineCollection from "./BufferPolylineCollection.js"; */
@@ -36,7 +38,7 @@ const { DirtyFlags } = BufferPrimitiveCollection;
 
 /**
  * TODO(PR#13211): Need 'keyof' syntax to avoid duplicating attribute names.
- * @typedef {'position' | 'positionHigh' | 'positionLow' | 'prevPosition' | 'prevPositionHigh' | 'prevPositionLow' | 'nextPosition' | 'nextPositionHigh' | 'nextPositionLow' | 'pickColor' | 'showColorWidthAndTexCoord' | 'alpha'} BufferPolylineAttribute
+ * @typedef {'position' | 'positionHigh' | 'positionLow' | 'prevPosition' | 'prevPositionHigh' | 'prevPositionLow' | 'nextPosition' | 'nextPositionHigh' | 'nextPositionLow' | 'pickColor' | 'alphaColorWidthAndDistance'} BufferPolylineAttribute
  * @ignore
  */
 
@@ -53,8 +55,7 @@ const BufferPolylineAttributeLocationsFloat64 = {
   nextPositionHigh: 4,
   nextPositionLow: 5,
   pickColor: 6,
-  showColorWidthAndTexCoord: 7,
-  alpha: 8,
+  alphaColorWidthAndDistance: 7,
 };
 
 /**
@@ -67,8 +68,7 @@ const BufferPolylineAttributeLocations = {
   prevPosition: 1,
   nextPosition: 2,
   pickColor: 3,
-  showColorWidthAndTexCoord: 4,
-  alpha: 5,
+  alphaColorWidthAndDistance: 4,
 };
 
 /**
@@ -148,21 +148,9 @@ function renderBufferPolylineCollection(collection, frameState, renderContext) {
     renderContext.attributeArrays = {
       ...(!useFloat64
         ? {
-            // @ts-expect-error https://github.com/CesiumGS/cesium/issues/13420
-            position: ComponentDatatype.createTypedArray(
-              collection._positionDatatype,
-              vertexCountMax * 3,
-            ),
-            // @ts-expect-error https://github.com/CesiumGS/cesium/issues/13420
-            prevPosition: ComponentDatatype.createTypedArray(
-              collection._positionDatatype,
-              vertexCountMax * 3,
-            ),
-            // @ts-expect-error https://github.com/CesiumGS/cesium/issues/13420
-            nextPosition: ComponentDatatype.createTypedArray(
-              collection._positionDatatype,
-              vertexCountMax * 3,
-            ),
+            position: new Float32Array(vertexCountMax * 3),
+            prevPosition: new Float32Array(vertexCountMax * 3),
+            nextPosition: new Float32Array(vertexCountMax * 3),
           }
         : {
             positionHigh: new Float32Array(vertexCountMax * 3),
@@ -173,8 +161,7 @@ function renderBufferPolylineCollection(collection, frameState, renderContext) {
             nextPositionLow: new Float32Array(vertexCountMax * 3),
           }),
       pickColor: new Uint8Array(vertexCountMax * 4),
-      showColorWidthAndTexCoord: new Float32Array(vertexCountMax * 4),
-      alpha: new Uint8Array(vertexCountMax),
+      alphaColorWidthAndDistance: new Float32Array(vertexCountMax * 4),
     };
   }
 
@@ -185,8 +172,7 @@ function renderBufferPolylineCollection(collection, frameState, renderContext) {
 
     const {
       pickColor: pickColorArray,
-      showColorWidthAndTexCoord: showColorWidthAndTexCoordArray,
-      alpha: alphaArray,
+      alphaColorWidthAndDistance: alphaColorWidthAndDistanceArray,
     } = renderContext.attributeArrays;
 
     for (let i = offset, il = offset + count; i < il; i++) {
@@ -198,7 +184,7 @@ function renderBufferPolylineCollection(collection, frameState, renderContext) {
 
       polyline.getMaterial(material);
       const encodedColor = AttributeCompression.encodeRGB8(material.color);
-      const colorAlpha = material.color.alpha;
+      const colorAlpha = Math.floor(material.color.alpha * 255.0) / 255.0;
       // A negative width marks a width in meters, which the shader converts to pixels.
       const signedWidth = widthInMeters ? -material.width : material.width;
       Color.fromRgba(polyline._pickId, pickColor);
@@ -214,12 +200,10 @@ function renderBufferPolylineCollection(collection, frameState, renderContext) {
           pickColorArray[vOffset * 4 + 2] = Color.floatToByte(pickColor.blue);
           pickColorArray[vOffset * 4 + 3] = Color.floatToByte(pickColor.alpha);
 
-          showColorWidthAndTexCoordArray[vOffset * 4] = show ? 1 : 0;
-          showColorWidthAndTexCoordArray[vOffset * 4 + 1] = encodedColor;
-          showColorWidthAndTexCoordArray[vOffset * 4 + 2] = signedWidth;
-          showColorWidthAndTexCoordArray[vOffset * 4 + 3] = j / (jl - 1);
-
-          alphaArray[vOffset] = colorAlpha * 255.0;
+          alphaColorWidthAndDistanceArray[vOffset * 4] = show ? colorAlpha : 0;
+          alphaColorWidthAndDistanceArray[vOffset * 4 + 1] = encodedColor;
+          alphaColorWidthAndDistanceArray[vOffset * 4 + 2] = signedWidth;
+          alphaColorWidthAndDistanceArray[vOffset * 4 + 3] = j / (jl - 1);
 
           vOffset++;
         }
@@ -260,6 +244,11 @@ function renderBufferPolylineCollection(collection, frameState, renderContext) {
 
       const posView = collection._positionView;
       const posStart = polyline.vertexOffset * 3;
+      const datatype = collection._positionDatatype;
+      /** @type {function(number): number} */
+      const readPosition = collection._positionNormalized
+        ? (index) => dequantizeComponent(posView[index], datatype)
+        : (index) => posView[index];
 
       for (let j = 0, jl = polyline.vertexCount; j < jl; j++) {
         const isFirstSegment = j === 0;
@@ -267,35 +256,35 @@ function renderBufferPolylineCollection(collection, frameState, renderContext) {
 
         // c=current, p=previous, n=next
 
-        const cx = posView[posStart + j * 3];
-        const cy = posView[posStart + j * 3 + 1];
-        const cz = posView[posStart + j * 3 + 2];
+        const cx = readPosition(posStart + j * 3);
+        const cy = readPosition(posStart + j * 3 + 1);
+        const cz = readPosition(posStart + j * 3 + 2);
 
         let px, py, pz, nx, ny, nz;
 
         if (isFirstSegment) {
-          nx = posView[posStart + 1 * 3];
-          ny = posView[posStart + 1 * 3 + 1];
-          nz = posView[posStart + 1 * 3 + 2];
+          nx = readPosition(posStart + 1 * 3);
+          ny = readPosition(posStart + 1 * 3 + 1);
+          nz = readPosition(posStart + 1 * 3 + 2);
           // Mirror current over next to get synthetic prev.
           px = 2 * cx - nx;
           py = 2 * cy - ny;
           pz = 2 * cz - nz;
         } else if (isLastSegment) {
-          px = posView[posStart + (j - 1) * 3];
-          py = posView[posStart + (j - 1) * 3 + 1];
-          pz = posView[posStart + (j - 1) * 3 + 2];
+          px = readPosition(posStart + (j - 1) * 3);
+          py = readPosition(posStart + (j - 1) * 3 + 1);
+          pz = readPosition(posStart + (j - 1) * 3 + 2);
           // Mirror current over prev to get synthetic next.
           nx = 2 * cx - px;
           ny = 2 * cy - py;
           nz = 2 * cz - pz;
         } else {
-          px = posView[posStart + (j - 1) * 3];
-          py = posView[posStart + (j - 1) * 3 + 1];
-          pz = posView[posStart + (j - 1) * 3 + 2];
-          nx = posView[posStart + (j + 1) * 3];
-          ny = posView[posStart + (j + 1) * 3 + 1];
-          nz = posView[posStart + (j + 1) * 3 + 2];
+          px = readPosition(posStart + (j - 1) * 3);
+          py = readPosition(posStart + (j - 1) * 3 + 1);
+          pz = readPosition(posStart + (j - 1) * 3 + 2);
+          nx = readPosition(posStart + (j + 1) * 3);
+          ny = readPosition(posStart + (j + 1) * 3 + 1);
+          nz = readPosition(posStart + (j + 1) * 3 + 2);
         }
 
         if (!isLastSegment) {
@@ -373,9 +362,8 @@ function renderBufferPolylineCollection(collection, frameState, renderContext) {
           ? [
               {
                 index: BufferPolylineAttributeLocations.position,
-                componentDatatype: collection._positionDatatype,
+                componentDatatype: ComponentDatatype.FLOAT,
                 componentsPerAttribute: 3,
-                normalize: collection._positionNormalized,
                 vertexBuffer: Buffer.createVertexBuffer({
                   typedArray: attributeArrays.position,
                   context,
@@ -384,9 +372,8 @@ function renderBufferPolylineCollection(collection, frameState, renderContext) {
               },
               {
                 index: BufferPolylineAttributeLocations.prevPosition,
-                componentDatatype: collection._positionDatatype,
+                componentDatatype: ComponentDatatype.FLOAT,
                 componentsPerAttribute: 3,
-                normalize: collection._positionNormalized,
                 vertexBuffer: Buffer.createVertexBuffer({
                   typedArray: attributeArrays.prevPosition,
                   context,
@@ -395,9 +382,8 @@ function renderBufferPolylineCollection(collection, frameState, renderContext) {
               },
               {
                 index: BufferPolylineAttributeLocations.nextPosition,
-                componentDatatype: collection._positionDatatype,
+                componentDatatype: ComponentDatatype.FLOAT,
                 componentsPerAttribute: 3,
-                normalize: collection._positionNormalized,
                 vertexBuffer: Buffer.createVertexBuffer({
                   typedArray: attributeArrays.nextPosition,
                   context,
@@ -471,6 +457,7 @@ function renderBufferPolylineCollection(collection, frameState, renderContext) {
           index: attributeLocations.pickColor,
           componentDatatype: ComponentDatatype.UNSIGNED_BYTE,
           componentsPerAttribute: 4,
+          normalize: true,
           vertexBuffer: Buffer.createVertexBuffer({
             typedArray: attributeArrays.pickColor,
             context,
@@ -478,21 +465,11 @@ function renderBufferPolylineCollection(collection, frameState, renderContext) {
           }),
         },
         {
-          index: attributeLocations.showColorWidthAndTexCoord,
+          index: attributeLocations.alphaColorWidthAndDistance,
           componentDatatype: ComponentDatatype.FLOAT,
           componentsPerAttribute: 4,
           vertexBuffer: Buffer.createVertexBuffer({
-            typedArray: attributeArrays.showColorWidthAndTexCoord,
-            context,
-            usage: BufferUsage.STATIC_DRAW,
-          }),
-        },
-        {
-          index: attributeLocations.alpha,
-          componentDatatype: ComponentDatatype.UNSIGNED_BYTE,
-          componentsPerAttribute: 1,
-          vertexBuffer: Buffer.createVertexBuffer({
-            typedArray: attributeArrays.alpha,
+            typedArray: attributeArrays.alphaColorWidthAndDistance,
             context,
             usage: BufferUsage.STATIC_DRAW,
           }),
@@ -570,16 +547,48 @@ function renderBufferPolylineCollection(collection, frameState, renderContext) {
   }
 
   if (!defined(renderContext.shaderProgram)) {
+    const positions = [
+      ["position", "CURRENT_POSITION"],
+      ["prevPosition", "PREVIOUS_POSITION"],
+      ["nextPosition", "NEXT_POSITION"],
+    ];
+    const positionAttributes = positions.flatMap(([name]) =>
+      useFloat64 ? [`${name}High`, `${name}Low`] : [name],
+    );
+    let vertexAndFragment = bufferPolylineSource
+      .replace(
+        "POSITION_ATTRIBUTES",
+        positionAttributes
+          .map(
+            (name) =>
+              `@location(${attributeLocations[/** @type {BufferPolylineAttribute} */ (name)]}) ${name}: vec3f,`,
+          )
+          .join("\n  "),
+      )
+      .replace("PICK_LOCATION", String(attributeLocations.pickColor))
+      .replace(
+        "COLOR_LOCATION",
+        String(attributeLocations.alphaColorWidthAndDistance),
+      );
+    for (const [name, token] of positions) {
+      vertexAndFragment = vertexAndFragment.replace(
+        token,
+        useFloat64
+          ? `(input.${name}High - uniforms.cameraHigh.xyz) + (input.${name}Low - uniforms.cameraLow.xyz)`
+          : `input.${name}`,
+      );
+    }
+    const source = `${bufferPrimitiveSource}\n${polylineJoin}\n${vertexAndFragment}\n${weightedTranslucency}`;
     renderContext.shaderProgram = ShaderProgram.fromCache({
       context,
-      vertexShaderSource: new ShaderSource({
-        sources: [PolylineCommon, BufferPolylineMaterialVS],
-        defines: useFloat64 ? ["USE_FLOAT64"] : [],
-      }),
-      fragmentShaderSource: new ShaderSource({
-        sources: [BufferPolylineMaterialFS],
-      }),
-      attributeLocations,
+      vertexShaderSource: source,
+      fragmentShaderSource: source,
+      vertexShaderEntryPoint: "vertex",
+      fragmentShaderEntryPoint: "fragment",
+      pickFragmentEntryPoint: "pick",
+      oitFragmentEntryPoint: "oit",
+      getBindGroups: bindBufferPrimitives,
+      bindingKey: "buffer-polyline-collection",
     });
   }
 

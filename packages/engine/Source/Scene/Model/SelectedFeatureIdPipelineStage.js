@@ -41,6 +41,9 @@ SelectedFeatureIdPipelineStage.process = function (
   const model = renderResources.model;
   const node = renderResources.runtimeNode.node;
   const selectedFeatureIds = getSelectedFeatureIds(model, node, primitive);
+  renderResources.selectedFeatureIds = selectedFeatureIds.featureIds;
+  renderResources.selectedFeatureIdIsInstanced =
+    selectedFeatureIds.instanced === true;
   const shaderDestination = selectedFeatureIds.shaderDestination;
 
   shaderBuilder.addDefine(
@@ -123,6 +126,7 @@ function getSelectedFeatureIds(model, node, primitive) {
       variableName = featureIds.label ?? featureIds.positionalLabel;
       return {
         featureIds: featureIds,
+        instanced: true,
         variableName: variableName,
         shaderDestination: getShaderDestination(featureIds),
         featureIdDefine: getFeatureIdDefine(featureIds),

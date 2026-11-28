@@ -59,8 +59,9 @@ PickDepthFramebuffer.prototype.update = function (
   passState.framebuffer = framebuffer;
   passState.viewport.width = width;
   passState.viewport.height = height;
-  passState.scissorTest.rectangle.x = drawingBufferPosition.x;
-  passState.scissorTest.rectangle.y = height - drawingBufferPosition.y;
+  passState.scissorTest.rectangle.x = Math.floor(drawingBufferPosition.x);
+  passState.scissorTest.rectangle.y =
+    height - Math.floor(drawingBufferPosition.y) - 1;
   passState.scissorTest.rectangle.width = 1;
   passState.scissorTest.rectangle.height = 1;
 

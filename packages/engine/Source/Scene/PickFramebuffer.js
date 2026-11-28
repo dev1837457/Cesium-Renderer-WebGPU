@@ -1,15 +1,6 @@
-import {
-  BoundingRectangle,
-  Color,
-  PixelDatatype,
-  PixelFormat,
-  RuntimeError,
-  defined,
-  destroyObject,
-} from "@cesium/core";
+import { BoundingRectangle, Color, defined, destroyObject } from "@cesium/core";
 import FramebufferManager from "../Renderer/FramebufferManager.js";
 import PassState from "../Renderer/PassState.js";
-import Sync from "../Renderer/Sync.js";
 
 /**
  * @private
@@ -33,43 +24,35 @@ function PickFramebuffer(context) {
   this._height = 0;
 }
 
-/**
- * Return the picked object(s) rendered within a given rectangle.
- *
- * @private
- * @param {object} context The active context.
- * @param {Uint8Array|Uint16Array|Float32Array|Uint32Array} pixels The pixels in the specified rectangle.
- * @param {number} width The rectangle width.
- * @param {number} height The rectangle height.
- * @param {number} [limit=1] If supplied, stop iterating after collecting this many objects.
- * @returns {object[]} A list of rendered objects, ordered by distance to the middle of the rectangle.
- */
-function pickObjectsFromPixels(context, pixels, width, height, limit = 1) {
-  const max = Math.max(width, height);
-  const length = max * max;
-  const halfWidth = Math.floor(width * 0.5);
-  const halfHeight = Math.floor(height * 0.5);
-
+function pickObjectsFromPixels(
+  context,
+  pixels,
+  width,
+  height,
+  centerX,
+  centerY,
+  limit,
+) {
+  const radius = Math.max(
+    centerX,
+    width - centerX - 1,
+    centerY,
+    height - centerY - 1,
+  );
+  const length = (2 * radius + 1) ** 2;
   let x = 0;
   let y = 0;
   let dx = 0;
   let dy = -1;
 
-  // Spiral around the center pixel, this is a workaround until
-  // we can access the depth buffer on all browsers.
-
-  // The region does not have to square and the dimensions do not have to be odd, but
-  // loop iterations would be wasted. Prefer square regions where the size is odd.
+  // Visit the available pixels outward from the cursor, including when
+  // the readback rectangle is clipped to the edge of the framebuffer.
   const objects = new Set();
   for (let i = 0; i < length; ++i) {
-    if (
-      -halfWidth <= x &&
-      x <= halfWidth &&
-      -halfHeight <= y &&
-      y <= halfHeight
-    ) {
-      const index = 4 * ((halfHeight - y) * width + x + halfWidth);
-
+    const column = centerX + x;
+    const row = centerY - y;
+    if (column >= 0 && column < width && row >= 0 && row < height) {
+      const index = 4 * (row * width + column);
       const pickColor = Color.bytesToRgba(
         pixels[index],
         pixels[index + 1],
@@ -122,95 +105,48 @@ PickFramebuffer.prototype.begin = function (screenSpaceRectangle, viewport) {
 };
 
 /**
- * Return the picked objects rendered within a given rectangle using asynchronously without stalling the GPU.
- * Requires WebGL2.
+ * Reads the pick framebuffer asynchronously and returns objects nearest its center.
  *
  * @param {BoundingRectangle} screenSpaceRectangle
- * @param {FrameState} frameState
- * @param {number} [limit=1] If supplied, stop iterating after collecting this many objects.
- * @returns {Promise<object[]>} A list of rendered objects, ordered by distance to the middle of the rectangle.
- *
- * @exception {RuntimeError} Async Picking Request Timeout.
- * @exception {DeveloperError} A WebGL 2 context is required.
+ * @param {number} [limit=1] Maximum number of objects to return.
+ * @returns {Promise<object[]>} Picked objects.
  */
 PickFramebuffer.prototype.endAsync = async function (
   screenSpaceRectangle,
-  frameState,
   limit = 1,
 ) {
-  const width = screenSpaceRectangle.width ?? 1.0;
-  const height = screenSpaceRectangle.height ?? 1.0;
-
-  const context = this._context;
   const framebuffer = this._fb.framebuffer;
-
-  let pixelDatatype = PixelDatatype.UNSIGNED_BYTE;
-  let pixelFormat = PixelFormat.RGBA;
-
-  if (defined(framebuffer) && framebuffer.numberOfColorAttachments > 0) {
-    pixelDatatype = framebuffer.getColorTexture(0).pixelDatatype;
-    pixelFormat = framebuffer.getColorTexture(0).pixelFormat;
-  }
-
-  const pbo = context.readPixelsToPBO({
-    x: screenSpaceRectangle.x,
-    y: screenSpaceRectangle.y,
-    width: width,
-    height: height,
-    framebuffer: framebuffer,
-  });
-
-  const sync = Sync.create({
-    context: context,
-  });
-
-  // Wait for the GPU to signal that it is ready to readback the PBO data
-  try {
-    await sync.waitForSignal((next) => frameState.afterRender.push(next));
-    const pixels = PixelFormat.createTypedArray(
-      pixelFormat,
-      pixelDatatype,
-      width,
-      height,
-    );
-    pbo.getBufferData(pixels);
-    const pickedObjects = pickObjectsFromPixels(
-      context,
-      pixels,
-      width,
-      height,
-      limit,
-    );
-    return pickedObjects;
-  } catch (e) {
-    throw new RuntimeError("Async Picking Request Timeout");
-  } finally {
-    sync.destroy();
-    pbo.destroy();
-  }
-};
-
-/**
- * Return the picked objects rendered within a given rectangle.
- *
- * @param {BoundingRectangle} screenSpaceRectangle
- * @param {number} [limit=1] If supplied, stop iterating after collecting this many objects.
- * @returns {object[]} A list of rendered objects, ordered by distance to the middle of the rectangle.
- */
-PickFramebuffer.prototype.end = function (screenSpaceRectangle, limit = 1) {
-  const width = screenSpaceRectangle.width ?? 1.0;
-  const height = screenSpaceRectangle.height ?? 1.0;
-
+  const x = Math.max(0, screenSpaceRectangle.x);
+  const y = Math.max(0, screenSpaceRectangle.y);
+  const width =
+    Math.min(
+      framebuffer.width,
+      screenSpaceRectangle.x + screenSpaceRectangle.width,
+    ) - x;
+  const height =
+    Math.min(
+      framebuffer.height,
+      screenSpaceRectangle.y + screenSpaceRectangle.height,
+    ) - y;
   const context = this._context;
-  const pixels = context.readPixels({
-    x: screenSpaceRectangle.x,
-    y: screenSpaceRectangle.y,
-    width: width,
-    height: height,
-    framebuffer: this._fb.framebuffer,
-  });
-
-  return pickObjectsFromPixels(context, pixels, width, height, limit);
+  if (width <= 0 || height <= 0) {
+    context.endFrame();
+    return [];
+  }
+  const centerX =
+    screenSpaceRectangle.x + Math.floor((screenSpaceRectangle.width - 1) / 2);
+  const centerY =
+    screenSpaceRectangle.y + Math.floor((screenSpaceRectangle.height - 1) / 2);
+  const pixels = await context.readPixels({ x, y, width, height, framebuffer });
+  return pickObjectsFromPixels(
+    context,
+    pixels,
+    width,
+    height,
+    Math.min(width - 1, Math.max(0, centerX - x)),
+    Math.min(height - 1, Math.max(0, centerY - y)),
+    limit,
+  );
 };
 
 /**
@@ -222,27 +158,24 @@ PickFramebuffer.prototype.end = function (screenSpaceRectangle, limit = 1) {
  * of a metadata picking rendering pass.
  *
  * @param {BoundingRectangle} screenSpaceRectangle
- * @returns {Uint8Array} The RGBA components
+ * @returns {Promise<Uint8Array>} The RGBA components
  */
-PickFramebuffer.prototype.readCenterPixel = function (screenSpaceRectangle) {
-  const width = screenSpaceRectangle.width ?? 1.0;
-  const height = screenSpaceRectangle.height ?? 1.0;
-
+PickFramebuffer.prototype.readCenterPixel = async function (
+  screenSpaceRectangle,
+) {
   const context = this._context;
-  const pixels = context.readPixels({
-    x: screenSpaceRectangle.x,
-    y: screenSpaceRectangle.y,
-    width: width,
-    height: height,
-    framebuffer: this._fb.framebuffer,
-  });
-
-  // Read the center pixel
-  const halfWidth = Math.floor(width * 0.5);
-  const halfHeight = Math.floor(height * 0.5);
-  const index = 4 * (halfHeight * width + halfWidth);
-
-  return pixels.slice(index, index + 4);
+  const x =
+    screenSpaceRectangle.x +
+    Math.floor(((screenSpaceRectangle.width ?? 1) - 1) / 2);
+  const y =
+    screenSpaceRectangle.y +
+    Math.floor(((screenSpaceRectangle.height ?? 1) - 1) / 2);
+  const framebuffer = this._fb.framebuffer;
+  if (x < 0 || y < 0 || x >= framebuffer.width || y >= framebuffer.height) {
+    context.endFrame();
+    return new Uint8Array(4);
+  }
+  return context.readPixels({ x, y, width: 1, height: 1, framebuffer });
 };
 
 PickFramebuffer.prototype.isDestroyed = function () {

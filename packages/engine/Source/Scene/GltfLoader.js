@@ -200,8 +200,8 @@ class GltfLoader extends ResourceLoader {
    * @param {Axis} [options.forwardAxis=Axis.Z] The forward-axis of the glTF model.
    * @param {boolean} [options.loadAttributesAsTypedArray=false] Load all attributes and indices as typed arrays instead of GPU buffers. If the attributes are interleaved in the glTF they will be de-interleaved in the typed array.
    * @param {boolean} [options.loadAttributesFor2D=false] If <code>true</code>, load the positions buffer and any instanced attribute buffers as typed arrays for accurately projecting models to 2D.
-   * @param {boolean} [options.enablePick=false]  If <code>true</code>, load the positions buffer, any instanced attribute buffers, and index buffer as typed arrays for CPU-enabled picking in WebGL1.
-   * @param {boolean} [options.loadIndicesForWireframe=false] If <code>true</code>, load the index buffer as both a buffer and typed array. The latter is useful for creating wireframe indices in WebGL1.
+   * @param {boolean} [options.enablePick=false] Retain packed CPU positions, instance attributes, and indices for CPU ray intersections.
+   * @param {boolean} [options.loadIndicesForWireframe=false] Retain a typed array of the indices for generating debug wireframes.
    * @param {boolean} [options.loadPrimitiveOutline=true] If <code>true</code>, load outlines from the {@link https://github.com/KhronosGroup/glTF/tree/master/extensions/2.0/Vendor/CESIUM_primitive_outline|CESIUM_primitive_outline} extension. This can be set false to avoid post-processing geometry at load time.
    * @param {boolean} [options.loadForClassification=false] If <code>true</code> and if the model has feature IDs, load the feature IDs and indices as typed arrays. This is useful for batching features for classification.
    * @param {boolean} [options.renameBatchIdSemantic=false] If <code>true</code>, rename _BATCHID or BATCHID to _FEATURE_ID_0. This is used for .b3dm models
@@ -677,6 +677,12 @@ function postProcessGeometry(loader, context) {
       // post-process stage since they were created after the geometry loaders
       // finished. This way they can be destroyed when the loader is destroyed.
       gatherPostProcessBuffers(loader, loadPlan);
+    } else {
+      for (const plan of loadPlan.attributePlans) {
+        if (plan.convertVertexComponents && defined(plan.attribute.buffer)) {
+          loader._postProcessBuffers.push(plan.attribute.buffer);
+        }
+      }
     }
   }
 }
@@ -1175,9 +1181,12 @@ function finalizeDracoAttribute(
       ? vertexBufferLoader.quantization.componentDatatype
       : attribute.componentDatatype;
 
+    const bytes = vertexBufferLoader.typedArray;
     attribute.typedArray = ComponentDatatype.createArrayBufferView(
       componentDatatype,
-      vertexBufferLoader.typedArray.buffer,
+      bytes.buffer,
+      bytes.byteOffset,
+      bytes.byteLength / ComponentDatatype.getSizeInBytes(componentDatatype),
     );
   }
 }
@@ -1385,8 +1394,14 @@ function loadVertexAttribute(
     !hasInstances &&
     loader._loadAttributesFor2D &&
     !frameState.scene3DOnly;
-  const loadTypedArrayForPicking =
-    isPositionAttribute && loader._enablePick && !frameState.context.webgl2;
+  const loadTypedArrayForPicking = isPositionAttribute && loader._enablePick;
+  const loadTypedArrayForEdges =
+    defined(primitive?.extensions?.EXT_mesh_primitive_edge_visibility) &&
+    (isPositionAttribute ||
+      isFeatureIdAttribute ||
+      modelSemantic === VertexAttributeSemantic.COLOR ||
+      semanticInfo.gltfSemantic ===
+        "BENTLEY_materials_line_style:CUMULATIVE_DISTANCE");
 
   const loadTypedArrayForClassification =
     loader._loadForClassification && isFeatureIdAttribute;
@@ -1399,16 +1414,33 @@ function loadVertexAttribute(
     outputTypedArrayOnly ||
     loadTypedArrayFor2D ||
     loadTypedArrayForPicking ||
+    loadTypedArrayForEdges ||
     loadTypedArrayForClassification;
 
-  // Determine what to load right now:
-  //
-  // - If post-processing is needed, load a packed typed array for
-  //   further processing, and defer the buffer loading until later.
-  // - On the other hand, if post-processing is not needed,
-  //   set the load flags directly
-  const loadBuffer = needsPostProcessing ? false : outputBuffer;
-  const loadTypedArray = needsPostProcessing ? true : outputTypedArray;
+  const accessor = loader.gltfJson.accessors[accessorId];
+  const gltfSemantic = semanticInfo.gltfSemantic;
+  const hasDracoAttribute = defined(draco?.attributes?.[gltfSemantic]);
+  const isGeometryAttribute =
+    isPositionAttribute ||
+    modelSemantic === VertexAttributeSemantic.NORMAL ||
+    modelSemantic === VertexAttributeSemantic.TANGENT ||
+    modelSemantic === VertexAttributeSemantic.TEXCOORD ||
+    modelSemantic === VertexAttributeSemantic.COLOR;
+  const isPackedFeatureId =
+    isFeatureIdAttribute &&
+    ComponentDatatype.getSizeInBytes(accessor.componentType) < 4;
+  const convertVertexComponents =
+    outputBuffer &&
+    (isGeometryAttribute || isPackedFeatureId) &&
+    (hasDracoAttribute || defined(accessor.bufferView)) &&
+    (hasDracoAttribute ||
+      accessor.componentType !== ComponentDatatype.FLOAT ||
+      hasExtension(accessor, "WEB3D_quantized_attributes"));
+  // Packed vertex data can use fewer components than a WebGPU vertex format.
+  // Decode geometry vectors and widen packed scalar feature IDs before uploading.
+  const deferUpload = needsPostProcessing || convertVertexComponents;
+  const loadBuffer = !deferUpload && outputBuffer;
+  const loadTypedArray = deferUpload || outputTypedArray;
 
   const attribute = loadAttribute(
     loader,
@@ -1425,6 +1457,7 @@ function loadVertexAttribute(
   const attributePlan = new PrimitiveLoadPlan.AttributeLoadPlan(attribute);
   attributePlan.loadBuffer = outputBuffer;
   attributePlan.loadTypedArray = outputTypedArray;
+  attributePlan.convertVertexComponents = convertVertexComponents;
 
   return attributePlan;
 }
@@ -1467,8 +1500,7 @@ function loadInstancedAttribute(
     loader._loadAttributesAsTypedArray ||
     (hasRotation && isTransformAttribute) ||
     !frameState.context.instancedArrays;
-  const loadTypedArrayForPicking =
-    loader._enablePick && !frameState.context.webgl2;
+  const loadTypedArrayForPicking = loader._enablePick;
 
   const loadBuffer = !loadAsTypedArrayOnly;
 
@@ -1522,10 +1554,9 @@ function loadIndices(
   indices.count = accessor.count;
 
   const loadAttributesAsTypedArray = loader._loadAttributesAsTypedArray;
-  // Load the index buffer as a typed array to generate wireframes or pick in WebGL1.
+  // CPU wireframe and ray intersection code needs the original indices.
   const loadForCpuOperations =
-    (loader._loadIndicesForWireframe || loader._enablePick) &&
-    !frameState.context.webgl2;
+    loader._loadIndicesForWireframe || loader._enablePick;
 
   // Load the index buffer as a typed array to batch features together for classification.
   const loadForClassification = loader._loadForClassification && hasFeatureIds;

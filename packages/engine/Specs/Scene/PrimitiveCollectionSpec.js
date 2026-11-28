@@ -85,34 +85,34 @@ describe(
       });
     }
 
-    function verifyLabelsRender(primitives, labels, color) {
+    async function verifyLabelsRender(primitives, labels, color) {
       scene.primitives.removeAll();
       scene.camera.setView({ destination: rectangle });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(primitives);
-      return allLabelsReady(labels).then(function () {
+      return allLabelsReady(labels).then(async function () {
         if (defined(color)) {
-          expect(scene).toRender(color);
+          await expectAsync(Promise.resolve(scene)).toRender(color);
         } else {
-          expect(scene).notToRender([0, 0, 0, 255]);
+          await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
         }
       });
     }
 
-    function verifyPrimitivesRender(primitives, color) {
+    async function verifyPrimitivesRender(primitives, color) {
       scene.primitives.removeAll();
       scene.camera.setView({ destination: rectangle });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(primitives);
 
       if (defined(color)) {
-        expect(scene).toRender(color);
+        await expectAsync(Promise.resolve(scene)).toRender(color);
       } else {
-        expect(scene).notToRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
       }
     }
 
@@ -311,20 +311,20 @@ describe(
       expect(primitives.destroyPrimitives).toEqual(true);
     });
 
-    it("renders a primitive added with add()", function () {
+    it("renders a primitive added with add()", async function () {
       const labels = createLabels();
       primitives.add(labels);
-      return verifyLabelsRender(primitives, labels);
+      return await verifyLabelsRender(primitives, labels);
     });
 
-    it("does not render", function () {
+    it("does not render", async function () {
       primitives.show = false;
       const labels = createLabels();
       primitives.add(labels);
-      verifyPrimitivesRender(primitives, [0, 0, 0, 255]);
+      await verifyPrimitivesRender(primitives, [0, 0, 0, 255]);
     });
 
-    it("renders a primitive in more than one composite", function () {
+    it("renders a primitive in more than one composite", async function () {
       const p = createLabels();
       primitives.add(p);
 
@@ -332,44 +332,46 @@ describe(
       otherPrimitives.destroyPrimitives = false;
       otherPrimitives.add(p);
 
-      return verifyLabelsRender(primitives, p).then(function () {
-        verifyPrimitivesRender(otherPrimitives);
+      return await verifyLabelsRender(primitives, p).then(async function () {
+        await verifyPrimitivesRender(otherPrimitives);
 
         otherPrimitives.destroy();
       });
     });
 
-    it("renders child composites", function () {
+    it("renders child composites", async function () {
       const children = new PrimitiveCollection();
       const labels = createLabels();
       children.add(labels);
       primitives.add(children);
 
-      return verifyLabelsRender(primitives, labels);
+      return await verifyLabelsRender(primitives, labels);
     });
 
-    it("picks a primitive added with add()", function () {
+    it("picks a primitive added with add()", async function () {
       const labels = createLabels();
       const l = labels.get(0);
       primitives.add(labels);
 
-      return verifyLabelsRender(primitives, labels).then(function () {
-        expect(scene).toPickPrimitive(l);
-      });
+      return await verifyLabelsRender(primitives, labels).then(
+        async function () {
+          await expectAsync(Promise.resolve(scene)).toPickPrimitive(l);
+        },
+      );
     });
 
-    it("does not pick", function () {
+    it("does not pick", async function () {
       const labels = createLabels();
 
       primitives.show = false;
       primitives.add(labels);
 
-      verifyPrimitivesRender(primitives, [0, 0, 0, 255]);
+      await verifyPrimitivesRender(primitives, [0, 0, 0, 255]);
 
-      expect(scene).notToPick();
+      await expectAsync(Promise.resolve(scene)).notToPick();
     });
 
-    it("picks child composites", function () {
+    it("picks child composites", async function () {
       const labels = createLabels();
       const l = labels.get(0);
 
@@ -377,36 +379,38 @@ describe(
       children.add(labels);
       primitives.add(children);
 
-      return verifyLabelsRender(primitives, labels).then(function () {
-        expect(scene).toPickPrimitive(l);
-      });
+      return await verifyLabelsRender(primitives, labels).then(
+        async function () {
+          await expectAsync(Promise.resolve(scene)).toPickPrimitive(l);
+        },
+      );
     });
 
-    it("picks a primitive added with render order (0)", function () {
+    it("picks a primitive added with render order (0)", async function () {
       const p0 = createRectangle();
       const p1 = createRectangle();
 
       primitives.add(p0);
       primitives.add(p1);
 
-      verifyPrimitivesRender(primitives);
+      await verifyPrimitivesRender(primitives);
 
-      expect(scene).toPickPrimitive(p1);
+      await expectAsync(Promise.resolve(scene)).toPickPrimitive(p1);
     });
 
-    it("picks a primitive added with render order (1)", function () {
+    it("picks a primitive added with render order (1)", async function () {
       const p0 = createRectangle();
       const p1 = createRectangle();
 
       primitives.add(p1);
       primitives.add(p0);
 
-      verifyPrimitivesRender(primitives);
+      await verifyPrimitivesRender(primitives);
 
-      expect(scene).toPickPrimitive(p0);
+      await expectAsync(Promise.resolve(scene)).toPickPrimitive(p0);
     });
 
-    it("picks a primitive added with raise (0)", function () {
+    it("picks a primitive added with raise (0)", async function () {
       const p0 = createRectangle();
       const p1 = createRectangle();
 
@@ -414,12 +418,12 @@ describe(
       primitives.add(p1);
       primitives.raise(p1); // Already on top
 
-      verifyPrimitivesRender(primitives);
+      await verifyPrimitivesRender(primitives);
 
-      expect(scene).toPickPrimitive(p1);
+      await expectAsync(Promise.resolve(scene)).toPickPrimitive(p1);
     });
 
-    it("picks a primitive added with raise (1)", function () {
+    it("picks a primitive added with raise (1)", async function () {
       const p0 = createRectangle();
       const p1 = createRectangle();
 
@@ -427,12 +431,12 @@ describe(
       primitives.add(p1);
       primitives.raise(p0); // Moved to top
 
-      verifyPrimitivesRender(primitives);
+      await verifyPrimitivesRender(primitives);
 
-      expect(scene).toPickPrimitive(p0);
+      await expectAsync(Promise.resolve(scene)).toPickPrimitive(p0);
     });
 
-    it("picks a primitive added with raiseToTop (0)", function () {
+    it("picks a primitive added with raiseToTop (0)", async function () {
       const p0 = createRectangle();
       const p1 = createRectangle();
 
@@ -440,12 +444,12 @@ describe(
       primitives.add(p1);
       primitives.raiseToTop(p1); // Already on top
 
-      verifyPrimitivesRender(primitives);
+      await verifyPrimitivesRender(primitives);
 
-      expect(scene).toPickPrimitive(p1);
+      await expectAsync(Promise.resolve(scene)).toPickPrimitive(p1);
     });
 
-    it("picks a primitive added with raiseToTop (1)", function () {
+    it("picks a primitive added with raiseToTop (1)", async function () {
       const p0 = createRectangle();
       const p1 = createRectangle();
 
@@ -453,12 +457,12 @@ describe(
       primitives.add(p1);
       primitives.raiseToTop(p0); // Moved to top
 
-      verifyPrimitivesRender(primitives);
+      await verifyPrimitivesRender(primitives);
 
-      expect(scene).toPickPrimitive(p0);
+      await expectAsync(Promise.resolve(scene)).toPickPrimitive(p0);
     });
 
-    it("picks a primitive added with lower (0)", function () {
+    it("picks a primitive added with lower (0)", async function () {
       const p0 = createRectangle();
       const p1 = createRectangle();
 
@@ -466,12 +470,12 @@ describe(
       primitives.add(p1);
       primitives.lower(p1); // Moved back
 
-      verifyPrimitivesRender(primitives);
+      await verifyPrimitivesRender(primitives);
 
-      expect(scene).toPickPrimitive(p0);
+      await expectAsync(Promise.resolve(scene)).toPickPrimitive(p0);
     });
 
-    it("picks a primitive added with lower (1)", function () {
+    it("picks a primitive added with lower (1)", async function () {
       const p0 = createRectangle();
       const p1 = createRectangle();
 
@@ -479,12 +483,12 @@ describe(
       primitives.add(p1);
       primitives.lower(p0); // Already on bottom
 
-      verifyPrimitivesRender(primitives);
+      await verifyPrimitivesRender(primitives);
 
-      expect(scene).toPickPrimitive(p1);
+      await expectAsync(Promise.resolve(scene)).toPickPrimitive(p1);
     });
 
-    it("picks a primitive added with lowerToBottom (0)", function () {
+    it("picks a primitive added with lowerToBottom (0)", async function () {
       const p0 = createRectangle();
       const p1 = createRectangle();
 
@@ -492,12 +496,12 @@ describe(
       primitives.add(p1);
       primitives.lowerToBottom(p1); // Moved back
 
-      verifyPrimitivesRender(primitives);
+      await verifyPrimitivesRender(primitives);
 
-      expect(scene).toPickPrimitive(p0);
+      await expectAsync(Promise.resolve(scene)).toPickPrimitive(p0);
     });
 
-    it("picks a primitive added with lowerToBottom (1)", function () {
+    it("picks a primitive added with lowerToBottom (1)", async function () {
       const p0 = createRectangle();
       const p1 = createRectangle();
 
@@ -505,9 +509,9 @@ describe(
       primitives.add(p1);
       primitives.lowerToBottom(p0); // Already on bottom
 
-      verifyPrimitivesRender(primitives);
+      await verifyPrimitivesRender(primitives);
 
-      expect(scene).toPickPrimitive(p1);
+      await expectAsync(Promise.resolve(scene)).toPickPrimitive(p1);
     });
 
     it("is not destroyed when first constructed", function () {

@@ -1,4 +1,5 @@
 import {
+  Cartesian2,
   Cartesian3,
   Color,
   ColorGeometryInstanceAttribute,
@@ -10,7 +11,11 @@ import {
   RuntimeError,
   destroyObject,
 } from "@cesium/core";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUScenePixels,
+} from "../../../../Specs/webgpu.js";
 import Cesium3DTilesTester from "../../../../Specs/Cesium3DTilesTester.js";
 import {
   Cesium3DTileFeature,
@@ -143,8 +148,8 @@ describe(
       return [ulRect, urRect, lrRect, llRect];
     }
 
-    beforeAll(() => {
-      scene = createScene();
+    beforeAll(async () => {
+      scene = await createWebGPUScene();
       camera = scene.camera;
       ellipsoid = Ellipsoid.WGS84;
 
@@ -156,7 +161,7 @@ describe(
     afterAll(() => {
       tilesetPrimitive.destroy();
       globePrimitive.destroy();
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     beforeEach(() => {
@@ -202,7 +207,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePointsTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -210,22 +215,22 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
 
@@ -233,41 +238,45 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePointsTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTilePointFeature);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTilePointFeature);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTilePointFeature);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTilePointFeature);
-          });
+          }
         });
       });
 
@@ -275,7 +284,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePointsTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -289,22 +298,22 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
 
           // Set style to undefined.
 
@@ -313,22 +322,22 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
 
@@ -354,22 +363,22 @@ describe(
           ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
           new Cartesian3(0.0, 0.0, 5.0),
         );
-        expect(scene).toRender(blackPixel);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), blackPixel);
         camera.lookAt(
           ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
           new Cartesian3(0.0, 0.0, 5.0),
         );
-        expect(scene).toRender(blackPixel);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), blackPixel);
         camera.lookAt(
           ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
           new Cartesian3(0.0, 0.0, 5.0),
         );
-        expect(scene).toRender(blackPixel);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), blackPixel);
         camera.lookAt(
           ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
           new Cartesian3(0.0, 0.0, 5.0),
         );
-        expect(scene).toRender(blackPixel);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), blackPixel);
 
         // Set style to undefined.
 
@@ -381,29 +390,29 @@ describe(
           ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
           new Cartesian3(0.0, 0.0, 5.0),
         );
-        expect(scene).toRender(whitePixel);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         camera.lookAt(
           ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
           new Cartesian3(0.0, 0.0, 5.0),
         );
-        expect(scene).toRender(whitePixel);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         camera.lookAt(
           ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
           new Cartesian3(0.0, 0.0, 5.0),
         );
-        expect(scene).toRender(whitePixel);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         camera.lookAt(
           ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
           new Cartesian3(0.0, 0.0, 5.0),
         );
-        expect(scene).toRender(whitePixel);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
       });
 
       it("renders batched points with batch ids", () => {
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePointsWithBatchIdsTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -411,22 +420,22 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
 
@@ -434,7 +443,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePointsWithBatchIdsTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -442,38 +451,42 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTilePointFeature);
             expect(result._batchId).toEqual(0);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTilePointFeature);
             expect(result._batchId).toEqual(1);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTilePointFeature);
             expect(result._batchId).toEqual(3);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTilePointFeature);
             expect(result._batchId).toEqual(2);
-          });
+          }
         });
       });
 
@@ -481,7 +494,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePointsWithBatchTableTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -489,22 +502,22 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
 
@@ -512,7 +525,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePointsWithBatchTableTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -520,38 +533,42 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTilePointFeature);
             expect(result.getProperty("name")).toEqual("upper left");
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTilePointFeature);
             expect(result.getProperty("name")).toEqual("upper right");
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTilePointFeature);
             expect(result.getProperty("name")).toEqual("lower right");
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTilePointFeature);
             expect(result.getProperty("name")).toEqual("lower left");
-          });
+          }
         });
       });
 
@@ -559,7 +576,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePointsBatchedChildrenTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -567,22 +584,22 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
 
@@ -590,7 +607,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePointsBatchedChildrenWithBatchTableTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -598,22 +615,22 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
 
@@ -648,7 +665,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolygonsTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -656,22 +673,22 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
 
@@ -679,17 +696,18 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolygonsTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           camera.lookAt(
             ellipsoid.cartographicToCartesian(
               Rectangle.center(tilesetRectangle),
             ),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
-          });
+          }
         });
       });
 
@@ -697,7 +715,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolygonsTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -711,22 +729,34 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender([255.0, 0.0, 0.0, 255.0]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [255.0, 0.0, 0.0, 255.0],
+          );
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender([255.0, 0.0, 0.0, 255.0]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [255.0, 0.0, 0.0, 255.0],
+          );
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender([255.0, 0.0, 0.0, 255.0]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [255.0, 0.0, 0.0, 255.0],
+          );
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender([255.0, 0.0, 0.0, 255.0]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [255.0, 0.0, 0.0, 255.0],
+          );
 
           // Set show to true.
 
@@ -737,22 +767,22 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
 
           // Set style to undefined.
 
@@ -761,22 +791,22 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
 
@@ -784,7 +814,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolygonsTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -798,22 +828,22 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(blackPixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), blackPixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(blackPixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), blackPixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(blackPixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), blackPixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(blackPixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), blackPixel);
 
           // Set style to undefined.
 
@@ -822,22 +852,22 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
 
@@ -849,7 +879,7 @@ describe(
           {
             classificationType: ClassificationType.CESIUM_3D_TILE,
           },
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           camera.lookAt(
             ellipsoid.cartographicToCartesian(
               Rectangle.center(tilesetRectangle),
@@ -859,11 +889,11 @@ describe(
 
           globeMockPrimitive.show = false;
           tilesetMockPrimitive.show = true;
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
 
           globeMockPrimitive.show = true;
           tilesetMockPrimitive.show = false;
-          expect(scene).toRender(depthColor);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), depthColor);
         });
       });
 
@@ -875,7 +905,7 @@ describe(
           {
             classificationType: ClassificationType.TERRAIN,
           },
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           camera.lookAt(
             ellipsoid.cartographicToCartesian(
               Rectangle.center(tilesetRectangle),
@@ -885,11 +915,11 @@ describe(
 
           globeMockPrimitive.show = false;
           tilesetMockPrimitive.show = true;
-          expect(scene).toRender(depthColor);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), depthColor);
 
           globeMockPrimitive.show = true;
           tilesetMockPrimitive.show = false;
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
 
@@ -901,7 +931,7 @@ describe(
           {
             classificationType: ClassificationType.BOTH,
           },
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           camera.lookAt(
             ellipsoid.cartographicToCartesian(
               Rectangle.center(tilesetRectangle),
@@ -911,11 +941,11 @@ describe(
 
           globeMockPrimitive.show = false;
           tilesetMockPrimitive.show = true;
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
 
           globeMockPrimitive.show = true;
           tilesetMockPrimitive.show = false;
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
 
@@ -923,7 +953,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolygonsWithBatchIdsTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -931,22 +961,22 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
 
@@ -954,7 +984,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolygonsWithBatchIdsTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -962,38 +992,42 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
             expect(result._batchId).toEqual(0);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
             expect(result._batchId).toEqual(1);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
             expect(result._batchId).toEqual(3);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
             expect(result._batchId).toEqual(2);
-          });
+          }
         });
       });
 
@@ -1001,7 +1035,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolygonsWithBatchTableTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -1009,22 +1043,22 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
 
@@ -1032,7 +1066,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolygonsWithBatchTableTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -1040,38 +1074,42 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
             expect(result.getProperty("name")).toEqual("upper left");
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
             expect(result.getProperty("name")).toEqual("upper right");
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
             expect(result.getProperty("name")).toEqual("lower right");
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
             expect(result.getProperty("name")).toEqual("lower left");
-          });
+          }
         });
       });
 
@@ -1079,7 +1117,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolygonsBatchedChildrenTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -1087,22 +1125,22 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
 
@@ -1110,7 +1148,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolygonsBatchedChildrenWithBatchTable,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -1118,22 +1156,22 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
     });
@@ -1154,7 +1192,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolylinesTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
 
@@ -1172,40 +1210,44 @@ describe(
           );
 
           camera.lookAt(nwCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           camera.lookAt(neCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           camera.lookAt(seCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           camera.lookAt(swCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
         });
       });
 
@@ -1213,7 +1255,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolylinesTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -1221,34 +1263,38 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.northwest(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.northeast(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.southeast(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.southwest(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
-          });
+          }
         });
       });
 
@@ -1256,7 +1302,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolylinesTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
 
@@ -1280,16 +1326,28 @@ describe(
           });
 
           camera.lookAt(nwCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRender([255.0, 0.0, 0.0, 255.0]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [255.0, 0.0, 0.0, 255.0],
+          );
 
           camera.lookAt(neCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRender([255.0, 0.0, 0.0, 255.0]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [255.0, 0.0, 0.0, 255.0],
+          );
 
           camera.lookAt(seCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRender([255.0, 0.0, 0.0, 255.0]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [255.0, 0.0, 0.0, 255.0],
+          );
 
           camera.lookAt(swCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRender([255.0, 0.0, 0.0, 255.0]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [255.0, 0.0, 0.0, 255.0],
+          );
 
           // Set show to true.
 
@@ -1298,80 +1356,88 @@ describe(
           });
 
           camera.lookAt(nwCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           camera.lookAt(neCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           camera.lookAt(seCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           camera.lookAt(swCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           // Set show to undefined.
 
           tileset.style = undefined;
 
           camera.lookAt(nwCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           camera.lookAt(neCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           camera.lookAt(seCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           camera.lookAt(swCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
         });
       });
 
@@ -1379,7 +1445,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolylinesTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
 
@@ -1403,56 +1469,60 @@ describe(
           });
 
           camera.lookAt(nwCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRender(blackPixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), blackPixel);
 
           camera.lookAt(neCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRender(blackPixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), blackPixel);
 
           camera.lookAt(seCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRender(blackPixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), blackPixel);
 
           camera.lookAt(swCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRender(blackPixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), blackPixel);
 
           // Set show to undefined.
 
           tileset.style = undefined;
 
           camera.lookAt(nwCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           camera.lookAt(neCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           camera.lookAt(seCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           camera.lookAt(swCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
         });
       });
 
@@ -1464,7 +1534,7 @@ describe(
           {
             classificationType: ClassificationType.CESIUM_3D_TILE,
           },
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           camera.lookAt(
             ellipsoid.cartographicToCartesian(
               Rectangle.northeast(tilesetRectangle),
@@ -1474,11 +1544,11 @@ describe(
 
           globeMockPrimitive.show = false;
           tilesetMockPrimitive.show = true;
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
 
           globeMockPrimitive.show = true;
           tilesetMockPrimitive.show = false;
-          expect(scene).toRender(depthColor);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), depthColor);
         });
       });
 
@@ -1490,7 +1560,7 @@ describe(
           {
             classificationType: ClassificationType.TERRAIN,
           },
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           camera.lookAt(
             ellipsoid.cartographicToCartesian(
               Rectangle.northeast(tilesetRectangle),
@@ -1500,11 +1570,11 @@ describe(
 
           globeMockPrimitive.show = false;
           tilesetMockPrimitive.show = true;
-          expect(scene).toRender(depthColor);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), depthColor);
 
           globeMockPrimitive.show = true;
           tilesetMockPrimitive.show = false;
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
 
@@ -1516,7 +1586,7 @@ describe(
           {
             classificationType: ClassificationType.BOTH,
           },
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           camera.lookAt(
             ellipsoid.cartographicToCartesian(
               Rectangle.northeast(tilesetRectangle),
@@ -1526,11 +1596,11 @@ describe(
 
           globeMockPrimitive.show = false;
           tilesetMockPrimitive.show = true;
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
 
           globeMockPrimitive.show = true;
           tilesetMockPrimitive.show = false;
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
 
@@ -1538,7 +1608,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolylinesWithBatchIdsTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -1557,40 +1627,44 @@ describe(
           );
 
           camera.lookAt(nwCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           camera.lookAt(neCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           camera.lookAt(seCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           camera.lookAt(swCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
         });
       });
 
@@ -1598,7 +1672,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolylinesWithBatchIdsTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -1606,38 +1680,42 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.northwest(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
             expect(result._batchId).toEqual(0);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.northeast(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
             expect(result._batchId).toEqual(1);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.southeast(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
             expect(result._batchId).toEqual(3);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.southwest(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
             expect(result._batchId).toEqual(2);
-          });
+          }
         });
       });
 
@@ -1645,7 +1723,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolylinesWithBatchTableTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -1664,40 +1742,44 @@ describe(
           );
 
           camera.lookAt(nwCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           camera.lookAt(neCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           camera.lookAt(seCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
 
           camera.lookAt(swCorner, new Cartesian3(0.0, 0.0, 5.0));
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
         });
       });
 
@@ -1705,7 +1787,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolylinesWithBatchTableTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -1713,38 +1795,42 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.northwest(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
             expect(result.getProperty("name")).toEqual("upper left");
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.northeast(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
             expect(result.getProperty("name")).toEqual("upper right");
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.southeast(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
             expect(result.getProperty("name")).toEqual("lower right");
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.southwest(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
             expect(result.getProperty("name")).toEqual("lower left");
-          });
+          }
         });
       });
 
@@ -1752,7 +1838,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolylinesBatchedChildrenTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -1760,46 +1846,50 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.northwest(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.northeast(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.southeast(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.southwest(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
         });
       });
 
@@ -1807,7 +1897,7 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTilePolylinesBatchedChildrenWithBatchTableTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           // Subdivide the rectangle into 4, and look at the center of each sub-rectangle.
           const [ulRect, urRect, lrRect, llRect] =
             subdivideRectangle(tilesetRectangle);
@@ -1815,46 +1905,50 @@ describe(
             ellipsoid.cartographicToCartesian(Rectangle.northwest(ulRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.northeast(urRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.southeast(lrRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.southwest(llRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
         });
       });
 
@@ -2008,30 +2102,31 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTileCombinedTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(polygonRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
           camera.lookAt(
             ellipsoid.cartographicToCartesian(
               Rectangle.southeast(polylineRect),
             ),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(pointRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
 
@@ -2039,33 +2134,36 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTileCombinedTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(polygonRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(
               Rectangle.southeast(polylineRect),
             ),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(pointRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTilePointFeature);
-          });
+          }
         });
       });
 
@@ -2073,12 +2171,12 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTileCombinedWithBatchIdsTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(polygonRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
 
           camera.lookAt(
             ellipsoid.cartographicToCartesian(
@@ -2086,18 +2184,19 @@ describe(
             ),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRenderAndCall((rgba) => {
+          {
+            const rgba = await readWebGPUScenePixels(scene);
             // Account for mitering at the corners.
             expect(rgba[0]).toBeCloseTo(255, -1);
             expect(rgba[1]).toBeCloseTo(255, -1);
             expect(rgba[2]).toBeCloseTo(255, -1);
             expect(rgba[3]).toEqual(255);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(pointRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toRender(whitePixel);
+          expectWebGPUPixels(await readWebGPUScenePixels(scene), whitePixel);
         });
       });
 
@@ -2105,36 +2204,39 @@ describe(
         return Cesium3DTilesTester.loadTileset(
           scene,
           vectorTileCombinedWithBatchIdsTileset,
-        ).then((tileset) => {
+        ).then(async (tileset) => {
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(polygonRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
             expect(result._batchId).toEqual(2);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(
               Rectangle.southeast(polylineRect),
             ),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTileFeature);
             expect(result._batchId).toEqual(1);
-          });
+          }
           camera.lookAt(
             ellipsoid.cartographicToCartesian(Rectangle.center(pointRect)),
             new Cartesian3(0.0, 0.0, 5.0),
           );
-          expect(scene).toPickAndCall((result) => {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result).toBeDefined();
             expect(result).toBeInstanceOf(Cesium3DTilePointFeature);
             expect(result._batchId).toEqual(0);
-          });
+          }
         });
       });
     });

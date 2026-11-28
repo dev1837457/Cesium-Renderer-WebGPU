@@ -1,28 +1,29 @@
 import {
   BoundingSphere,
   BoxGeometry,
+  Color,
   Cartesian3,
   DeveloperError,
   Frozen,
   Matrix4,
   VertexFormat,
-  combine,
   defined,
   destroyObject,
 } from "@cesium/core";
+import Buffer from "../Renderer/Buffer.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import VertexArray from "../Renderer/VertexArray.js";
-import EllipsoidFS from "../Shaders/EllipsoidFS.js";
-import EllipsoidVS from "../Shaders/EllipsoidVS.js";
+import ellipsoidSource from "../Shaders/WebGPU/Ellipsoid.js";
+import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
 import BlendingState from "./BlendingState.js";
 import CullFace from "./CullFace.js";
 import Material from "./Material.js";
 import SceneMode from "./SceneMode.js";
+import createSurfaceMaterial from "./SurfaceMaterial.js";
 
 const attributeLocations = {
   position: 0,
@@ -165,7 +166,6 @@ function EllipsoidPrimitive(options) {
    * @private
    */
   this.onlySunLighting = options.onlySunLighting ?? false;
-  this._onlySunLighting = false;
 
   /**
    * @private
@@ -178,7 +178,6 @@ function EllipsoidPrimitive(options) {
   this._rs = undefined;
   this._va = undefined;
 
-  this._pickSP = undefined;
   this._pickId = undefined;
 
   this._colorCommand = new DrawCommand({
@@ -189,21 +188,8 @@ function EllipsoidPrimitive(options) {
     pickOnly: true,
   });
 
-  const that = this;
-  this._uniforms = {
-    u_radii: function () {
-      return that.radii;
-    },
-    u_oneOverEllipsoidRadiiSquared: function () {
-      return that._oneOverEllipsoidRadiiSquared;
-    },
-  };
-
-  this._pickUniforms = {
-    czm_pickColor: function () {
-      return that._pickId.color;
-    },
-  };
+  this._colorCommand.uniformMap = { ellipsoid: () => this };
+  this._pickCommand.uniformMap = this._colorCommand.uniformMap;
 }
 
 function getVertexArray(context) {
@@ -230,6 +216,101 @@ function getVertexArray(context) {
 
   context.cache.ellipsoidPrimitive_vertexArray = vertexArray;
   return vertexArray;
+}
+
+const ellipsoidUniforms = new Float32Array(88);
+const normalScratch = new Matrix4();
+
+function bindEllipsoid(pipeline, command, context, surfaceMaterial) {
+  const ellipsoid = command.uniformMap.ellipsoid();
+  const state = context.uniformState;
+  const values = ellipsoidUniforms;
+  Matrix4.pack(state.modelView, values, 0);
+  Matrix4.pack(state.inverseModelView, values, 16);
+  Matrix4.pack(state.projection, values, 32);
+  Matrix4.pack(
+    Matrix4.fromRotationTranslation(
+      state.normal,
+      Cartesian3.ZERO,
+      normalScratch,
+    ),
+    values,
+    48,
+  );
+  Cartesian3.pack(ellipsoid.radii, values, 64);
+  Color.pack(ellipsoid.material.uniforms.color ?? Color.WHITE, values, 68);
+  Color.pack(ellipsoid._pickId?.color ?? Color.TRANSPARENT, values, 72);
+  const light = ellipsoid.onlySunLighting
+    ? state.sunDirectionEC
+    : state.lightDirectionEC;
+  Cartesian3.pack(light, values, 76);
+  values[80] = state.currentFrustum.x;
+  values[81] = state.farDepthFromNearPlusOne;
+  values[82] = state.oneOverLog2FarDepthFromNearPlusOne;
+  values[83] = ellipsoid._useLogDepth ? 1 : 0;
+  values[84] = ellipsoid.material.uniforms.repeat?.x ?? 1;
+  values[85] = ellipsoid.material.uniforms.repeat?.y ?? 1;
+
+  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
+  context.destroyAfterFrame(buffer);
+  const entries = [{ binding: 0, resource: { buffer: buffer._getBuffer() } }];
+  if (surfaceMaterial === undefined) {
+    const texture =
+      ellipsoid.material._textures.image ?? context.defaultTexture;
+    entries.push(
+      { binding: 1, resource: texture.view },
+      { binding: 2, resource: texture.gpuSampler },
+    );
+  } else {
+    surfaceMaterial.bind(context, ellipsoid.material, entries);
+  }
+  return [
+    context.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries,
+    }),
+  ];
+}
+
+function createEllipsoidShaderProgram(ellipsoid, context) {
+  const { material } = ellipsoid;
+  const directColor =
+    (material.type === Material.ColorType ||
+      material.type === Material.ImageType) &&
+    material.fabric.source === undefined &&
+    material.fabric.components === undefined;
+  const surface = directColor ? undefined : createSurfaceMaterial(material, 1);
+  const bindings =
+    surface?.shader ??
+    `
+    @group(0) @binding(1) var image: texture_2d<f32>;
+    @group(0) @binding(2) var imageSampler: sampler;
+  `;
+  const sample =
+    surface === undefined
+      ? "textureSampleLevel(image, imageSampler, vec2f(uv.x * uniforms.surface.x, 1.0 - uv.y * uniforms.surface.y), 0.0) * uniforms.color"
+      : `${surface.functionName}(uv${surface.lighting ? ", position" : ""})`;
+  const shade = surface?.lighting
+    ? "base"
+    : "vec4f(base.rgb * (0.3 + 0.7 * diffuse) + vec3f(0.1 * pow(specular, 8.0)), base.a)";
+  const source =
+    `diagnostic(off, derivative_uniformity);\n${ellipsoidSource}\n${weightedTranslucency}`
+      .replace("ELLIPSOID_SURFACE_BINDINGS", bindings)
+      .replace("SAMPLE_ELLIPSOID_MATERIAL", sample)
+      .replace("SHADE_ELLIPSOID_MATERIAL", shade);
+  return ShaderProgram.replaceCache({
+    context,
+    shaderProgram: ellipsoid._sp,
+    vertexShaderSource: source,
+    fragmentShaderSource: source,
+    vertexShaderEntryPoint: "vertex",
+    fragmentShaderEntryPoint: "fragment",
+    pickFragmentEntryPoint: "pick",
+    oitFragmentEntryPoint: "oit",
+    bindingKey: "ellipsoid",
+    getBindGroups: (pipeline, command, context) =>
+      bindEllipsoid(pipeline, command, context, surface),
+  });
 }
 
 /**
@@ -281,7 +362,7 @@ EllipsoidPrimitive.prototype.update = function (frameState) {
       },
       // Only write depth when EXT_frag_depth is supported since the depth for
       // the bounding box is wrong; it is not the true depth of the ray casted ellipsoid.
-      depthMask: !translucent && context.fragmentDepth,
+      depthMask: !translucent,
       blending: translucent ? BlendingState.ALPHA_BLEND : undefined,
     });
   }
@@ -333,56 +414,16 @@ EllipsoidPrimitive.prototype.update = function (frameState) {
   const materialChanged = this._material !== this.material;
   this._material = this.material;
   this._material.update(context);
-
-  const lightingChanged = this.onlySunLighting !== this._onlySunLighting;
-  this._onlySunLighting = this.onlySunLighting;
-
-  const useLogDepth = frameState.useLogDepth;
-  const useLogDepthChanged = this._useLogDepth !== useLogDepth;
-  this._useLogDepth = useLogDepth;
+  this._useLogDepth = frameState.useLogDepth;
 
   const colorCommand = this._colorCommand;
-  let vs;
-  let fs;
-
-  // Recompile shader when material, lighting, or translucency changes
-  if (
-    materialChanged ||
-    lightingChanged ||
-    translucencyChanged ||
-    useLogDepthChanged
-  ) {
-    vs = new ShaderSource({
-      sources: [EllipsoidVS],
-    });
-    fs = new ShaderSource({
-      sources: [this.material.shaderSource, EllipsoidFS],
-    });
-    if (this.onlySunLighting) {
-      fs.defines.push("ONLY_SUN_LIGHTING");
-    }
-    if (!translucent && context.fragmentDepth) {
-      fs.defines.push("WRITE_DEPTH");
-    }
-    if (this._useLogDepth) {
-      vs.defines.push("LOG_DEPTH");
-      fs.defines.push("LOG_DEPTH");
-    }
-
-    this._sp = ShaderProgram.replaceCache({
-      context: context,
-      shaderProgram: this._sp,
-      vertexShaderSource: vs,
-      fragmentShaderSource: fs,
-      attributeLocations: attributeLocations,
-    });
-
-    colorCommand.vertexArray = this._va;
-    colorCommand.renderState = this._rs;
-    colorCommand.shaderProgram = this._sp;
-    colorCommand.uniformMap = combine(this._uniforms, this.material._uniforms);
-    colorCommand.executeInClosestFrustum = translucent;
+  if (this._sp === undefined || materialChanged) {
+    this._sp = createEllipsoidShaderProgram(this, context);
   }
+  colorCommand.vertexArray = this._va;
+  colorCommand.renderState = this._rs;
+  colorCommand.shaderProgram = this._sp;
+  colorCommand.executeInClosestFrustum = translucent;
 
   const commandList = frameState.commandList;
   const passes = frameState.passes;
@@ -408,48 +449,10 @@ EllipsoidPrimitive.prototype.update = function (frameState) {
       });
     }
 
-    // Recompile shader when material changes
-    if (
-      materialChanged ||
-      lightingChanged ||
-      !defined(this._pickSP) ||
-      useLogDepthChanged
-    ) {
-      vs = new ShaderSource({
-        sources: [EllipsoidVS],
-      });
-      fs = new ShaderSource({
-        sources: [this.material.shaderSource, EllipsoidFS],
-        pickColorQualifier: "uniform",
-      });
-      if (this.onlySunLighting) {
-        fs.defines.push("ONLY_SUN_LIGHTING");
-      }
-      if (!translucent && context.fragmentDepth) {
-        fs.defines.push("WRITE_DEPTH");
-      }
-      if (this._useLogDepth) {
-        vs.defines.push("LOG_DEPTH");
-        fs.defines.push("LOG_DEPTH");
-      }
-
-      this._pickSP = ShaderProgram.replaceCache({
-        context: context,
-        shaderProgram: this._pickSP,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: attributeLocations,
-      });
-
-      pickCommand.vertexArray = this._va;
-      pickCommand.renderState = this._rs;
-      pickCommand.shaderProgram = this._pickSP;
-      pickCommand.uniformMap = combine(
-        combine(this._uniforms, this._pickUniforms),
-        this.material._uniforms,
-      );
-      pickCommand.executeInClosestFrustum = translucent;
-    }
+    pickCommand.vertexArray = this._va;
+    pickCommand.renderState = this._rs;
+    pickCommand.shaderProgram = this._sp.getPickProgram();
+    pickCommand.executeInClosestFrustum = translucent;
 
     pickCommand.boundingVolume = this._boundingSphere;
     pickCommand.modelMatrix = this._computedModelMatrix;
@@ -491,7 +494,6 @@ EllipsoidPrimitive.prototype.isDestroyed = function () {
  */
 EllipsoidPrimitive.prototype.destroy = function () {
   this._sp = this._sp && this._sp.destroy();
-  this._pickSP = this._pickSP && this._pickSP.destroy();
   this._pickId = this._pickId && this._pickId.destroy();
   return destroyObject(this);
 };

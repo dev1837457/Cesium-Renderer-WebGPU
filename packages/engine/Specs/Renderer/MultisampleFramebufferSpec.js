@@ -1,38 +1,38 @@
-import { Color, PixelDatatype, PixelFormat, PrimitiveType } from "@cesium/core";
+import {
+  Color,
+  PixelDatatype,
+  PixelFormat,
+  WebGLConstants,
+} from "@cesium/core";
 import {
   ClearCommand,
-  Buffer,
-  BufferUsage,
-  DrawCommand,
   MultisampleFramebuffer,
   Texture,
   Renderbuffer,
   RenderbufferFormat,
   RenderState,
-  ShaderProgram,
-  VertexArray,
 } from "../../index.js";
-import createContext from "../../../../Specs/createContext.js";
+import { createWebGPUContext } from "../../../../Specs/createContext.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUPixels,
+} from "../../../../Specs/webgpu.js";
 
 describe(
   "Renderer/MultisampleFramebuffer",
   function () {
     let context;
-    let sp;
-    let va;
     let framebuffer;
 
-    beforeAll(function () {
-      context = createContext();
+    beforeAll(async function () {
+      context = await createWebGPUContext();
     });
 
     afterAll(function () {
-      context.destroyForSpecs();
+      context?.destroyForSpecs();
     });
 
     afterEach(function () {
-      sp = sp && sp.destroy();
-      va = va && va.destroy();
       framebuffer = framebuffer && framebuffer.destroy();
     });
 
@@ -74,281 +74,183 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("creates read and draw framebuffers", function () {
-      if (!context.depthTexture) {
-        return;
-      }
-
-      framebuffer = new MultisampleFramebuffer({
-        context: context,
+    function createMultisampleFramebuffer(useDepth = false) {
+      const attachments = {
+        context,
         width: 1,
         height: 1,
-        colorTextures: [
-          new Texture({
-            context: context,
-            width: 1,
-            height: 1,
-          }),
-        ],
+        colorTextures: [new Texture({ context, width: 1, height: 1 })],
         colorRenderbuffers: [
           new Renderbuffer({
-            context: context,
+            context,
+            width: 1,
+            height: 1,
             format: RenderbufferFormat.RGBA8,
+            numSamples: 4,
           }),
         ],
-        depthStencilTexture: new Texture({
-          context: context,
+      };
+      if (useDepth) {
+        attachments.depthStencilTexture = new Texture({
+          context,
           width: 1,
           height: 1,
           pixelFormat: PixelFormat.DEPTH_STENCIL,
           pixelDatatype: PixelDatatype.UNSIGNED_INT_24_8,
-        }),
-        depthStencilRenderbuffer: new Renderbuffer({
-          context: context,
-          format: RenderbufferFormat.DEPTH_STENCIL,
-        }),
-      });
-      const readFB = framebuffer.getRenderFramebuffer();
-      const drawFB = framebuffer.getColorFramebuffer();
-      expect(readFB).toBeDefined();
-      expect(readFB.getColorRenderbuffer(0)).toBeDefined();
-      expect(readFB.depthStencilRenderbuffer).toBeDefined();
-      expect(drawFB).toBeDefined();
-      expect(drawFB.getColorTexture(0)).toBeDefined();
-      expect(drawFB.depthStencilTexture).toBeDefined();
-    });
-
-    function renderColor(framebuffer, color) {
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "uniform vec4 color; void main() { out_FragColor = color; }";
-      sp = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: {
-          position: 0,
-        },
-      });
-
-      va = new VertexArray({
-        context: context,
-        attributes: [
-          {
-            index: 0,
-            vertexBuffer: Buffer.createVertexBuffer({
-              context: context,
-              typedArray: new Float32Array([0, 0, 0, 1]),
-              usage: BufferUsage.STATIC_DRAW,
-            }),
-            componentsPerAttribute: 4,
-          },
-        ],
-      });
-
-      const uniformMap = {
-        color: function () {
-          return color;
-        },
-      };
-
-      const command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        uniformMap: uniformMap,
-        framebuffer: framebuffer,
-      });
-      command.execute(context);
-    }
-
-    it("blits color attachments", function () {
-      if (!context.webgl2) {
-        return;
-      }
-
-      framebuffer = new MultisampleFramebuffer({
-        context: context,
-        width: 1,
-        height: 1,
-        colorTextures: [
-          new Texture({
-            context: context,
-            width: 1,
-            height: 1,
-          }),
-        ],
-        colorRenderbuffers: [
-          new Renderbuffer({
-            context: context,
-            format: RenderbufferFormat.RGBA8,
-            numSamples: 2,
-          }),
-        ],
-      });
-
-      const renderFB = framebuffer.getRenderFramebuffer();
-      renderColor(renderFB, new Color(0.0, 1.0, 0.0, 1.0));
-      framebuffer.blitFramebuffers(context);
-      const colorFB = framebuffer.getColorFramebuffer();
-      expect({
-        context: context,
-        framebuffer: colorFB,
-      }).toReadPixels([0, 255, 0, 255]);
-    });
-
-    function renderAndBlitDepthAttachment(framebuffer) {
-      const renderFB = framebuffer.getRenderFramebuffer();
-      const colorFB = framebuffer.getColorFramebuffer();
-      ClearCommand.ALL.execute(context);
-
-      const framebufferClear = new ClearCommand({
-        depth: 1.0,
-        framebuffer: renderFB,
-      });
-
-      framebufferClear.execute(context);
-
-      // 1 of 3.  Render green point into color attachment.
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(0.0, 1.0, 0.0, 1.0); }";
-      sp = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: {
-          position: 0,
-        },
-      });
-
-      va = new VertexArray({
-        context: context,
-        attributes: [
-          {
-            index: 0,
-            vertexBuffer: Buffer.createVertexBuffer({
-              context: context,
-              typedArray: new Float32Array([0, 0, 0, 1]),
-              usage: BufferUsage.STATIC_DRAW,
-            }),
-            componentsPerAttribute: 4,
-          },
-        ],
-      });
-
-      let command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        framebuffer: renderFB,
-        renderState: RenderState.fromCache({
-          depthTest: {
-            enabled: true,
-          },
-        }),
-      });
-      command.execute(context);
-
-      // 2 of 3.  Verify default color buffer is still black.
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      framebuffer.blitFramebuffers(context);
-
-      // 3 of 3.  Render green to default color buffer by reading from blitted color attachment
-      const vs2 =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs2 =
-        "uniform sampler2D u_texture; void main() { out_FragColor = texture(u_texture, vec2(0.0)).rrrr; }";
-      const sp2 = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs2,
-        fragmentShaderSource: fs2,
-        attributeLocations: {
-          position: 0,
-        },
-      });
-      const uniformMap = {
-        u_texture: function () {
-          return colorFB.depthStencilTexture;
-        },
-      };
-
-      command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp2,
-        vertexArray: va,
-        uniformMap: uniformMap,
-      });
-      command.execute(context);
-
-      sp2.destroy();
-
-      return context.readPixels();
-    }
-
-    it("blits depth-stencil attachments", function () {
-      if (!context.webgl2 || !context.depthTexture) {
-        return;
-      }
-
-      framebuffer = new MultisampleFramebuffer({
-        context: context,
-        width: 1,
-        height: 1,
-        colorTextures: [
-          new Texture({
-            context: context,
-            width: 1,
-            height: 1,
-          }),
-        ],
-        colorRenderbuffers: [
-          new Renderbuffer({
-            context: context,
-            format: RenderbufferFormat.RGBA8,
-            numSamples: 2,
-          }),
-        ],
-        depthStencilTexture: new Texture({
-          context: context,
-          width: 1,
-          height: 1,
-          pixelFormat: PixelFormat.DEPTH_STENCIL,
-          pixelDatatype: PixelDatatype.UNSIGNED_INT_24_8,
-        }),
-        depthStencilRenderbuffer: new Renderbuffer({
-          context: context,
+        });
+        attachments.depthStencilRenderbuffer = new Renderbuffer({
+          context,
           width: 1,
           height: 1,
           format: RenderbufferFormat.DEPTH24_STENCIL8,
-          numSamples: 2,
-        }),
-      });
+          numSamples: 4,
+          sampled: true,
+        });
+      }
+      return new MultisampleFramebuffer(attachments);
+    }
 
-      expect(renderAndBlitDepthAttachment(framebuffer)).toEqualEpsilon(
-        [128, 128, 128, 255],
-        1,
+    it("creates read and draw framebuffers", function () {
+      framebuffer = createMultisampleFramebuffer(true);
+      const multisampled = framebuffer.getRenderFramebuffer();
+      const resolved = framebuffer.getColorFramebuffer();
+      expect(multisampled.sampleCount).toBe(4);
+      expect(multisampled.getColorRenderbuffer(0)).toBeDefined();
+      expect(multisampled.depthStencilRenderbuffer).toBeDefined();
+      expect(resolved.sampleCount).toBe(1);
+      expect(resolved.getColorTexture(0)).toBeDefined();
+      expect(resolved.depthStencilTexture).toBeDefined();
+    });
+
+    it("blits color attachments", async function () {
+      framebuffer = createMultisampleFramebuffer();
+      const draw = context.createViewportQuadCommand(
+        "@fragment fn main() -> @location(0) vec4f { return vec4f(0.0, 1.0, 0.0, 1.0); }",
+        { framebuffer: framebuffer.getRenderFramebuffer() },
       );
+      try {
+        const pixels = await readWebGPUPixels(
+          context,
+          () => {
+            draw.execute(context);
+            framebuffer.blitFramebuffers(context);
+          },
+          { framebuffer: framebuffer.getColorFramebuffer() },
+        );
+        expectWebGPUPixels(pixels, [0, 255, 0, 255]);
+      } finally {
+        draw.shaderProgram.destroy();
+      }
+    });
+
+    it("blits depth-stencil attachments", async function () {
+      framebuffer = createMultisampleFramebuffer(true);
+      const multisampled = framebuffer.getRenderFramebuffer();
+      const resolved = framebuffer.getColorFramebuffer();
+      const clear = new ClearCommand({
+        color: Color.BLACK,
+        depth: 1,
+        stencil: 0,
+        framebuffer: multisampled,
+      });
+      const draw = context.createViewportQuadCommand(
+        `
+        struct Output {
+          @location(0) color: vec4f,
+          @builtin(frag_depth) depth: f32,
+        }
+        @fragment fn main() -> Output { return Output(vec4f(0.0, 1.0, 0.0, 1.0), 0.5); }
+        `,
+        {
+          framebuffer: multisampled,
+          renderState: RenderState.fromCache({
+            depthTest: { enabled: true },
+            stencilTest: {
+              enabled: true,
+              reference: 0xa5,
+              frontOperation: { zPass: WebGLConstants.REPLACE },
+              backOperation: { zPass: WebGLConstants.REPLACE },
+            },
+          }),
+        },
+      );
+      const readDepth = context.createViewportQuadCommand(
+        `
+        @group(0) @binding(0) var depthTexture: texture_depth_2d;
+        @fragment fn main() -> @location(0) vec4f {
+          return vec4f(vec3f(textureLoad(depthTexture, vec2i(0), 0)), 1.0);
+        }
+        `,
+        {
+          textureBindings: ["depthTexture"],
+          uniformMap: { depthTexture: () => resolved.depthStencilTexture },
+        },
+      );
+      const testStencil = context.createViewportQuadCommand(
+        "@fragment fn main() -> @location(0) vec4f { return vec4f(0.0, 0.0, 1.0, 1.0); }",
+        { framebuffer: resolved },
+      );
+      try {
+        const pixels = await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          clear.execute(context);
+          draw.execute(context);
+          framebuffer.blitFramebuffers(context, true);
+          readDepth.execute(context);
+        });
+        expectWebGPUPixels(pixels, [128, 128, 128, 255], 1);
+        testStencil.renderState = RenderState.fromCache({
+          stencilTest: {
+            enabled: true,
+            frontFunction: WebGLConstants.EQUAL,
+            backFunction: WebGLConstants.EQUAL,
+            reference: 0xa5,
+          },
+        });
+        const stencilPixels = await readWebGPUPixels(
+          context,
+          () => testStencil.execute(context),
+          { framebuffer: resolved },
+        );
+        expectWebGPUPixels(stencilPixels, [0, 0, 255, 255]);
+
+        testStencil.renderState = RenderState.fromCache({
+          stencilTest: {
+            enabled: true,
+            frontFunction: WebGLConstants.EQUAL,
+            backFunction: WebGLConstants.EQUAL,
+            reference: 0x80,
+          },
+        });
+        const maskedPixels = await readWebGPUPixels(
+          context,
+          () => {
+            framebuffer.blitFramebuffers(context, true, 0x80);
+            new ClearCommand({
+              color: Color.BLACK,
+              framebuffer: resolved,
+            }).execute(context);
+            testStencil.execute(context);
+          },
+          { framebuffer: resolved },
+        );
+        expectWebGPUPixels(maskedPixels, [0, 0, 255, 255]);
+      } finally {
+        draw.shaderProgram.destroy();
+        readDepth.shaderProgram.destroy();
+        testStencil.shaderProgram.destroy();
+      }
     });
 
     it("destroys", function () {
-      const f = new MultisampleFramebuffer({
-        context: context,
-        width: 1,
-        height: 1,
-      });
+      const f = createMultisampleFramebuffer();
       expect(f.isDestroyed()).toEqual(false);
       f.destroy();
       expect(f.isDestroyed()).toEqual(true);
     });
 
     it("fails to destroy", function () {
-      const f = new MultisampleFramebuffer({
-        context: context,
-        width: 1,
-        height: 1,
-      });
+      const f = createMultisampleFramebuffer();
       f.destroy();
 
       expect(function () {
@@ -356,7 +258,7 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("throws when there is no context", function () {
+    it("throws when there are no attachments", function () {
       expect(function () {
         return new MultisampleFramebuffer();
       }).toThrowDeveloperError();

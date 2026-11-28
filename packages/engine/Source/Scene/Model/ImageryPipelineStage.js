@@ -223,6 +223,7 @@ class ImageryPipelineStage {
     numImageryTexCoordAttributes,
   ) {
     const shaderBuilder = renderResources.shaderBuilder;
+    renderResources.imageryInputs = imageryInputs;
 
     const imageryFlags =
       ImageryPipelineStage._computeImageryFlags(imageryLayersArray);

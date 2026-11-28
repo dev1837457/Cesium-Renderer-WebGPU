@@ -10,17 +10,14 @@ import {
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
-import ShaderProgram from "../Renderer/ShaderProgram.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
-import ShadowVolumeAppearanceVS from "../Shaders/ShadowVolumeAppearanceVS.js";
-import ShadowVolumeFS from "../Shaders/ShadowVolumeFS.js";
 import BlendingState from "./BlendingState.js";
 import ClassificationType from "./ClassificationType.js";
 import DepthFunction from "./DepthFunction.js";
 import PerInstanceColorAppearance from "./PerInstanceColorAppearance.js";
 import Primitive from "./Primitive.js";
-import SceneMode from "./SceneMode.js";
+import createClassificationShaders from "./ClassificationPrimitiveShaderProgram.js";
 import ShadowVolumeAppearance from "./ShadowVolumeAppearance.js";
+import SceneMode from "./SceneMode.js";
 import StencilConstants from "./StencilConstants.js";
 import StencilFunction from "./StencilFunction.js";
 import StencilOperation from "./StencilOperation.js";
@@ -142,6 +139,7 @@ function ClassificationPrimitive(options) {
 
   this._sp = undefined;
   this._spStencil = undefined;
+  this._coverageBuffer = undefined;
   this._spPick = undefined;
   this._spColor = undefined;
 
@@ -332,15 +330,16 @@ ClassificationPrimitive.isSupported = function (scene) {
 };
 
 function getStencilDepthRenderState(enableStencil, mask3DTiles) {
+  const drawVolume = !enableStencil;
   const stencilFunction = mask3DTiles
     ? StencilFunction.EQUAL
     : StencilFunction.ALWAYS;
   return {
     colorMask: {
-      red: false,
-      green: false,
-      blue: false,
-      alpha: false,
+      red: drawVolume,
+      green: drawVolume,
+      blue: drawVolume,
+      alpha: drawVolume,
     },
     stencilTest: {
       enabled: enableStencil,
@@ -444,204 +443,23 @@ function createRenderStates(
   classificationPrimitive._rsPickPass = RenderState.fromCache(pickRenderState);
 }
 
-function modifyForEncodedNormals(primitive, vertexShaderSource) {
-  if (!primitive.compressVertices) {
-    return vertexShaderSource;
-  }
-
-  if (vertexShaderSource.search(/in\s+vec3\s+extrudeDirection;/g) !== -1) {
-    const attributeName = "compressedAttributes";
-
-    //only shadow volumes use extrudeDirection, and shadow volumes use vertexFormat: POSITION_ONLY so we don't need to check other attributes
-    const attributeDecl = `in vec2 ${attributeName};`;
-
-    const globalDecl = "vec3 extrudeDirection;\n";
-    const decode = `    extrudeDirection = czm_octDecode(${attributeName}, 65535.0);\n`;
-
-    let modifiedVS = vertexShaderSource;
-    modifiedVS = modifiedVS.replace(/in\s+vec3\s+extrudeDirection;/g, "");
-    modifiedVS = ShaderSource.replaceMain(
-      modifiedVS,
-      "czm_non_compressed_main",
-    );
-    const compressedMain =
-      `${"void main() \n" + "{ \n"}${decode}    czm_non_compressed_main(); \n` +
-      `}`;
-
-    return [attributeDecl, globalDecl, modifiedVS, compressedMain].join("\n");
-  }
-}
-
 function createShaderProgram(classificationPrimitive, frameState) {
-  const context = frameState.context;
-  const primitive = classificationPrimitive._primitive;
-  let vs = ShadowVolumeAppearanceVS;
-  vs =
-    classificationPrimitive._primitive._batchTable.getVertexShaderCallback()(
-      vs,
-    );
-  vs = Primitive._appendDistanceDisplayConditionToShader(primitive, vs);
-  vs = Primitive._modifyShaderPosition(
+  classificationPrimitive._sp?.destroy();
+  classificationPrimitive._spStencil?.destroy();
+  classificationPrimitive._spColor?.destroy();
+  classificationPrimitive._spPick?.destroy();
+  classificationPrimitive._coverageBuffer?.destroy();
+  const shaders = createClassificationShaders(
     classificationPrimitive,
-    vs,
-    frameState.scene3DOnly,
+    frameState,
   );
-  vs = Primitive._updateColorAttribute(primitive, vs);
-
-  const planarExtents = classificationPrimitive._hasPlanarExtentsAttributes;
-  const cullFragmentsUsingExtents =
-    planarExtents || classificationPrimitive._hasSphericalExtentsAttribute;
-
-  if (classificationPrimitive._extruded) {
-    vs = modifyForEncodedNormals(primitive, vs);
-  }
-
-  const extrudedDefine = classificationPrimitive._extruded
-    ? "EXTRUDED_GEOMETRY"
-    : "";
-
-  let vsSource = new ShaderSource({
-    defines: [extrudedDefine],
-    sources: [vs],
-  });
-  const fsSource = new ShaderSource({
-    sources: [ShadowVolumeFS],
-  });
-  const attributeLocations =
-    classificationPrimitive._primitive._attributeLocations;
-
-  const shadowVolumeAppearance = new ShadowVolumeAppearance(
-    cullFragmentsUsingExtents,
-    planarExtents,
-    classificationPrimitive.appearance,
-  );
-
-  classificationPrimitive._spStencil = ShaderProgram.replaceCache({
-    context: context,
-    shaderProgram: classificationPrimitive._spStencil,
-    vertexShaderSource: vsSource,
-    fragmentShaderSource: fsSource,
-    attributeLocations: attributeLocations,
-  });
-
-  if (classificationPrimitive._primitive.allowPicking) {
-    let vsPick = ShaderSource.createPickVertexShaderSource(vs);
-    vsPick = Primitive._appendShowToShader(primitive, vsPick);
-    vsPick = Primitive._updatePickColorAttribute(vsPick);
-
-    const pickFS3D = shadowVolumeAppearance.createPickFragmentShader(false);
-    const pickVS3D = shadowVolumeAppearance.createPickVertexShader(
-      [extrudedDefine],
-      vsPick,
-      false,
-      frameState.mapProjection,
-    );
-
-    classificationPrimitive._spPick = ShaderProgram.replaceCache({
-      context: context,
-      shaderProgram: classificationPrimitive._spPick,
-      vertexShaderSource: pickVS3D,
-      fragmentShaderSource: pickFS3D,
-      attributeLocations: attributeLocations,
-    });
-
-    // Derive a 2D pick shader if the primitive uses texture coordinate-based fragment culling,
-    // since texture coordinates are computed differently in 2D.
-    if (cullFragmentsUsingExtents) {
-      let pickProgram2D = context.shaderCache.getDerivedShaderProgram(
-        classificationPrimitive._spPick,
-        "2dPick",
-      );
-      if (!defined(pickProgram2D)) {
-        const pickFS2D = shadowVolumeAppearance.createPickFragmentShader(true);
-        const pickVS2D = shadowVolumeAppearance.createPickVertexShader(
-          [extrudedDefine],
-          vsPick,
-          true,
-          frameState.mapProjection,
-        );
-
-        pickProgram2D = context.shaderCache.createDerivedShaderProgram(
-          classificationPrimitive._spPick,
-          "2dPick",
-          {
-            vertexShaderSource: pickVS2D,
-            fragmentShaderSource: pickFS2D,
-            attributeLocations: attributeLocations,
-          },
-        );
-      }
-      classificationPrimitive._spPick2D = pickProgram2D;
-    }
-  } else {
-    classificationPrimitive._spPick = ShaderProgram.fromCache({
-      context: context,
-      vertexShaderSource: vsSource,
-      fragmentShaderSource: fsSource,
-      attributeLocations: attributeLocations,
-    });
-  }
-
-  vs = Primitive._appendShowToShader(primitive, vs);
-  vsSource = new ShaderSource({
-    defines: [extrudedDefine],
-    sources: [vs],
-  });
-
-  classificationPrimitive._sp = ShaderProgram.replaceCache({
-    context: context,
-    shaderProgram: classificationPrimitive._sp,
-    vertexShaderSource: vsSource,
-    fragmentShaderSource: fsSource,
-    attributeLocations: attributeLocations,
-  });
-
-  // Create a fragment shader that computes only required material hookups using screen space techniques
-  const fsColorSource = shadowVolumeAppearance.createFragmentShader(false);
-  const vsColorSource = shadowVolumeAppearance.createVertexShader(
-    [extrudedDefine],
-    vs,
-    false,
-    frameState.mapProjection,
-  );
-
-  classificationPrimitive._spColor = ShaderProgram.replaceCache({
-    context: context,
-    shaderProgram: classificationPrimitive._spColor,
-    vertexShaderSource: vsColorSource,
-    fragmentShaderSource: fsColorSource,
-    attributeLocations: attributeLocations,
-  });
-
-  // Derive a 2D shader if the primitive uses texture coordinate-based fragment culling,
-  // since texture coordinates are computed differently in 2D.
-  // Any material that uses texture coordinates will also equip texture coordinate-based fragment culling.
-  if (cullFragmentsUsingExtents) {
-    let colorProgram2D = context.shaderCache.getDerivedShaderProgram(
-      classificationPrimitive._spColor,
-      "2dColor",
-    );
-    if (!defined(colorProgram2D)) {
-      const fsColorSource2D = shadowVolumeAppearance.createFragmentShader(true);
-      const vsColorSource2D = shadowVolumeAppearance.createVertexShader(
-        [extrudedDefine],
-        vs,
-        true,
-        frameState.mapProjection,
-      );
-
-      colorProgram2D = context.shaderCache.createDerivedShaderProgram(
-        classificationPrimitive._spColor,
-        "2dColor",
-        {
-          vertexShaderSource: vsColorSource2D,
-          fragmentShaderSource: fsColorSource2D,
-          attributeLocations: attributeLocations,
-        },
-      );
-    }
-    classificationPrimitive._spColor2D = colorProgram2D;
-  }
+  classificationPrimitive._sp = shaders.stencil;
+  classificationPrimitive._spStencil = shaders.stencilIgnoreShow;
+  classificationPrimitive._spColor = shaders.color;
+  classificationPrimitive._spPick = shaders.pick;
+  classificationPrimitive._spColor2D = shaders.color;
+  classificationPrimitive._spPick2D = shaders.pick;
+  classificationPrimitive._coverageBuffer = shaders.coverage;
 }
 
 function createColorCommands(classificationPrimitive, colorCommands) {
@@ -754,6 +572,11 @@ function createColorCommands(classificationPrimitive, colorCommands) {
 }
 
 function createPickCommands(classificationPrimitive, pickCommands) {
+  if (!classificationPrimitive.allowPicking) {
+    pickCommands.length = 0;
+    return;
+  }
+
   const usePickOffsets = classificationPrimitive._usePickOffsets;
 
   const primitive = classificationPrimitive._primitive;
@@ -1141,8 +964,7 @@ ClassificationPrimitive.prototype.update = function (frameState) {
     }
     //>>includeEnd('debug');
 
-    this._usePickOffsets =
-      !hasSphericalExtentsAttribute && !hasPlanarExtentsAttributes;
+    this._usePickOffsets = true;
     this._hasSphericalExtentsAttribute = hasSphericalExtentsAttribute;
     this._hasPlanarExtentsAttributes = hasPlanarExtentsAttributes;
     this._hasPerColorAttribute = hasPerColorAttribute;
@@ -1378,8 +1200,10 @@ ClassificationPrimitive.prototype.isDestroyed = function () {
 ClassificationPrimitive.prototype.destroy = function () {
   this._primitive = this._primitive && this._primitive.destroy();
   this._sp = this._sp && this._sp.destroy();
-  this._spPick = this._spPick && this._spPick.destroy();
-  this._spColor = this._spColor && this._spColor.destroy();
+  this._spStencil = this._spStencil && this._spStencil.destroy();
+  this._spPick = this._spPick?.destroy();
+  this._spColor = this._spColor?.destroy();
+  this._coverageBuffer = this._coverageBuffer && this._coverageBuffer.destroy();
 
   // Derived programs, destroyed above if they existed.
   this._spPick2D = undefined;

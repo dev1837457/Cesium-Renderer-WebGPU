@@ -27,7 +27,11 @@ import {
   VerticalOrigin,
   SplitDirection,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUScenePixels,
+} from "../../../../Specs/webgpu.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 
 describe("Scene/BillboardCollection", function () {
@@ -764,10 +768,9 @@ describe("Scene/BillboardCollection", function () {
   });
 
   describe(
-    "with WebGL context",
+    "with WebGPU context",
     function () {
       let scene;
-      let context;
       let camera;
 
       let greenImage;
@@ -775,9 +778,8 @@ describe("Scene/BillboardCollection", function () {
       let whiteImage;
       let largeBlueImage;
 
-      beforeAll(function () {
-        scene = createScene();
-        context = scene.context;
+      beforeAll(async function () {
+        scene = await createWebGPUScene();
         camera = scene.camera;
 
         return Promise.all([
@@ -805,7 +807,7 @@ describe("Scene/BillboardCollection", function () {
       });
 
       afterAll(function () {
-        scene.destroyForSpecs();
+        scene?.destroyForSpecs();
       });
 
       beforeEach(function () {
@@ -828,11 +830,11 @@ describe("Scene/BillboardCollection", function () {
 
       afterEach(function () {
         // billboards are destroyed by removeAll().
-        scene.primitives.removeAll();
+        scene?.primitives.removeAll();
       });
 
-      it("does not render when constructed", function () {
-        expect(scene).toRender([0, 0, 0, 255]);
+      it("does not render when constructed", async function () {
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       });
 
       it("can add and remove before first update.", function () {
@@ -868,7 +870,10 @@ describe("Scene/BillboardCollection", function () {
           return billboard.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
 
       it("adds and renders multiple billboard", async function () {
@@ -887,7 +892,10 @@ describe("Scene/BillboardCollection", function () {
           return greenBillboard.ready && blueBillboard.ready;
         });
 
-        expect(scene).toRender([0, 0, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 0, 255, 255],
+        );
       });
 
       it("can add a billboard without a globe", function () {
@@ -921,7 +929,10 @@ describe("Scene/BillboardCollection", function () {
           return one.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
 
       it("does not reload when a billboard is set to the same URL", async function () {
@@ -943,7 +954,10 @@ describe("Scene/BillboardCollection", function () {
           return one.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
 
       it("handles set image when value is equal to the current value after load", async function () {
@@ -959,12 +973,18 @@ describe("Scene/BillboardCollection", function () {
           return one.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         one.image = "./Data/Images/Green2x2.png";
         expect(one.ready).toEqual(true);
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
 
       it("handles calls to setImage when value is equal to the current value after load", async function () {
@@ -980,12 +1000,18 @@ describe("Scene/BillboardCollection", function () {
           return one.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         one.setImage("./Data/Images/Green2x2.png", new Image());
 
         expect(one.ready).toEqual(true);
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
 
       it("can create a billboard using a function", async function () {
@@ -1003,7 +1029,10 @@ describe("Scene/BillboardCollection", function () {
           return one.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
 
       it("can create a billboard using a function and id", async function () {
@@ -1021,7 +1050,10 @@ describe("Scene/BillboardCollection", function () {
           return one.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
 
       it("can create a billboard using another billboard image", async function () {
@@ -1052,7 +1084,10 @@ describe("Scene/BillboardCollection", function () {
 
         expect(two.image).toEqual(one.image);
         expect(createImage.calls.count()).toEqual(1);
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
 
       it("can create a billboard using a subregion of an image", async function () {
@@ -1069,7 +1104,7 @@ describe("Scene/BillboardCollection", function () {
         });
 
         // Due to attribute compression there is some error for 1x1 billboards
-        expect(scene).toRenderAndCall((rgba) => {
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall((rgba) => {
           expect(rgba[0]).toBeGreaterThan(250);
           expect(rgba[1]).toBe(0);
           expect(rgba[2]).toBeLessThan(5);
@@ -1114,7 +1149,10 @@ describe("Scene/BillboardCollection", function () {
           return one.ready;
         });
 
-        expect(scene).toRender([0, 0, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 0, 255, 255],
+        );
 
         // Check a few additional times to make sure the green doesn't override the blue
 
@@ -1122,25 +1160,37 @@ describe("Scene/BillboardCollection", function () {
           scene.renderForSpecs();
           return one.ready;
         });
-        expect(scene).toRender([0, 0, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 0, 255, 255],
+        );
 
         await pollToPromise(function () {
           scene.renderForSpecs();
           return one.ready;
         });
-        expect(scene).toRender([0, 0, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 0, 255, 255],
+        );
 
         await pollToPromise(function () {
           scene.renderForSpecs();
           return one.ready;
         });
-        expect(scene).toRender([0, 0, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 0, 255, 255],
+        );
 
         await pollToPromise(function () {
           scene.renderForSpecs();
           return one.ready;
         });
-        expect(scene).toRender([0, 0, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 0, 255, 255],
+        );
       });
 
       it("can set image to undefined", async function () {
@@ -1157,7 +1207,10 @@ describe("Scene/BillboardCollection", function () {
           return one.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         // switch to undefined while green is in-flight
 
@@ -1169,7 +1222,7 @@ describe("Scene/BillboardCollection", function () {
 
         scene.renderForSpecs();
         await Promise.resolve();
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       });
 
       it("can set image to undefined while an image is loading", async function () {
@@ -1191,25 +1244,25 @@ describe("Scene/BillboardCollection", function () {
 
         scene.renderForSpecs();
         await Promise.resolve();
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
         // Check a few additional times to make sure the image never loads in
 
         scene.renderForSpecs();
         await Promise.resolve();
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
         scene.renderForSpecs();
         await Promise.resolve();
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
         scene.renderForSpecs();
         await Promise.resolve();
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
         scene.renderForSpecs();
         await Promise.resolve();
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       });
 
       it("sets billboard width and height based on loaded image width and height", async function () {
@@ -1250,7 +1303,10 @@ describe("Scene/BillboardCollection", function () {
           return b.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         b.image = largeBlueImage;
 
@@ -1259,7 +1315,10 @@ describe("Scene/BillboardCollection", function () {
           return b.ready;
         });
 
-        expect(scene).toRender([0, 0, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 0, 255, 255],
+        );
       });
 
       it("renders using billboard setImage function", async function () {
@@ -1273,7 +1332,10 @@ describe("Scene/BillboardCollection", function () {
           return b.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         b.setImage(createGuid(), largeBlueImage);
 
@@ -1282,7 +1344,10 @@ describe("Scene/BillboardCollection", function () {
           return b.ready;
         });
 
-        expect(scene).toRender([0, 0, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 0, 255, 255],
+        );
       });
 
       it("renders using billboard setImageSubRegion function", async function () {
@@ -1299,7 +1364,7 @@ describe("Scene/BillboardCollection", function () {
         });
 
         // Due to attribute compression there is some error for 1x1 billboards
-        expect(scene).toRenderAndCall((rgba) => {
+        await readWebGPUScenePixels(scene).then((rgba) => {
           expect(rgba[0]).toBeLessThan(5);
           expect(rgba[1]).toBe(0);
           expect(rgba[2]).toBeGreaterThan(250);
@@ -1317,7 +1382,7 @@ describe("Scene/BillboardCollection", function () {
         });
 
         // Due to attribute compression there is some error for 1x1 billboards
-        expect(scene).toRenderAndCall((rgba) => {
+        await readWebGPUScenePixels(scene).then((rgba) => {
           expect(rgba[0]).toBeGreaterThan(250);
           expect(rgba[1]).toBe(0);
           expect(rgba[2]).toBeLessThan(5);
@@ -1337,7 +1402,10 @@ describe("Scene/BillboardCollection", function () {
           return billboard.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         const frameState = scene.frameState;
         frameState.commandList.length = 0;
@@ -1371,10 +1439,13 @@ describe("Scene/BillboardCollection", function () {
         });
 
         camera.position = new Cartesian3(2.0, 0.0, 0.0);
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         camera.position = new Cartesian3(1e6, 0.0, 0.0);
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       });
 
       it("renders billboard with scaleByDistance", async function () {
@@ -1390,10 +1461,13 @@ describe("Scene/BillboardCollection", function () {
         });
 
         camera.position = new Cartesian3(2.0, 0.0, 0.0);
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         camera.position = new Cartesian3(4.0, 0.0, 0.0);
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       });
 
       it("renders billboard with translucencyByDistance", async function () {
@@ -1409,10 +1483,13 @@ describe("Scene/BillboardCollection", function () {
         });
 
         camera.position = new Cartesian3(2.0, 0.0, 0.0);
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         camera.position = new Cartesian3(4.0, 0.0, 0.0);
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       });
 
       it("renders billboard with pixelOffsetScaleByDistance", async function () {
@@ -1429,10 +1506,13 @@ describe("Scene/BillboardCollection", function () {
         });
 
         camera.position = new Cartesian3(2.0, 0.0, 0.0);
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         camera.position = new Cartesian3(4.0, 0.0, 0.0);
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       });
 
       it("does not render billboard if show is false", async function () {
@@ -1450,10 +1530,13 @@ describe("Scene/BillboardCollection", function () {
         });
 
         camera.position = new Cartesian3(2.0, 0.0, 0.0);
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         billboards.show = false;
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       });
 
       it("renders billboard with distanceDisplayCondition", async function () {
@@ -1471,13 +1554,16 @@ describe("Scene/BillboardCollection", function () {
         });
 
         camera.position = new Cartesian3(200.0, 0.0, 0.0);
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
         camera.position = new Cartesian3(50.0, 0.0, 0.0);
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         camera.position = new Cartesian3(5.0, 0.0, 0.0);
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       });
 
       it("renders with disableDepthTestDistance", async function () {
@@ -1495,10 +1581,16 @@ describe("Scene/BillboardCollection", function () {
           return b.ready && blue.ready;
         });
 
-        expect(scene).toRender([0, 0, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 0, 255, 255],
+        );
 
         b.disableDepthTestDistance = Number.POSITIVE_INFINITY;
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
 
       it("adds and renders multiple billboards", async function () {
@@ -1512,7 +1604,10 @@ describe("Scene/BillboardCollection", function () {
           return greenBillboard.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         const blueBillboard = billboards.add({
           position: new Cartesian3(1.0, 0.0, 0.0), // Closer to camera
@@ -1524,7 +1619,10 @@ describe("Scene/BillboardCollection", function () {
           return blueBillboard.ready;
         });
 
-        expect(scene).toRender([0, 0, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 0, 255, 255],
+        );
       });
 
       it("removes and renders a billboard", async function () {
@@ -1542,10 +1640,16 @@ describe("Scene/BillboardCollection", function () {
           return greenBillboard.ready && blueBillboard.ready;
         });
 
-        expect(scene).toRender([0, 0, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 0, 255, 255],
+        );
 
         billboards.remove(blueBillboard);
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
 
       it("does not crash when removing a billboard that is loading", async function () {
@@ -1591,11 +1695,17 @@ describe("Scene/BillboardCollection", function () {
           return greenBillboard.ready && blueBillboard.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         greenBillboard.scale = 2.0;
         billboards.remove(greenBillboard);
-        expect(scene).toRender([0, 0, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 0, 255, 255],
+        );
       });
 
       it("removes all billboards and renders", async function () {
@@ -1609,10 +1719,13 @@ describe("Scene/BillboardCollection", function () {
           return billboard.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         billboards.removeAll();
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       });
 
       it("removes all billboards, adds a billboard, and renders", async function () {
@@ -1626,7 +1739,10 @@ describe("Scene/BillboardCollection", function () {
           return greenBillboard.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         billboards.removeAll();
 
@@ -1640,7 +1756,10 @@ describe("Scene/BillboardCollection", function () {
           return blueBillboard.ready;
         });
 
-        expect(scene).toRender([0, 0, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 0, 255, 255],
+        );
       });
 
       it("renders using billboard show property", async function () {
@@ -1659,12 +1778,18 @@ describe("Scene/BillboardCollection", function () {
           return greenBillboard.ready && blueBillboard.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         greenBillboard.show = false;
         blueBillboard.show = true;
 
-        expect(scene).toRender([0, 0, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 0, 255, 255],
+        );
       });
 
       it("renders using billboard position property", async function () {
@@ -1678,13 +1803,19 @@ describe("Scene/BillboardCollection", function () {
           return b.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         b.position = new Cartesian3(20.0, 0.0, 0.0); // Behind camera
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
         b.position = new Cartesian3(1.0, 0.0, 0.0); // Back in front of camera
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
 
       it("renders using billboard scale property", async function () {
@@ -1698,13 +1829,19 @@ describe("Scene/BillboardCollection", function () {
           return b.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         b.scale = 0.0;
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
         b.scale = 2.0;
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
 
       it("renders using billboard color property", async function () {
@@ -1718,14 +1855,23 @@ describe("Scene/BillboardCollection", function () {
           return b.ready;
         });
 
-        expect(scene).toRender([255, 255, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 255, 255, 255],
+        );
 
         b.color = new Color(1.0, 0.0, 1.0, 1.0);
-        expect(scene).toRender([255, 0, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 255, 255],
+        );
 
         // Update a second time since it goes through a different vertex array update path
         b.color = new Color(0.0, 1.0, 0.0, 1.0);
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
 
       it("renders using billboard rotation property", async function () {
@@ -1740,7 +1886,10 @@ describe("Scene/BillboardCollection", function () {
         });
 
         b.rotation = CesiumMath.PI_OVER_TWO;
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
 
       it("renders using billboard aligned axis property", async function () {
@@ -1755,7 +1904,10 @@ describe("Scene/BillboardCollection", function () {
         });
 
         b.alignedAxis = Cartesian3.UNIT_X;
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
 
       it("renders using billboard custom width property", async function () {
@@ -1770,7 +1922,10 @@ describe("Scene/BillboardCollection", function () {
         });
 
         b.width = 300.0;
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
 
       it("renders using billboard custom height property", async function () {
@@ -1785,7 +1940,10 @@ describe("Scene/BillboardCollection", function () {
         });
 
         b.height = 300.0;
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
 
       it("renders bounding volume with debugShowBoundingVolume", async function () {
@@ -1802,16 +1960,33 @@ describe("Scene/BillboardCollection", function () {
 
         billboards.debugShowBoundingVolume = true;
 
-        expect(scene).notToRender([0, 0, 0, 255]);
+        expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+          0, 0, 0, 255,
+        ]);
       });
 
-      it("throws developer error when instancing is unsupported", async function () {
-        expect(() =>
-          billboards.update({
-            ...scene.frameState,
-            context: { ...context, instancedArrays: undefined },
-          }),
-        ).toThrowDeveloperError(/ANGLE_instanced_arrays/);
+      it("renders an instanced billboard with a native vertex layout", async function () {
+        const billboard = billboards.add({
+          position: Cartesian3.ZERO,
+          image: greenImage,
+        });
+        await pollToPromise(() => {
+          scene.renderForSpecs();
+          return billboard.ready;
+        });
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
+        const command = scene.frameState.commandList.find(
+          (command) => command.owner === billboards,
+        );
+        expect(command.instanceCount).toBe(1);
+        expect(
+          command.vertexArray.layouts.some(
+            (layout) => layout.stepMode === "instance",
+          ),
+        ).toBeTrue();
       });
 
       it("renders with a different texture atlas", async function () {
@@ -1825,7 +2000,10 @@ describe("Scene/BillboardCollection", function () {
           return b.ready;
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         billboards.textureAtlas = new TextureAtlas();
         b.image = blueImage;
@@ -1835,7 +2013,10 @@ describe("Scene/BillboardCollection", function () {
           return b.ready;
         });
 
-        expect(scene).toRender([0, 0, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 0, 255, 255],
+        );
       });
 
       it("updates 10% of billboards", async function () {
@@ -1853,17 +2034,26 @@ describe("Scene/BillboardCollection", function () {
         });
 
         // First render - default billboard color is white.
-        expect(scene).toRender([255, 255, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 255, 255, 255],
+        );
 
         billboards.get(3).color = new Color(0.0, 1.0, 0.0, 1.0);
 
         // Second render - billboard is green
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
 
         billboards.get(3).color = new Color(1.0, 0.0, 0.0, 1.0);
 
         // Third render - update goes through a different vertex array update path
-        expect(scene).toRender([255, 0, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
       });
 
       it("renders more than 16K billboards", async function () {
@@ -1887,7 +2077,10 @@ describe("Scene/BillboardCollection", function () {
           return b.ready;
         });
 
-        expect(scene).toRender([255, 255, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 255, 255, 255],
+        );
       });
 
       it("computes bounding sphere in 3D", async function () {
@@ -2331,10 +2524,9 @@ describe("Scene/BillboardCollection", function () {
           scene.renderForSpecs();
           return b.ready;
         });
-        expect(scene).toPickAndCall(function (result) {
-          expect(result.primitive).toEqual(b);
-          expect(result.id).toEqual("id");
-        });
+        expect(await scene.pickForSpecs()).toEqual(
+          jasmine.objectContaining({ primitive: b, id: "id" }),
+        );
       });
 
       it("can change pick id", async function () {
@@ -2349,17 +2541,15 @@ describe("Scene/BillboardCollection", function () {
           return b.ready;
         });
 
-        expect(scene).toPickAndCall(function (result) {
-          expect(result.primitive).toEqual(b);
-          expect(result.id).toEqual("id");
-        });
+        expect(await scene.pickForSpecs()).toEqual(
+          jasmine.objectContaining({ primitive: b, id: "id" }),
+        );
 
         b.id = "id2";
 
-        expect(scene).toPickAndCall(function (result) {
-          expect(result.primitive).toEqual(b);
-          expect(result.id).toEqual("id2");
-        });
+        expect(await scene.pickForSpecs()).toEqual(
+          jasmine.objectContaining({ primitive: b, id: "id2" }),
+        );
       });
 
       it("is not picked if show is false", async function () {
@@ -2374,7 +2564,7 @@ describe("Scene/BillboardCollection", function () {
           return b.ready;
         });
 
-        expect(scene).notToPick();
+        expect(await scene.pickForSpecs()).toBeUndefined();
       });
 
       it("is not picked if show is set to false", async function () {
@@ -2391,7 +2581,7 @@ describe("Scene/BillboardCollection", function () {
 
         b.show = false;
 
-        expect(scene).notToPick();
+        expect(await scene.pickForSpecs()).toBeUndefined();
       });
 
       it("picks a billboard using scaleByDistance", async function () {
@@ -2408,13 +2598,13 @@ describe("Scene/BillboardCollection", function () {
         const scaleByDistance = new NearFarScalar(1.0, 4.0, 3.0e9, 2.0);
         b.scaleByDistance = scaleByDistance;
 
-        expect(scene).toPickPrimitive(b);
+        expect((await scene.pickForSpecs())?.primitive).toBe(b);
 
         scaleByDistance.nearValue = 0.0;
         scaleByDistance.farValue = 0.0;
         b.scaleByDistance = scaleByDistance;
 
-        expect(scene).notToPick();
+        expect(await scene.pickForSpecs()).toBeUndefined();
       });
 
       it("picks a billboard using translucencyByDistance", async function () {
@@ -2431,13 +2621,13 @@ describe("Scene/BillboardCollection", function () {
         const translucency = new NearFarScalar(1.0, 0.9, 3.0e9, 0.8);
         b.translucencyByDistance = translucency;
 
-        expect(scene).toPickPrimitive(b);
+        expect((await scene.pickForSpecs())?.primitive).toBe(b);
 
         translucency.nearValue = 0.0;
         translucency.farValue = 0.0;
         b.translucencyByDistance = translucency;
 
-        expect(scene).notToPick();
+        expect(await scene.pickForSpecs()).toBeUndefined();
       });
 
       it("picks a billboard using pixelOffsetScaleByDistance", async function () {
@@ -2455,13 +2645,13 @@ describe("Scene/BillboardCollection", function () {
         const pixelOffsetScale = new NearFarScalar(1.0, 0.0, 3.0e9, 0.0);
         b.pixelOffsetScaleByDistance = pixelOffsetScale;
 
-        expect(scene).toPickPrimitive(b);
+        expect((await scene.pickForSpecs())?.primitive).toBe(b);
 
         pixelOffsetScale.nearValue = 10.0;
         pixelOffsetScale.farValue = 10.0;
         b.pixelOffsetScaleByDistance = pixelOffsetScale;
 
-        expect(scene).notToPick();
+        expect(await scene.pickForSpecs()).toBeUndefined();
       });
 
       it("can pick a billboard using the rotation property", async function () {
@@ -2476,7 +2666,7 @@ describe("Scene/BillboardCollection", function () {
         });
 
         b.rotation = CesiumMath.PI_OVER_TWO;
-        expect(scene).toPickPrimitive(b);
+        expect((await scene.pickForSpecs())?.primitive).toBe(b);
       });
 
       it("can pick a billboard using the aligned axis property", async function () {
@@ -2491,7 +2681,7 @@ describe("Scene/BillboardCollection", function () {
         });
 
         b.alignedAxis = Cartesian3.UNIT_X;
-        expect(scene).toPickPrimitive(b);
+        expect((await scene.pickForSpecs())?.primitive).toBe(b);
       });
 
       it("renders translucency correctly independently of image width", async function () {
@@ -2522,18 +2712,22 @@ describe("Scene/BillboardCollection", function () {
         wideBillboard.show = false;
         narrowBillboard.show = true;
         let narrowBillboardColor;
-        expect(scene).toRenderAndCall(([r, g, b, a]) => {
-          expect([r, g, b]).not.toEqual([0, 0, 0]);
-          narrowBillboardColor = [r, g, b, a];
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          ([r, g, b, a]) => {
+            expect([r, g, b]).not.toEqual([0, 0, 0]);
+            narrowBillboardColor = [r, g, b, a];
+          },
+        );
 
         wideBillboard.show = true;
         narrowBillboard.show = false;
         let wideBillboardColor;
-        expect(scene).toRenderAndCall(([r, g, b, a]) => {
-          expect([r, g, b]).not.toEqual([0, 0, 0]);
-          wideBillboardColor = [r, g, b, a];
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          ([r, g, b, a]) => {
+            expect([r, g, b]).not.toEqual([0, 0, 0]);
+            wideBillboardColor = [r, g, b, a];
+          },
+        );
 
         expect(narrowBillboardColor).toEqual(wideBillboardColor);
       });

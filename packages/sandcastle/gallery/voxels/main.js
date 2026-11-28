@@ -3,7 +3,7 @@
 import * as Cesium from "cesium";
 import Sandcastle from "Sandcastle";
 
-const viewer = new Cesium.Viewer("cesiumContainer", {
+const viewer = await Cesium.Viewer.create("cesiumContainer", {
   baseLayer: Cesium.ImageryLayer.fromProviderAsync(
     Cesium.TileMapServiceImageryProvider.fromUrl(
       Cesium.buildModuleUrl("Assets/Textures/NaturalEarthII"),
@@ -177,14 +177,14 @@ function createPrimitive(provider, customShader) {
 }
 
 const customShaderColor = new Cesium.CustomShader({
-  fragmentShaderText: `void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+  fragmentShaderText: `fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
   {
-      material.diffuse = fsInput.metadata.color.rgb;
-      float transparency = 1.0 - fsInput.metadata.color.a;
+      (*material).diffuse = fsInput.metadata.color.rgb;
+      let transparency = 1.0 - fsInput.metadata.color.a;
 
       // To mimic light scattering, use exponential decay
-      float thickness = fsInput.voxel.travelDistance / 1000000.0;
-      material.alpha = 1.0 - pow(transparency, thickness);
+      let thickness = fsInput.voxel.travelDistance / 1000000.0;
+      (*material).alpha = 1.0 - pow(transparency, thickness);
   }`,
 });
 
@@ -250,9 +250,9 @@ Sandcastle.addToolbarMenu([
 ]);
 
 const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
-handler.setInputAction(function (movement) {
+handler.setInputAction(async function (movement) {
   const scene = viewer.scene;
   const mousePosition = movement.position;
-  const pickedPrimitive = scene.pick(mousePosition);
+  const pickedPrimitive = await scene.pick(mousePosition);
   console.log(pickedPrimitive);
 }, Cesium.ScreenSpaceEventType.LEFT_CLICK);

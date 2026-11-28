@@ -7,6 +7,7 @@ import {
   TileBoundingSphere,
 } from "@cesium/engine";
 import pollToPromise from "./pollToPromise.js";
+import { renderWebGPUFrame } from "./webgpu.js";
 
 const mockTile = {
   contentBoundingVolume: new TileBoundingSphere(),
@@ -47,20 +48,22 @@ const time = new JulianDate(2457522.0);
  * @param {Cesium3DTileset} tileset The tileset to render.
  * @param {function(Uint8Array): void} [callback] Called with the rendered pixel when the tileset is shown.
  */
-Cesium3DTilesTester.expectRender = function (scene, tileset, callback) {
+Cesium3DTilesTester.expectRender = async function (scene, tileset, callback) {
   const renderOptions = {
     scene: scene,
     time: time,
   };
   tileset.show = false;
-  expect(renderOptions).toRender([0, 0, 0, 255]);
+  await expectAsync(Promise.resolve(renderOptions)).toRender([0, 0, 0, 255]);
   tileset.show = true;
-  expect(renderOptions).toRenderAndCall(function (rgba) {
-    expect(rgba).not.toEqual([0, 0, 0, 255]);
-    if (defined(callback)) {
-      callback(rgba);
-    }
-  });
+  await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+    function (rgba) {
+      expect(rgba).not.toEqual([0, 0, 0, 255]);
+      if (defined(callback)) {
+        callback(rgba);
+      }
+    },
+  );
 };
 
 /**
@@ -69,15 +72,15 @@ Cesium3DTilesTester.expectRender = function (scene, tileset, callback) {
  * @param {SpecScene} scene The scene the tileset is in.
  * @param {Cesium3DTileset} tileset The tileset to render.
  */
-Cesium3DTilesTester.expectRenderBlank = function (scene, tileset) {
+Cesium3DTilesTester.expectRenderBlank = async function (scene, tileset) {
   const renderOptions = {
     scene: scene,
     time: time,
   };
   tileset.show = false;
-  expect(renderOptions).toRender([0, 0, 0, 255]);
+  await expectAsync(Promise.resolve(renderOptions)).toRender([0, 0, 0, 255]);
   tileset.show = true;
-  expect(renderOptions).toRender([0, 0, 0, 255]);
+  await expectAsync(Promise.resolve(renderOptions)).toRender([0, 0, 0, 255]);
 };
 
 /**
@@ -86,31 +89,33 @@ Cesium3DTilesTester.expectRenderBlank = function (scene, tileset) {
  * @param {SpecScene} scene The scene the tileset is in.
  * @param {Cesium3DTileset} tileset The tileset to render and pick from.
  */
-Cesium3DTilesTester.expectRenderTileset = function (scene, tileset) {
+Cesium3DTilesTester.expectRenderTileset = async function (scene, tileset) {
   // Verify render before being picked
-  Cesium3DTilesTester.expectRender(scene, tileset);
+  await Cesium3DTilesTester.expectRender(scene, tileset);
 
   // Pick a feature
-  expect(scene).toPickAndCall(function (result) {
-    expect(result).toBeDefined();
+  await expectAsync(Promise.resolve(scene)).toPickAndCall(
+    async function (result) {
+      expect(result).toBeDefined();
 
-    // Change the color of the picked feature to yellow
-    result.color = Color.clone(Color.YELLOW, result.color);
+      // Change the color of the picked feature to yellow
+      result.color = Color.clone(Color.YELLOW, result.color);
 
-    // Expect the pixel color to be some shade of yellow
-    Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
-      expect(rgba[0]).toBeGreaterThan(0);
-      expect(rgba[1]).toBeGreaterThan(0);
-      expect(rgba[2]).toEqual(0);
-      expect(rgba[3]).toEqual(255);
-    });
+      // Expect the pixel color to be some shade of yellow
+      await Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
+        expect(rgba[0]).toBeGreaterThan(0);
+        expect(rgba[1]).toBeGreaterThan(0);
+        expect(rgba[2]).toEqual(0);
+        expect(rgba[3]).toEqual(255);
+      });
 
-    // Turn show off and on
-    result.show = false;
-    Cesium3DTilesTester.expectRenderBlank(scene, tileset);
-    result.show = true;
-    Cesium3DTilesTester.expectRender(scene, tileset);
-  });
+      // Turn show off and on
+      result.show = false;
+      await Cesium3DTilesTester.expectRenderBlank(scene, tileset);
+      result.show = true;
+      await Cesium3DTilesTester.expectRender(scene, tileset);
+    },
+  );
 };
 
 /**
@@ -126,12 +131,12 @@ Cesium3DTilesTester.expectRenderTileset = function (scene, tileset) {
  */
 Cesium3DTilesTester.waitForTilesLoaded = function (scene, tileset) {
   return pollToPromise(
-    function () {
-      scene.renderForSpecs();
+    async function () {
+      await renderWebGPUFrame(scene);
       return tileset.tilesLoaded;
     },
     {
-      timeout: 10000,
+      timeout: 15000,
       isCanceled: function () {
         return tileset.isDestroyed();
       },

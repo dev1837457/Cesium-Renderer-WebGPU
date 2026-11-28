@@ -7,10 +7,10 @@ import {
 } from "@cesium/core";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
-import ViewportQuadFS from "../Shaders/ViewportQuadFS.js";
+import viewportQuadSource from "../Shaders/WebGPU/ViewportQuad.js";
 import BlendingState from "./BlendingState.js";
 import Material from "./Material.js";
+import createSurfaceMaterial from "./SurfaceMaterial.js";
 
 /**
  * A viewport aligned quad.
@@ -124,15 +124,36 @@ ViewportQuad.prototype.update = function (frameState) {
         this._overlayCommand.shaderProgram.destroy();
       }
 
-      const fs = new ShaderSource({
-        sources: [this._material.shaderSource, ViewportQuadFS],
-      });
-      this._overlayCommand = context.createViewportQuadCommand(fs, {
-        renderState: this._rs,
-        uniformMap: this._material._uniforms,
-        owner: this,
-      });
-      this._overlayCommand.pass = Pass.OVERLAY;
+      const material = createSurfaceMaterial(this._material, 0);
+      if (material === undefined) {
+        throw new DeveloperError(
+          `Unsupported viewport material type: ${this._material.type}.`,
+        );
+      }
+      const source = viewportQuadSource
+        .replace("MATERIAL_FUNCTION", material.functionName)
+        .replace(
+          "MATERIAL_ARGUMENTS",
+          material.lighting ? "st, vec3f(st - 0.5, -1.0)" : "st",
+        );
+      this._overlayCommand = context.createViewportQuadCommand(
+        `${material.shader}\n${source}`,
+        {
+          pass: Pass.OVERLAY,
+          bindingKey: "viewport-material",
+          owner: this,
+          getBindGroups(pipeline, command, context) {
+            const entries = [];
+            material.bind(context, command.owner.material, entries, true);
+            return [
+              context.device.createBindGroup({
+                layout: pipeline.getBindGroupLayout(0),
+                entries,
+              }),
+            ];
+          },
+        },
+      );
     }
 
     this._material.update(context);

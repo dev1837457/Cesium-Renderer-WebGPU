@@ -3,7 +3,7 @@
 import * as Cesium from "cesium";
 import Sandcastle from "Sandcastle";
 
-const viewer = new Cesium.Viewer("cesiumContainer", {
+const viewer = await Cesium.Viewer.create("cesiumContainer", {
   orderIndependentTranslucency: false,
 });
 
@@ -34,9 +34,9 @@ const expandModelShader = new Cesium.CustomShader({
   vertexShaderText: `
             // If the mouse is dragged to the right, the model grows
             // If the mouse is dragged to the left, the model shrinks
-            void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput)
+            fn vertexMain(vsInput: VertexInput, vsOutput: ptr<function, ModelVertexOutput>)
             {
-                vsOutput.positionMC += 0.01 * u_drag.x * vsInput.attributes.normalMC;
+                (*vsOutput).positionMC += 0.01 * customUniforms.u_drag.x * vsInput.attributes.normalMC;
             }
             `,
 });
@@ -59,10 +59,10 @@ const textureUniformShader = new Cesium.CustomShader({
   // Apply the texture to the model, but move the texture coordinates
   // a bit over time so it's animated.
   fragmentShaderText: `
-            void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+            fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
             {
-                vec2 texCoord = fsInput.attributes.texCoord_0 + 0.1 * vec2(u_time, 0.0);
-                material.diffuse = texture(u_stripes, texCoord).rgb;
+                let texCoord = fsInput.attributes.texCoord_0 + 0.1 * vec2f(customUniforms.u_time, 0.0);
+                (*material).diffuse = textureSample(u_stripes, u_stripesSampler, vec2f(texCoord.x, 1.0 - texCoord.y)).rgb;
             }
             `,
 });
@@ -110,11 +110,11 @@ const checkerboardMaskShader = new Cesium.CustomShader({
     },
   },
   fragmentShaderText: `
-            void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+            fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
             {
-                vec2 texCoord = fsInput.attributes.texCoord_0;
-                vec4 checkerboard = texture(u_checkerboard, texCoord);
-                material.diffuse = mix(material.diffuse, vec3(0.0), checkerboard.r);
+                let texCoord = fsInput.attributes.texCoord_0;
+                let checkerboard = textureSample(u_checkerboard, u_checkerboardSampler, vec2f(texCoord.x, 1.0 - texCoord.y));
+                (*material).diffuse = mix((*material).diffuse, vec3f(0.0), checkerboard.r);
             }
             `,
 });
@@ -128,16 +128,16 @@ const checkerboardAlphaShader = new Cesium.CustomShader({
       value: checkerboardTexture,
     },
   },
-  // This model normally renders opaque so material.alpha would be ignored.
+  // This model normally renders opaque so (*material).alpha would be ignored.
   // this setting forces the shader to render in the translucent pass.
   translucencyMode: Cesium.CustomShaderTranslucencyMode.TRANSLUCENT,
   fragmentShaderText: `
-            void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+            fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
             {
-                vec2 texCoord = fsInput.attributes.texCoord_0;
-                vec4 checkerboard = texture(u_checkerboard, texCoord);
-                material.diffuse = checkerboard.rgb;
-                material.alpha = checkerboard.a;
+                let texCoord = fsInput.attributes.texCoord_0;
+                let checkerboard = textureSample(u_checkerboard, u_checkerboardSampler, vec2f(texCoord.x, 1.0 - texCoord.y));
+                (*material).diffuse = checkerboard.rgb;
+                (*material).alpha = checkerboard.a;
             }
             `,
 });
@@ -151,11 +151,11 @@ const checkerboardHolesShader = new Cesium.CustomShader({
     },
   },
   fragmentShaderText: `
-            void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+            fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
             {
-                vec2 texCoord = fsInput.attributes.texCoord_0;
-                vec4 checkerboard = texture(u_checkerboard, texCoord);
-                if (checkerboard.r > 0.0) {
+                let texCoord = fsInput.attributes.texCoord_0;
+                let checkerboard = textureSample(u_checkerboard, u_checkerboardSampler, vec2f(texCoord.x, 1.0 - texCoord.y));
+                if checkerboard.r > 0.0 {
                     discard;
                 }
             }
@@ -164,7 +164,7 @@ const checkerboardHolesShader = new Cesium.CustomShader({
 
 // This example is to demonstrate the conventions used for orienting
 // the texture. +x is to the right and +y is from **bottom to top**.
-// This is to be consistent with WebGL conventions.
+// Flip the V coordinate when sampling the WebGPU texture.
 //
 // This example also demonstrates how to use a different pixel format,
 // in this case, RGB.
@@ -200,9 +200,9 @@ const gradientShader = new Cesium.CustomShader({
     },
   },
   fragmentShaderText: `
-            void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+            fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
             {
-                material.diffuse = texture(u_gradient, fsInput.attributes.texCoord_0).rgb;
+                (*material).diffuse = textureSample(u_gradient, u_gradientSampler, vec2f(fsInput.attributes.texCoord_0.x, 1.0 - fsInput.attributes.texCoord_0.y)).rgb;
             }
             `,
 });
@@ -218,16 +218,16 @@ const modifyPbrShader = new Cesium.CustomShader({
   },
   fragmentShaderText: `
             // Click and drag to vary the PBR values
-            void fragmentMain(FragmentInput vsInput, inout czm_modelMaterial material)
+            fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
             {
-                float dragDistance = length(u_drag);
-                float variation = smoothstep(0.0, 300.0, dragDistance);
+                let dragDistance = length(customUniforms.u_drag);
+                let variation = smoothstep(0.0, 300.0, dragDistance);
             // variation adds an golden tint to the specular highlights
-                material.specular = mix(material.specular, vec3(0.8, 0.5, 0.1), variation);
+                (*material).specularTint = mix((*material).specularTint, vec3f(0.8, 0.5, 0.1), variation);
             // variation makes the material glossier
-                material.roughness = clamp(1.0 - variation, 0.01, 1.0);
+                (*material).roughness = clamp(1.0 - variation, 0.01, 1.0);
             // variation mixes some red into the diffuse color
-                material.diffuse += vec3(0.5, 0.0, 0.0) * variation;
+                (*material).diffuse += vec3f(0.5, 0.0, 0.0) * variation;
             }
             `,
 });
@@ -241,37 +241,37 @@ const pointCloudWaveShader = new Cesium.CustomShader({
     },
   },
   vertexShaderText: `
-            void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput)
+            fn vertexMain(vsInput: VertexInput, vsOutput: ptr<function, ModelVertexOutput>)
             {
             // This model's x and y coordinates are in the range [0, 1], which
             // conveniently doubles as UV coordinates.
-                vec2 uv = vsInput.attributes.positionMC.xy;
+                let uv = vsInput.attributes.positionMC.xy;
             // Make the point cloud undulate in a complex wave that varies in
             // both space and time. The amplitude is based on the original shape
             // of the point cloud (which already is a wavy surface). The wave
             // is computed relative to the center of the model, hence the
             // transformations from [0, 1] -> [-1, 1] -> [0, 1]
-                float amplitude = 2.0 * vsInput.attributes.positionMC.z - 1.0;
-                float wave = amplitude * sin(2.0 * czm_pi * uv.x - 2.0 * u_time) * sin(u_time);
-                vsOutput.positionMC.z = 0.5 + 0.5 * wave;
+                let amplitude = 2.0 * vsInput.attributes.positionMC.z - 1.0;
+                let wave = amplitude * sin(2.0 * 3.141592653589793 * uv.x - 2.0 * customUniforms.u_time) * sin(customUniforms.u_time);
+                (*vsOutput).positionMC.z = 0.5 + 0.5 * wave;
             // Make the points pulse in and out by changing their size
-                vsOutput.pointSize = 10.0 + 5.0 * sin(u_time);
+                (*vsOutput).pointSize = 10.0 + 5.0 * sin(customUniforms.u_time);
             }
             `,
   fragmentShaderText: `
-            void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+            fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
             {
             // Make the points circular instead of square
-                float distance = length(gl_PointCoord - 0.5);
-                if (distance > 0.5) {
+                let distance = length(fsInput.attributes.pointCoord - 0.5);
+                if distance > 0.5 {
                     discard;
                 }
             // Make a sinusoid color palette that moves in the general direction
             // of the wave, but at a different speed.
             // Coefficients were chosen arbitrarily
-                vec2 uv = fsInput.attributes.positionMC.xy;
-                material.diffuse = 0.2 * fsInput.attributes.color_0.rgb;
-                material.diffuse += vec3(0.2, 0.3, 0.4) + vec3(0.2, 0.3, 0.4) * sin(2.0 * czm_pi * vec3(3.0, 2.0, 1.0) * uv.x - 3.0 * u_time);
+                let uv = fsInput.attributes.positionMC.xy;
+                (*material).diffuse = 0.2 * fsInput.attributes.color_0.rgb;
+                (*material).diffuse += vec3f(0.2, 0.3, 0.4) + vec3f(0.2, 0.3, 0.4) * sin(2.0 * 3.141592653589793 * vec3f(3.0, 2.0, 1.0) * uv.x - 3.0 * customUniforms.u_time);
             }
             `,
 });
@@ -388,12 +388,12 @@ viewer.scene.postUpdate.addEventListener(function () {
 let dragActive = false;
 const dragCenter = new Cesium.Cartesian2();
 
-viewer.screenSpaceEventHandler.setInputAction(function (movement) {
+viewer.screenSpaceEventHandler.setInputAction(async function (movement) {
   if (!needsDrag) {
     return;
   }
 
-  const pickedFeature = viewer.scene.pick(movement.position);
+  const pickedFeature = await viewer.scene.pick(movement.position);
   if (!Cesium.defined(pickedFeature)) {
     return;
   }

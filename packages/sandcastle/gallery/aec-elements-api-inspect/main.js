@@ -63,7 +63,9 @@ function propertiesTable(properties) {
 // On click, read the element id off the picked feature and fetch its metadata.
 viewer.screenSpaceEventHandler.setInputAction(async function (movement) {
   const selection = ++activeSelection;
-  const feature = viewer.scene.pick(movement.position);
+  const feature = /** @type {Cesium.Cesium3DTileFeature | undefined} */ (
+    await viewer.scene.pick(movement.position)
+  );
 
   // getElementId reads the element id a rendered feature belongs to.
   const elementId = Cesium.IonAssetElementService.getElementId(feature);

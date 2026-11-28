@@ -8,15 +8,31 @@ import {
   defined,
   destroyObject,
 } from "@cesium/core";
-import AdditiveBlend from "../Shaders/PostProcessStages/AdditiveBlend.js";
-import BrightPass from "../Shaders/PostProcessStages/BrightPass.js";
-import GaussianBlur1D from "../Shaders/PostProcessStages/GaussianBlur1D.js";
-import PassThrough from "../Shaders/PostProcessStages/PassThrough.js";
+import AdditiveBlend from "../Shaders/WebGPU/AdditiveBlend.js";
+import BrightPass from "../Shaders/WebGPU/BrightPass.js";
+import GaussianBlur1D from "../Shaders/WebGPU/GaussianBlur1D.js";
+import PassThrough from "../Shaders/WebGPU/PostProcessPassThrough.js";
 import PostProcessStage from "./PostProcessStage.js";
 import PostProcessStageComposite from "./PostProcessStageComposite.js";
 import PostProcessStageSampleMode from "./PostProcessStageSampleMode.js";
 import PostProcessStageTextureCache from "./PostProcessStageTextureCache.js";
 import SceneFramebuffer from "./SceneFramebuffer.js";
+
+const colorBinding = [{ texture: "colorTexture", sampler: true }];
+
+function packBlurUniforms(uniforms) {
+  const step = uniforms.step();
+  return new Float32Array([
+    uniforms.delta(),
+    uniforms.sigma(),
+    uniforms.direction(),
+    0,
+    step.x,
+    step.y,
+    0,
+    0,
+  ]);
+}
 
 function SunPostProcess() {
   this._sceneFramebuffer = new SceneFramebuffer();
@@ -26,6 +42,7 @@ function SunPostProcess() {
 
   stages[0] = new PostProcessStage({
     fragmentShader: PassThrough,
+    textureBindings: colorBinding,
     textureScale: scale,
     forcePowerOfTwo: true,
     sampleMode: PostProcessStageSampleMode.LINEAR,
@@ -33,6 +50,15 @@ function SunPostProcess() {
 
   const brightPass = (stages[1] = new PostProcessStage({
     fragmentShader: BrightPass,
+    textureBindings: colorBinding,
+    bindingKey: "sunBrightPass",
+    uniformBinding: (uniforms) =>
+      new Float32Array([
+        uniforms.avgLuminance(),
+        uniforms.threshold(),
+        uniforms.offset(),
+        0,
+      ]),
     uniforms: {
       avgLuminance: 0.5, // A guess at the average luminance across the entire scene
       threshold: 0.25,
@@ -49,6 +75,9 @@ function SunPostProcess() {
 
   stages[2] = new PostProcessStage({
     fragmentShader: GaussianBlur1D,
+    textureBindings: colorBinding,
+    bindingKey: "sunGaussianBlur",
+    uniformBinding: packBlurUniforms,
     uniforms: {
       step: function () {
         that._blurStep.x = that._blurStep.y =
@@ -69,6 +98,9 @@ function SunPostProcess() {
 
   stages[3] = new PostProcessStage({
     fragmentShader: GaussianBlur1D,
+    textureBindings: colorBinding,
+    bindingKey: "sunGaussianBlur",
+    uniformBinding: packBlurUniforms,
     uniforms: {
       step: function () {
         that._blurStep.x = that._blurStep.y =
@@ -89,6 +121,7 @@ function SunPostProcess() {
 
   stages[4] = new PostProcessStage({
     fragmentShader: PassThrough,
+    textureBindings: colorBinding,
     sampleMode: PostProcessStageSampleMode.LINEAR,
   });
 
@@ -97,6 +130,15 @@ function SunPostProcess() {
 
   stages[5] = new PostProcessStage({
     fragmentShader: AdditiveBlend,
+    textureBindings: [
+      ...colorBinding,
+      { texture: "colorTexture2", sampler: true },
+    ],
+    bindingKey: "sunAdditiveBlend",
+    uniformBinding: (uniforms) => {
+      const center = uniforms.center();
+      return new Float32Array([center.x, center.y, uniforms.radius(), 0]);
+    },
     uniforms: {
       center: function () {
         return that._uCenter;
@@ -265,6 +307,7 @@ SunPostProcess.prototype.copy = function (context, framebuffer) {
   if (!defined(this._copyColorCommand)) {
     const that = this;
     this._copyColorCommand = context.createViewportQuadCommand(PassThrough, {
+      textureBindings: colorBinding,
       uniformMap: {
         colorTexture: function () {
           return that._stages.get(that._stages.length - 1).outputTexture;
@@ -283,6 +326,8 @@ SunPostProcess.prototype.isDestroyed = function () {
 };
 
 SunPostProcess.prototype.destroy = function () {
+  this._sceneFramebuffer.destroy();
+  this._copyColorCommand?.shaderProgram.destroy();
   this._textureCache.destroy();
   this._stages.destroy();
   return destroyObject(this);

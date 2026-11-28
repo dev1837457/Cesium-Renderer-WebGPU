@@ -26,6 +26,8 @@ import computeFlyToLocationForRectangle from "../Scene/computeFlyToLocationForRe
 import Globe from "../Scene/Globe.js";
 import ImageryLayer from "../Scene/ImageryLayer.js";
 import Moon from "../Scene/Moon.js";
+import Context from "../Renderer/Context.js";
+import SharedContext from "../Renderer/SharedContext.js";
 import Scene from "../Scene/Scene.js";
 import SceneMode from "../Scene/SceneMode.js";
 import ScreenSpaceEventHandler from "../Core/ScreenSpaceEventHandler.js";
@@ -111,13 +113,13 @@ function configureCanvasSize(widget) {
   widget._canvasClientWidth = width;
   widget._canvasClientHeight = height;
 
-  width *= pixelRatio;
-  height *= pixelRatio;
+  width = Math.floor(width * pixelRatio);
+  height = Math.floor(height * pixelRatio);
 
-  canvas.width = width;
-  canvas.height = height;
-
-  widget._canRender = width !== 0 && height !== 0;
+  widget._canRender = width > 0 && height > 0;
+  // Hidden widgets still need a valid drawing buffer to construct their camera.
+  canvas.width = widget._canRender ? width : 1;
+  canvas.height = widget._canRender ? height : 1;
   widget._lastDevicePixelRatio = window.devicePixelRatio;
 }
 
@@ -125,7 +127,7 @@ function configureCameraFrustum(widget) {
   const canvas = widget._canvas;
   const width = canvas.width;
   const height = canvas.height;
-  if (width !== 0 && height !== 0) {
+  if (widget._canRender) {
     const frustum = widget._scene.camera.frustum;
     if (defined(frustum.aspectRatio)) {
       frustum.aspectRatio = width / height;
@@ -162,7 +164,7 @@ function configureCameraFrustum(widget) {
  * @param {number} [options.targetFrameRate] The target frame rate when using the default render loop.
  * @param {boolean} [options.showRenderLoopErrors=true] If true, this widget will automatically display an HTML panel to the user containing the error, if a render loop error occurs.
  * @param {boolean} [options.automaticallyTrackDataSourceClocks=true] If true, this widget will automatically track the clock settings of newly added DataSources, updating if the DataSource's clock changes.  Set this to false if you want to configure the clock independently.
- * @param {ContextOptions} [options.contextOptions] Context and WebGL creation properties passed to {@link Scene}.
+ * @param {ContextOptions} [options.contextOptions] WebGPU device and canvas options passed to {@link Scene}.
  * @param {Element|string} [options.creditContainer] The DOM element or ID that will contain the {@link CreditDisplay}.  If not specified, the credits are added
  *        to the bottom of the widget itself.
  * @param {Element|string} [options.creditViewport] The DOM element or ID that will contain the credit pop up created by the {@link CreditDisplay}.  If not specified, it will appear over the widget itself.
@@ -174,7 +176,7 @@ function configureCameraFrustum(widget) {
  * @param {boolean} [options.blurActiveElementOnCanvasFocus=true] If true, the active element will blur when the widget's canvas is clicked. Setting this to false is useful for cases when the canvas is clicked only for retrieving position or an entity data without actually meaning to set the canvas to be the active element.
  * @param {boolean} [options.requestRenderMode=false] If true, rendering a frame will only occur when needed as determined by changes within the scene. Enabling improves performance of the application, but requires using {@link Scene#requestRender} to render a new frame explicitly in this mode. This will be necessary in many cases after making changes to the scene in other parts of the API. See {@link https://cesium.com/blog/2018/01/24/cesium-scene-rendering-performance/|Improving Performance with Explicit Rendering}.
  * @param {number} [options.maximumRenderTimeChange=0.0] If requestRenderMode is true, this value defines the maximum change in simulation time allowed before a render is requested. See {@link https://cesium.com/blog/2018/01/24/cesium-scene-rendering-performance/|Improving Performance with Explicit Rendering}.
- * @param {number} [options.msaaSamples=4] If provided, this value controls the rate of multisample antialiasing. Typical multisampling rates are 2, 4, and sometimes 8 samples per pixel. Higher sampling rates of MSAA may impact performance in exchange for improved visual quality. This value only applies to WebGL2 contexts that support multisample render targets. Set to 1 to disable MSAA.
+ * @param {number} [options.msaaSamples=4] The number of samples per pixel for multisample antialiasing. Use 4 for antialiasing or 1 for single-sample rendering.
  *
  * @exception {DeveloperError} Element with id "container" does not exist in the document.
  *
@@ -185,10 +187,10 @@ function configureCameraFrustum(widget) {
  * // and in the body, include: <div id="cesiumContainer"></div>
  *
  * // Widget with no terrain and default Bing Maps imagery provider.
- * const widget = new Cesium.CesiumWidget("cesiumContainer");
+ * const widget = await Cesium.CesiumWidget.create("cesiumContainer");
  *
  * // Widget with ion imagery and Cesium World Terrain.
- * const widget2 = new Cesium.CesiumWidget("cesiumContainer", {
+ * const widget2 = await Cesium.CesiumWidget.create("cesiumContainer", {
  *     baseLayer: Cesium.ImageryLayer.fromWorldTerrain(),
  *     terrain: Cesium.Terrain.fromWorldTerrain()
  *     skyBox: new Cesium.SkyBox({
@@ -493,7 +495,7 @@ function CesiumWidget(container, options) {
     if (showRenderLoopErrors) {
       const title = "Error constructing CesiumWidget.";
       const message =
-        'Visit <a href="http://get.webgl.org">http://get.webgl.org</a> to verify that your web browser and hardware support WebGL.  Consider trying a different web browser or updating your video drivers.  Detailed error information is below:';
+        "Open the application over HTTPS or localhost and use a browser with WebGPU support.";
       this.showErrorPanel(title, message, error);
     }
     throw error;
@@ -1641,5 +1643,23 @@ function updateTrackedEntity(widget) {
   widget._entityView.update(currentTime, bs);
   widget._needTrackedEntityUpdate = false;
 }
+
+/**
+ * Creates a widget after initializing its WebGPU device.
+ *
+ * @param {Element|string} container The container for the widget.
+ * @param {object} [options] The options accepted by the CesiumWidget constructor.
+ * @returns {Promise<CesiumWidget>} The initialized widget.
+ */
+CesiumWidget.create = async function (container, options) {
+  if (options?.contextOptions instanceof SharedContext) {
+    return new CesiumWidget(container, options);
+  }
+  return Context.withDevice(
+    options?.contextOptions,
+    (contextOptions) =>
+      new CesiumWidget(container, { ...options, contextOptions }),
+  );
+};
 
 export default CesiumWidget;

@@ -12,19 +12,16 @@ import FramebufferManager from "../Renderer/FramebufferManager.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
 import Sampler from "../Renderer/Sampler.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import Texture from "../Renderer/Texture.js";
-import CompareAndPackTranslucentDepth from "../Shaders/CompareAndPackTranslucentDepth.js";
-import CompositeTranslucentClassification from "../Shaders/PostProcessStages/CompositeTranslucentClassification.js";
+import compareAndPackTranslucentDepth from "../Shaders/WebGPU/CompareAndPackTranslucentDepth.js";
+import compositeTranslucentClassification from "../Shaders/WebGPU/CompositeTranslucentClassification.js";
+import passThrough from "../Shaders/WebGPU/PassThrough.js";
 import BlendingState from "./BlendingState.js";
 import StencilConstants from "./StencilConstants.js";
 import StencilFunction from "./StencilFunction.js";
 
-const debugShowPackedDepth = false;
-
 /**
  * Handles buffers, drawing, and deriving commands needed for classifying translucent 3D Tiles.
- * Uses a depth texture, so classification on translucent 3D Tiles is not available in Internet Explorer.
  *
  * @private
  */
@@ -47,7 +44,6 @@ function TranslucentTileClassification(context) {
   this._packDepthCommand = undefined;
   this._accumulateCommand = undefined;
   this._compositeCommand = undefined;
-  this._copyCommand = undefined;
 
   this._clearColorCommand = new ClearCommand({
     color: new Color(0.0, 0.0, 0.0, 0.0),
@@ -150,103 +146,52 @@ function updateResources(
     updateFramebuffers(transpClass, context, width, height);
   }
 
-  let fs;
-  let uniformMap;
-
   if (!defined(transpClass._packDepthCommand)) {
-    fs = new ShaderSource({
-      sources: [CompareAndPackTranslucentDepth],
-    });
-
-    uniformMap = {
-      u_opaqueDepthTexture: function () {
-        return transpClass._opaqueDepthStencilTexture;
+    transpClass._packDepthCommand = context.createViewportQuadCommand(
+      compareAndPackTranslucentDepth,
+      {
+        uniformMap: {
+          opaqueDepth: () => transpClass._opaqueDepthStencilTexture,
+          translucentDepth: () => transpClass._translucentDepthStencilTexture,
+        },
+        textureBindings: ["opaqueDepth", "translucentDepth"],
+        owner: transpClass,
       },
-      u_translucentDepthTexture: function () {
-        return transpClass._translucentDepthStencilTexture;
-      },
-    };
-
-    transpClass._packDepthCommand = context.createViewportQuadCommand(fs, {
-      uniformMap: uniformMap,
-      owner: transpClass,
-    });
+    );
   }
 
   if (!defined(transpClass._compositeCommand)) {
-    fs = new ShaderSource({
-      sources: [CompositeTranslucentClassification],
-    });
-
-    uniformMap = {
-      colorTexture: function () {
-        return transpClass._textureToComposite;
-      },
-    };
-
-    if (debugShowPackedDepth) {
-      fs.defines = ["DEBUG_SHOW_DEPTH"];
-      uniformMap.u_packedTranslucentDepth = function () {
-        return transpClass._packFBO.getColorTexture();
-      };
-    }
-
-    transpClass._compositeCommand = context.createViewportQuadCommand(fs, {
-      uniformMap: uniformMap,
-      owner: transpClass,
-    });
-
-    const compositeCommand = transpClass._compositeCommand;
-    const compositeProgram = compositeCommand.shaderProgram;
-    const compositePickProgram = context.shaderCache.createDerivedShaderProgram(
-      compositeProgram,
-      "pick",
+    const composite = context.createViewportQuadCommand(
+      compositeTranslucentClassification,
       {
-        vertexShaderSource: compositeProgram.vertexShaderSource,
-        fragmentShaderSource: new ShaderSource({
-          sources: fs.sources,
-          defines: ["PICK"],
-        }),
-        attributeLocations: compositeProgram._attributeLocations,
+        uniformMap: { colorTexture: () => transpClass._textureToComposite },
+        textureBindings: ["colorTexture"],
+        owner: transpClass,
       },
     );
-    const compositePickCommand = DrawCommand.shallowClone(compositeCommand);
-    compositePickCommand.shaderProgram = compositePickProgram;
-    compositeCommand.derivedCommands.pick = compositePickCommand;
-  }
-
-  if (!defined(transpClass._copyCommand)) {
-    fs = new ShaderSource({
-      sources: [CompositeTranslucentClassification],
-    });
-
-    uniformMap = {
-      colorTexture: function () {
-        return transpClass._drawClassificationFBO.getColorTexture();
+    transpClass._compositeCommand = composite;
+    const pick = DrawCommand.shallowClone(composite);
+    pick.shaderProgram = composite.shaderProgram.getDerivedProgram(
+      "pickClassification",
+      {
+        fragmentShaderEntryPoint: "pick",
       },
-    };
-
-    transpClass._copyCommand = context.createViewportQuadCommand(fs, {
-      uniformMap: uniformMap,
-      owner: transpClass,
-    });
+    );
+    composite.derivedCommands.pick = pick;
   }
 
   if (!defined(transpClass._accumulateCommand)) {
-    fs = new ShaderSource({
-      sources: [CompositeTranslucentClassification],
-    });
-
-    uniformMap = {
-      colorTexture: function () {
-        return transpClass._drawClassificationFBO.getColorTexture();
+    transpClass._accumulateCommand = context.createViewportQuadCommand(
+      passThrough,
+      {
+        uniformMap: {
+          colorTexture: () =>
+            transpClass._drawClassificationFBO.getColorTexture(),
+        },
+        textureBindings: ["colorTexture"],
+        owner: transpClass,
       },
-    };
-
-    transpClass._accumulateCommand = context.createViewportQuadCommand(fs, {
-      uniformMap: uniformMap,
-      owner: transpClass,
-    });
+    );
   }
 
   transpClass._viewport.width = width;
@@ -307,6 +252,7 @@ function updateResources(
       stencilTest: {
         enabled: true,
         frontFunction: StencilFunction.EQUAL,
+        backFunction: StencilFunction.EQUAL,
         reference: StencilConstants.CESIUM_3D_TILE_MASK,
       },
     });
@@ -348,6 +294,10 @@ TranslucentTileClassification.prototype.executeTranslucentCommands = function (
   commands,
   globeDepthStencilTexture,
 ) {
+  if (!this.isSupported() || globeDepthStencilTexture === undefined) {
+    return;
+  }
+
   // Check for translucent commands that should be classified
   const useLogDepth = scene.frameState.useLogDepth;
   const context = scene.context;
@@ -355,7 +305,9 @@ TranslucentTileClassification.prototype.executeTranslucentCommands = function (
 
   for (let i = 0; i < commands.length; ++i) {
     let command = commands[i];
-    command = useLogDepth ? command.derivedCommands.logDepth.command : command;
+    command = useLogDepth
+      ? (command.derivedCommands.logDepth?.command ?? command)
+      : command;
 
     if (command.depthForTranslucentClassification) {
       this._hasTranslucentDepth = true;
@@ -377,7 +329,9 @@ TranslucentTileClassification.prototype.executeTranslucentCommands = function (
 
   for (let i = 0; i < commands.length; ++i) {
     let command = commands[i];
-    command = useLogDepth ? command.derivedCommands.logDepth.command : command;
+    command = useLogDepth
+      ? (command.derivedCommands.logDepth?.command ?? command)
+      : command;
 
     if (!command.depthForTranslucentClassification) {
       continue;
@@ -510,6 +464,7 @@ TranslucentTileClassification.prototype.destroy = function () {
       this._packDepthCommand.shaderProgram &&
       this._packDepthCommand.shaderProgram.destroy();
   }
+  this._accumulateCommand?.shaderProgram.destroy();
   return destroyObject(this);
 };
 

@@ -2,7 +2,7 @@ import { Frozen } from "@cesium/core";
 import Pass from "./Pass.js";
 
 /**
- * Represents a command to the renderer for GPU Compute (using old-school GPGPU).
+ * Represents a GPU render-to-texture command.
  *
  * @private
  * @constructor
@@ -19,9 +19,9 @@ function ComputeCommand(options) {
   this.vertexArray = options.vertexArray;
 
   /**
-   * The fragment shader source. The default vertex shader is ViewportQuadVS.
+   * WGSL fragment source for drawing a viewport triangle.
    *
-   * @type {ShaderSource}
+   * @type {string}
    * @default undefined
    */
   this.fragmentShaderSource = options.fragmentShaderSource;
@@ -42,6 +42,9 @@ function ComputeCommand(options) {
    * @default undefined
    */
   this.uniformMap = options.uniformMap;
+  this.textureBindings = options.textureBindings;
+  this.uniformBinding = options.uniformBinding;
+  this.bindingKey = options.bindingKey;
 
   /**
    * Texture to use for offscreen rendering.

@@ -65,9 +65,9 @@ describe(
 
     it("recognizes the legacy 20-byte header", function () {
       return Cesium3DTilesTester.loadTileset(scene, deprecated1Url).then(
-        function (tileset) {
+        async function (tileset) {
           expect(B3dmParser._deprecationWarning).toHaveBeenCalled();
-          Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+          await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
           const batchTable = tileset.root.content.batchTable;
           expect(batchTable.featuresLength).toBe(10);
         },
@@ -76,9 +76,9 @@ describe(
 
     it("recognizes the legacy 24-byte header", function () {
       return Cesium3DTilesTester.loadTileset(scene, deprecated2Url).then(
-        function (tileset) {
+        async function (tileset) {
           expect(B3dmParser._deprecationWarning).toHaveBeenCalled();
-          Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+          await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
           const batchTable = tileset.root.content.batchTable;
           expect(batchTable.featuresLength).toBe(10);
         },
@@ -87,9 +87,9 @@ describe(
 
     it("logs deprecation warning for use of BATCHID without prefixed underscore", function () {
       return Cesium3DTilesTester.loadTileset(scene, deprecated1Url).then(
-        function (tileset) {
+        async function (tileset) {
           expect(B3dmParser._deprecationWarning).toHaveBeenCalled();
-          Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+          await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
         },
       );
     });

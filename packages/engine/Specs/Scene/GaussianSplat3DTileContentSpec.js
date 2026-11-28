@@ -4,6 +4,7 @@ import {
   PerspectiveFrustum,
 } from "@cesium/core";
 import {
+  Cesium3DTileset,
   ResourceCache,
   RequestScheduler,
   GaussianSplat3DTileContent,
@@ -11,7 +12,7 @@ import {
   VertexAttributeSemantic,
 } from "../../index.js";
 import Cesium3DTilesTester from "../../../../Specs/Cesium3DTilesTester.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 
 describe(
@@ -22,12 +23,12 @@ describe(
     let scene;
     let options;
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     beforeEach(function () {
@@ -51,64 +52,45 @@ describe(
       ResourceCache.clearForSpecs();
     });
 
-    it("loads Gaussian Splat content", function () {
-      return Cesium3DTilesTester.loadTileset(scene, tilesetUrl, options).then(
-        function (tileset) {
-          scene.camera.lookAt(
-            tileset.boundingSphere.center,
-            new HeadingPitchRange(0.0, -1.57, tileset.boundingSphere.radius),
-          );
-
-          return Cesium3DTilesTester.waitForTileContentReady(
-            scene,
-            tileset.root,
-          ).then(function (tile) {
-            const content = tile.content;
-            expect(content).toBeDefined();
-            expect(content instanceof GaussianSplat3DTileContent).toBe(true);
-
-            const gltfPrimitive = content.gltfPrimitive;
-            expect(gltfPrimitive).toBeDefined();
-            expect(gltfPrimitive.attributes.length).toBeGreaterThan(0);
-            const positions = ModelUtility.getAttributeBySemantic(
-              gltfPrimitive,
-              VertexAttributeSemantic.POSITION,
-            ).typedArray;
-
-            const rotations = ModelUtility.getAttributeBySemantic(
-              gltfPrimitive,
-              VertexAttributeSemantic.ROTATION,
-            ).typedArray;
-
-            const scales = ModelUtility.getAttributeBySemantic(
-              gltfPrimitive,
-              VertexAttributeSemantic.SCALE,
-            ).typedArray;
-
-            const colors = ModelUtility.getAttributeBySemantic(
-              gltfPrimitive,
-              VertexAttributeSemantic.COLOR,
-            ).typedArray;
-
-            expect(positions.length).toBeGreaterThan(0);
-            expect(rotations.length).toBeGreaterThan(0);
-            expect(scales.length).toBeGreaterThan(0);
-            expect(colors.length).toBeGreaterThan(0);
-          });
-        },
-      );
-    });
-
-    it("Create and destroy GaussianSplat3DTileContent", async function () {
-      const tileset = await Cesium3DTilesTester.loadTileset(
-        scene,
-        tilesetUrl,
-        options,
+    async function addSplatTileset() {
+      const tileset = scene.primitives.add(
+        await Cesium3DTileset.fromUrl(tilesetUrl, options),
       );
       scene.camera.lookAt(
         tileset.boundingSphere.center,
         new HeadingPitchRange(0.0, -1.57, tileset.boundingSphere.radius),
       );
+      return tileset;
+    }
+
+    it("loads Gaussian Splat content", async function () {
+      const tileset = await addSplatTileset();
+      const tile = await Cesium3DTilesTester.waitForTileContentReady(
+        scene,
+        tileset.root,
+      );
+      const content = tile.content;
+      expect(content instanceof GaussianSplat3DTileContent).toBe(true);
+
+      const gltfPrimitive = content.gltfPrimitive;
+      expect(gltfPrimitive).toBeDefined();
+      expect(gltfPrimitive.attributes.length).toBeGreaterThan(0);
+      for (const semantic of [
+        VertexAttributeSemantic.POSITION,
+        VertexAttributeSemantic.ROTATION,
+        VertexAttributeSemantic.SCALE,
+        VertexAttributeSemantic.COLOR,
+      ]) {
+        const { typedArray } = ModelUtility.getAttributeBySemantic(
+          gltfPrimitive,
+          semantic,
+        );
+        expect(typedArray.length).toBeGreaterThan(0);
+      }
+    });
+
+    it("Create and destroy GaussianSplat3DTileContent", async function () {
+      const tileset = await addSplatTileset();
       const tile = await Cesium3DTilesTester.waitForTileContentReady(
         scene,
         tileset.root,
@@ -121,30 +103,13 @@ describe(
     });
 
     it("Load multiple instances of Gaussian splat tileset and validate transformed attributes", async function () {
-      const tileset = await Cesium3DTilesTester.loadTileset(
-        scene,
-        tilesetUrl,
-        options,
-      );
-      scene.camera.lookAt(
-        tileset.boundingSphere.center,
-        new HeadingPitchRange(0.0, -1.57, tileset.boundingSphere.radius),
-      );
+      const tileset = await addSplatTileset();
 
-      const tileset2 = await Cesium3DTilesTester.loadTileset(
-        scene,
-        tilesetUrl,
-        options,
-      );
+      const tileset2 = await addSplatTileset();
 
       const tile = await Cesium3DTilesTester.waitForTileContentReady(
         scene,
         tileset.root,
-      );
-
-      scene.camera.lookAt(
-        tileset2.boundingSphere.center,
-        new HeadingPitchRange(0.0, -1.57, tileset2.boundingSphere.radius),
       );
 
       const tile2 = await Cesium3DTilesTester.waitForTileContentReady(
@@ -184,15 +149,7 @@ describe(
     });
 
     it("keeps transformed attribute buffers separate from the original glTF attributes", async function () {
-      const tileset = await Cesium3DTilesTester.loadTileset(
-        scene,
-        tilesetUrl,
-        options,
-      );
-      scene.camera.lookAt(
-        tileset.boundingSphere.center,
-        new HeadingPitchRange(0.0, -1.57, tileset.boundingSphere.radius),
-      );
+      const tileset = await addSplatTileset();
       const tile = await Cesium3DTilesTester.waitForTileContentReady(
         scene,
         tileset.root,
@@ -230,15 +187,7 @@ describe(
     });
 
     it("geometryByteLength returns 0 and is never NaN", async function () {
-      const tileset = await Cesium3DTilesTester.loadTileset(
-        scene,
-        tilesetUrl,
-        options,
-      );
-      scene.camera.lookAt(
-        tileset.boundingSphere.center,
-        new HeadingPitchRange(0.0, -1.57, tileset.boundingSphere.radius),
-      );
+      const tileset = await addSplatTileset();
       const tile = await Cesium3DTilesTester.waitForTileContentReady(
         scene,
         tileset.root,
@@ -250,15 +199,7 @@ describe(
     });
 
     it("texturesByteLength returns 0 when gaussianSplatPrimitive is undefined", async function () {
-      const tileset = await Cesium3DTilesTester.loadTileset(
-        scene,
-        tilesetUrl,
-        options,
-      );
-      scene.camera.lookAt(
-        tileset.boundingSphere.center,
-        new HeadingPitchRange(0.0, -1.57, tileset.boundingSphere.radius),
-      );
+      const tileset = await addSplatTileset();
       const tile = await Cesium3DTilesTester.waitForTileContentReady(
         scene,
         tileset.root,
@@ -276,15 +217,7 @@ describe(
     });
 
     it("destroying a tile content does not destroy the shared gaussianSplatPrimitive", async function () {
-      const tileset = await Cesium3DTilesTester.loadTileset(
-        scene,
-        tilesetUrl,
-        options,
-      );
-      scene.camera.lookAt(
-        tileset.boundingSphere.center,
-        new HeadingPitchRange(0.0, -1.57, tileset.boundingSphere.radius),
-      );
+      const tileset = await addSplatTileset();
       const tile = await Cesium3DTilesTester.waitForTileContentReady(
         scene,
         tileset.root,

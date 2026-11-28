@@ -117,7 +117,7 @@ function showIntersections(results) {
   }
 }
 
-function pickFromRay() {
+async function pickFromRay() {
   reset();
   const start = Cesium.Cartographic.toCartesian(blueCartographic);
   const end = Cesium.Cartographic.toCartesian(redCartographic);
@@ -130,9 +130,9 @@ function pickFromRay() {
   let results = [];
 
   if (drillPick) {
-    results = scene.drillPickFromRay(ray, 10, objectsToExclude);
+    results = await scene.drillPickFromRay(ray, 10, objectsToExclude);
   } else {
-    const result = scene.pickFromRay(ray, objectsToExclude);
+    const result = await scene.pickFromRay(ray, objectsToExclude);
     if (Cesium.defined(result)) {
       results = [result];
     }
@@ -147,13 +147,16 @@ function pickFromRay() {
 }
 
 const handler = new Cesium.ScreenSpaceEventHandler(viewer.canvas);
-handler.setInputAction(function (movement) {
-  const redCartesian = scene.pickPosition(movement.position);
+handler.setInputAction(async function (movement) {
+  const redCartesian = await scene.pickPosition(movement.position);
+  if (redCartesian === undefined) {
+    return;
+  }
   redCartographic = Cesium.Cartographic.fromCartesian(redCartesian);
   redCartographic.height = 30.0;
-  pickFromRay();
+  await pickFromRay();
 }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
-window.setTimeout(function () {
-  pickFromRay();
+window.setTimeout(async function () {
+  await pickFromRay();
 }, 2000.0);

@@ -6,13 +6,12 @@ import {
   defined,
 } from "@cesium/core";
 import ShaderDestination from "./ShaderDestination.js";
-import ShaderProgram from "./ShaderProgram.js";
 import ShaderSource from "./ShaderSource.js";
 import ShaderStruct from "./ShaderStruct.js";
 import ShaderFunction from "./ShaderFunction.js";
 
 /**
- * An object that makes it easier to build the text of a {@link ShaderProgram}. This tracks GLSL code for both the vertex shader and the fragment shader.
+ * Collects shader declarations and source text for the model pipeline stages.
  * <p>
  * For vertex shaders, the shader builder tracks a list of <code>#defines</code>,
  * a list of attributes, a list of uniforms, and a list of shader lines. It also
@@ -459,21 +458,11 @@ ShaderBuilder.prototype.addFragmentLines = function (lines) {
 };
 
 /**
- * Builds the {@link ShaderProgram} from the pieces added by the other methods.
- * Call this one time at the end of modifying the shader through the other
- * methods in this class.
- *
- * @param {Context} context The context to use for creating the shader.
- * @return {ShaderProgram} A shader program to use for rendering.
- *
- * @example
- * const shaderProgram = shaderBuilder.buildShaderProgram(context);
+ * Assembles the GLSL source collected by the pipeline stages.
+ * @returns {{vertexShaderSource: ShaderSource, fragmentShaderSource: ShaderSource, attributeLocations: object}}
+ * @private
  */
-ShaderBuilder.prototype.buildShaderProgram = function (context) {
-  //>>includeStart('debug', pragmas.debug);
-  Check.typeOf.object("context", context);
-  //>>includeEnd('debug');
-
+ShaderBuilder.prototype.buildShaderSources = function () {
   const positionAttribute = defined(this._positionAttributeLine)
     ? [this._positionAttributeLine]
     : [];
@@ -511,12 +500,11 @@ ShaderBuilder.prototype.buildShaderProgram = function (context) {
     sources: [fragmentLines],
   });
 
-  return ShaderProgram.fromCache({
-    context: context,
-    vertexShaderSource: vertexShaderSource,
-    fragmentShaderSource: fragmentShaderSource,
-    attributeLocations: this._attributeLocations,
-  });
+  return {
+    vertexShaderSource,
+    fragmentShaderSource,
+    attributeLocations: { ...this._attributeLocations },
+  };
 };
 
 ShaderBuilder.prototype.clone = function () {

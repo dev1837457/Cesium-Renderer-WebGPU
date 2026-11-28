@@ -70,7 +70,7 @@ Object.defineProperties(SpecularEnvironmentCubeMap.prototype, {
   },
   /**
    * The maximum number of mip levels with valid environment map data.
-   * This may differ from the number of mips in the WebGL cubemap.
+   * The level range is limited to the convolutions supplied in the KTX2 file.
    * The data loaded at <code>maximumMipmapLevel</code> is suitable for
    * PBR rendering of a material with maximum roughness (1.0).
    * @memberOf SpecularEnvironmentCubeMap.prototype
@@ -134,6 +134,7 @@ SpecularEnvironmentCubeMap.prototype.update = function (frameState) {
       this._texture = cachedTexture;
       this._maximumMipmapLevel = this._texture.maximumMipmapLevel;
       this._ready = true;
+      return;
     }
   }
 
@@ -142,6 +143,9 @@ SpecularEnvironmentCubeMap.prototype.update = function (frameState) {
     const that = this;
     loadKTX2(this._url)
       .then(function (buffers) {
+        if (that.isDestroyed()) {
+          return;
+        }
         that._cubeMapBuffers = buffers;
         that._loading = false;
       })
@@ -165,25 +169,11 @@ SpecularEnvironmentCubeMap.prototype.update = function (frameState) {
       ? PixelDatatype.HALF_FLOAT
       : PixelDatatype.FLOAT;
   }
-  const pixelFormat = PixelFormat.RGBA;
+  const pixelFormat =
+    cubeMapBuffers[0].positiveX.internalFormat ?? PixelFormat.RGBA;
 
   const mipLevels = cubeMapBuffers.length;
   this._maximumMipmapLevel = mipLevels - 1;
-
-  const faceSize = cubeMapBuffers[0].positiveX.width;
-  const expectedMipLevels = Math.log2(faceSize) + 1;
-  if (mipLevels !== expectedMipLevels) {
-    // We assume the last supplied mip level was computed as the specular radiance
-    // for roughness 1.0.
-    // Fill the remaining levels with null values, to avoid WebGL errors.
-    const dummyMipLevel = {};
-    Object.values(CubeMap.FaceName).forEach((faceName) => {
-      dummyMipLevel[faceName] = undefined;
-    });
-    for (let mipLevel = mipLevels; mipLevel < expectedMipLevels; mipLevel++) {
-      cubeMapBuffers.push(dummyMipLevel);
-    }
-  }
 
   const sampler = new Sampler({
     minificationFilter: TextureMinificationFilter.LINEAR_MIPMAP_LINEAR,
@@ -192,6 +182,7 @@ SpecularEnvironmentCubeMap.prototype.update = function (frameState) {
   const cubeMap = new CubeMap({
     context: context,
     source: cubeMapBuffers[0],
+    mipLevelCount: mipLevels,
     flipY: false,
     pixelDatatype: pixelDatatype,
     pixelFormat: pixelFormat,

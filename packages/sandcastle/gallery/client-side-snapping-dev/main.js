@@ -96,17 +96,17 @@ let measurementState = MeasurementState.READY;
 
 const scratchPickRay = new Cesium.Ray();
 
-function getSnapPosition(screenPos) {
+async function getSnapPosition(screenPos) {
   // Hide measurements so they don't interfere with picking
   measurements.show = false;
 
   let position;
 
-  const hit = viewer.scene.snap(screenPos);
+  const hit = await viewer.scene.snap(screenPos);
   if (Cesium.defined(hit)) {
     position = hit.position;
   } else {
-    position = viewer.scene.pickPosition(screenPos);
+    position = await viewer.scene.pickPosition(screenPos);
   }
 
   if (!Cesium.defined(position)) {
@@ -128,8 +128,10 @@ function getSnapPosition(screenPos) {
   return position;
 }
 
-viewer.screenSpaceEventHandler.setInputAction(function onMouseMove(movement) {
-  const position = getSnapPosition(movement.endPosition);
+viewer.screenSpaceEventHandler.setInputAction(async function onMouseMove(
+  movement,
+) {
+  const position = await getSnapPosition(movement.endPosition);
   if (measurementState === MeasurementState.READY) {
     firstPoint.position = position ?? Cesium.Cartesian3.ZERO;
     firstPoint.show = Cesium.defined(position);
@@ -142,8 +144,10 @@ viewer.screenSpaceEventHandler.setInputAction(function onMouseMove(movement) {
   }
 }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 
-viewer.screenSpaceEventHandler.setInputAction(function onMouseMove(movement) {
-  const position = getSnapPosition(movement.position);
+viewer.screenSpaceEventHandler.setInputAction(async function onMouseMove(
+  movement,
+) {
+  const position = await getSnapPosition(movement.position);
   if (!Cesium.defined(position)) {
     return;
   }

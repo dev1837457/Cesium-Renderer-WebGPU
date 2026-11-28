@@ -1,4 +1,10 @@
-import { Cartesian3, Matrix4, defined } from "@cesium/core";
+import {
+  Cartesian3,
+  Color,
+  Matrix4,
+  OrthographicFrustum,
+  defined,
+} from "@cesium/core";
 import { EllipsoidPrimitive, Material } from "../../index.js";
 import createScene from "../../../../Specs/createScene.js";
 
@@ -63,51 +69,87 @@ describe(
       e.destroy();
     });
 
-    it("renders with the default material", function () {
+    it("renders with the default material", async function () {
       ellipsoid.radii = new Cartesian3(1.0, 1.0, 1.0);
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(ellipsoid);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
-    it("renders with a custom modelMatrix", function () {
+    it("renders with a custom modelMatrix", async function () {
       ellipsoid.radii = new Cartesian3(0.1, 0.1, 0.1);
       ellipsoid.modelMatrix = Matrix4.fromScale(
         new Cartesian3(10.0, 10.0, 10.0),
       );
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(ellipsoid);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
-    it("renders two with a vertex array cache hit", function () {
+    it("renders a translucent ellipsoid with weighted translucency", async function () {
+      ellipsoid.radii = new Cartesian3(1.0, 1.0, 1.0);
+      ellipsoid.material.uniforms.color = Color.RED.withAlpha(0.5);
+      scene.primitives.add(ellipsoid);
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall((rgba) => {
+        expect(rgba[0]).toBeGreaterThan(0);
+        expect(rgba[1]).toBeLessThan(rgba[0]);
+        expect(rgba[2]).toBeLessThan(rgba[0]);
+      });
+    });
+
+    it("renders and picks a custom material with an orthographic camera", async function () {
+      ellipsoid.radii = new Cartesian3(1.0, 1.0, 1.0);
+      scene.primitives.add(ellipsoid);
+      const frustum = scene.camera.frustum;
+      scene.camera.frustum = new OrthographicFrustum({
+        width: 2.0,
+        aspectRatio: 1.0,
+        near: 0.01,
+        far: 4.0,
+      });
+      try {
+        await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
+        ellipsoid.material = new Material({
+          translucent: false,
+          fabric: { components: { diffuse: "vec3f(0.0, 1.0, 0.0)" } },
+        });
+        await expectAsync(Promise.resolve(scene)).toRender([0, 255, 0, 255]);
+        await expectAsync(Promise.resolve(scene)).toPickPrimitive(ellipsoid);
+      } finally {
+        scene.camera.frustum = frustum;
+      }
+    });
+
+    it("renders two with a vertex array cache hit", async function () {
       ellipsoid.radii = new Cartesian3(1.0, 1.0, 1.0);
       const ellipsoid2 = new EllipsoidPrimitive();
       ellipsoid2.radii = new Cartesian3(1.0, 1.0, 1.0);
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(ellipsoid);
       let result;
-      expect(scene).toRenderAndCall(function (rgba) {
-        result = rgba;
-        expect(rgba).not.toEqual([0, 0, 0, 255]);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          result = rgba;
+          expect(rgba).not.toEqual([0, 0, 0, 255]);
+        },
+      );
 
-      expect(scene).toRender(result);
+      await expectAsync(Promise.resolve(scene)).toRender(result);
 
       scene.primitives.add(ellipsoid2);
-      expect(scene).notToRender([0, 0, 0, 255]);
-      expect(scene).notToRender(result);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender(result);
 
       ellipsoid2.destroy();
     });
 
-    it("renders bounding volume with debugShowBoundingVolume", function () {
+    it("renders bounding volume with debugShowBoundingVolume", async function () {
       const scene = createScene();
       scene.primitives.add(
         new EllipsoidPrimitive({
@@ -121,59 +163,61 @@ describe(
       camera.direction = Cartesian3.negate(Cartesian3.UNIT_X, new Cartesian3());
       camera.up = Cartesian3.clone(Cartesian3.UNIT_Z);
 
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
       scene.destroyForSpecs();
     });
 
-    it("does not render when show is false", function () {
+    it("does not render when show is false", async function () {
       ellipsoid.radii = new Cartesian3(1.0, 1.0, 1.0);
       ellipsoid.show = false;
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
     });
 
-    it("does not render without radii", function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+    it("does not render without radii", async function () {
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
     });
 
-    it("does not render when not in view due to center", function () {
+    it("does not render when not in view due to center", async function () {
       ellipsoid.radii = new Cartesian3(1.0, 1.0, 1.0);
       ellipsoid.center = new Cartesian3(10.0, 0.0, 0.0);
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(ellipsoid);
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
     });
 
-    it("is picked", function () {
+    it("is picked", async function () {
       ellipsoid.radii = new Cartesian3(1.0, 1.0, 1.0);
       ellipsoid.id = "id";
 
       scene.primitives.add(ellipsoid);
 
-      expect(scene).toPickAndCall(function (result) {
-        expect(result.primitive).toEqual(ellipsoid);
-        expect(result.id).toEqual("id");
-      });
+      await expectAsync(Promise.resolve(scene)).toPickAndCall(
+        function (result) {
+          expect(result.primitive).toEqual(ellipsoid);
+          expect(result.id).toEqual("id");
+        },
+      );
     });
 
-    it("is not picked (show === false)", function () {
+    it("is not picked (show === false)", async function () {
       ellipsoid.radii = new Cartesian3(1.0, 1.0, 1.0);
       ellipsoid.show = false;
 
       scene.primitives.add(ellipsoid);
 
-      expect(scene).notToPick();
+      await expectAsync(Promise.resolve(scene)).notToPick();
     });
 
-    it("is not picked (alpha === 0.0)", function () {
+    it("is not picked (alpha === 0.0)", async function () {
       ellipsoid.radii = new Cartesian3(1.0, 1.0, 1.0);
       ellipsoid.material.uniforms.color.alpha = 0.0;
 
       scene.primitives.add(ellipsoid);
 
-      expect(scene).notToPick();
+      await expectAsync(Promise.resolve(scene)).notToPick();
     });
 
     it("isDestroyed", function () {

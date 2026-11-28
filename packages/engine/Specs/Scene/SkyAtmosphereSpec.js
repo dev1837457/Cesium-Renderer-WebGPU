@@ -4,97 +4,117 @@ import {
   SceneMode,
   SkyAtmosphere,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  readWebGPUScenePixels,
+  withWebGPUValidation,
+} from "../../../../Specs/webgpu.js";
 
 describe(
   "Scene/SkyAtmosphere",
   function () {
     let scene;
+    const background = new Uint8Array([0, 0, 0, 255]);
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     beforeEach(function () {
       scene.mode = SceneMode.SCENE3D;
     });
 
-    it("draws sky with camera in atmosphere", function () {
+    it("draws sky with camera in atmosphere", async function () {
       const s = new SkyAtmosphere();
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expect(await readWebGPUScenePixels(scene)).toEqual(background);
       scene.render();
 
       const command = s.update(scene.frameState);
       expect(command).toBeDefined();
-      command.execute(scene.context); // Not reliable enough across browsers to test pixels
+      const { context } = scene;
+      await withWebGPUValidation(context, () =>
+        context.executeOffscreen(command),
+      );
 
       s.destroy();
     });
 
-    it("draws sky with camera in space", function () {
+    it("draws sky with camera in space", async function () {
       const s = new SkyAtmosphere();
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expect(await readWebGPUScenePixels(scene)).toEqual(background);
       scene.render();
 
       const command = s.update(scene.frameState);
       expect(command).toBeDefined();
-      command.execute(scene.context); // Not reliable enough across browsers to test pixels
+      const { context } = scene;
+      await withWebGPUValidation(context, () =>
+        context.executeOffscreen(command),
+      );
 
       s.destroy();
     });
 
-    it("draws sky with dynamic lighting (scene light source)", function () {
+    it("draws sky with dynamic lighting (scene light source)", async function () {
       const s = new SkyAtmosphere();
       s.setDynamicLighting(DynamicAtmosphereLightingType.SCENE_LIGHT);
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expect(await readWebGPUScenePixels(scene)).toEqual(background);
       scene.render();
 
       const command = s.update(scene.frameState);
       expect(command).toBeDefined();
       expect(s._radiiAndDynamicAtmosphereColor.z).toBe(1);
-      command.execute(scene.context); // Not reliable enough across browsers to test pixels
+      const { context } = scene;
+      await withWebGPUValidation(context, () =>
+        context.executeOffscreen(command),
+      );
 
       s.destroy();
     });
 
-    it("draws sky with dynamic lighting (sunlight)", function () {
+    it("draws sky with dynamic lighting (sunlight)", async function () {
       const s = new SkyAtmosphere();
       s.setDynamicLighting(DynamicAtmosphereLightingType.SUNLIGHT);
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expect(await readWebGPUScenePixels(scene)).toEqual(background);
       scene.render();
 
       const command = s.update(scene.frameState);
       expect(command).toBeDefined();
       expect(s._radiiAndDynamicAtmosphereColor.z).toBe(2);
-      command.execute(scene.context); // Not reliable enough across browsers to test pixels
+      const { context } = scene;
+      await withWebGPUValidation(context, () =>
+        context.executeOffscreen(command),
+      );
 
       s.destroy();
     });
 
-    it("draws sky with dynamic lighting off", function () {
+    it("draws sky with dynamic lighting off", async function () {
       const s = new SkyAtmosphere();
       s.setDynamicLighting(DynamicAtmosphereLightingType.NONE);
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expect(await readWebGPUScenePixels(scene)).toEqual(background);
       scene.render();
 
       const command = s.update(scene.frameState);
       expect(command).toBeDefined();
       expect(s._radiiAndDynamicAtmosphereColor.z).toBe(0);
-      command.execute(scene.context); // Not reliable enough across browsers to test pixels
+      const { context } = scene;
+      await withWebGPUValidation(context, () =>
+        context.executeOffscreen(command),
+      );
 
       s.destroy();
     });
 
-    it("draws sky with color correction active", function () {
+    it("draws sky with color correction active", async function () {
       const oldSkyAtmosphere = scene.skyAtmosphere;
       const s = new SkyAtmosphere();
 
@@ -110,37 +130,34 @@ describe(
         },
       });
 
-      let color;
-      expect(scene).toRenderAndCall(function (rgba) {
-        color = rgba;
-        expect(color).not.toEqual([0, 0, 0, 255]);
-      });
-
-      // Expect color correction to change the color output.
-      s.hueShift = 0.5;
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba).not.toEqual([0, 0, 0, 255]);
-        expect(rgba).not.toEqual(color);
-      });
-
-      scene.skyAtmosphere = oldSkyAtmosphere;
+      try {
+        const color = await readWebGPUScenePixels(scene);
+        expect(color).not.toEqual(background);
+        s.hueShift = 0.5;
+        const shifted = await readWebGPUScenePixels(scene);
+        expect(shifted).not.toEqual(background);
+        expect(shifted).not.toEqual(color);
+      } finally {
+        scene.skyAtmosphere = oldSkyAtmosphere;
+        s.destroy();
+      }
     });
 
-    it("does not render when show is false", function () {
+    it("does not render when show is false", async function () {
       const s = new SkyAtmosphere();
       s.show = false;
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expect(await readWebGPUScenePixels(scene)).toEqual(background);
       scene.render();
 
       const command = s.update(scene.frameState);
       expect(command).not.toBeDefined();
     });
 
-    it("does not render in 2D", function () {
+    it("does not render in 2D", async function () {
       const s = new SkyAtmosphere();
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expect(await readWebGPUScenePixels(scene)).toEqual(background);
       scene.mode = SceneMode.SCENE2D;
       scene.render();
 

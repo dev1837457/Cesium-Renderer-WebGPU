@@ -1,6 +1,8 @@
 import {
   ArcType,
+  Cartesian2,
   Cartesian3,
+  Color,
   GeometryInstance,
   PolylineGeometry,
 } from "@cesium/core";
@@ -10,7 +12,11 @@ import {
   PolylineMaterialAppearance,
   Primitive,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUScenePixels,
+} from "../../../../Specs/webgpu.js";
 
 describe(
   "Scene/PolylineMaterialAppearance",
@@ -18,8 +24,8 @@ describe(
     let scene;
     let primitive;
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
       scene.primitives.destroyPrimitives = false;
     });
 
@@ -47,31 +53,44 @@ describe(
       expect(a.closed).toEqual(false);
     });
 
-    it("renders", function () {
+    it("renders and picks", async function () {
       primitive = new Primitive({
         geometryInstances: new GeometryInstance({
+          id: "polyline",
           geometry: new PolylineGeometry({
             positions: [
               new Cartesian3(0.0, -10000000, 0.0),
               new Cartesian3(0.0, 1000000.0, 0.0),
             ],
-            width: 10.0,
+            width: 40.0,
             vertexFormat: PolylineMaterialAppearance.VERTEX_FORMAT,
             arcType: ArcType.NONE,
           }),
         }),
         appearance: new PolylineMaterialAppearance({
-          material: Material.fromType(Material.PolylineOutlineType),
+          material: Material.fromType(Material.PolylineOutlineType, {
+            color: Color.RED,
+          }),
           translucent: false,
         }),
         asynchronous: false,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      scene.camera.setView({
+        destination: new Cartesian3(8000000.0, 0.0, 0.0),
+        orientation: {
+          direction: Cartesian3.negate(Cartesian3.UNIT_X, new Cartesian3()),
+          up: Cartesian3.UNIT_Z,
+        },
+      });
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(primitive);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [255, 0, 0, 255]);
+      const hit = await scene.pickAsync(Cartesian2.ZERO);
+      expect(hit.primitive).toBe(primitive);
+      expect(hit.id).toBe("polyline");
     });
   },
-  "WebGL",
+  "WebGPU",
 );

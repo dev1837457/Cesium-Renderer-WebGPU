@@ -305,7 +305,7 @@ describe(
         globe.imageryLayers.removeAll();
       });
 
-      it("returns undefined when pick ray does not intersect surface", function () {
+      it("returns undefined when pick ray does not intersect surface", async function () {
         const ellipsoid = Ellipsoid.WGS84;
         camera.lookAt(
           new Cartesian3(ellipsoid.maximumRadius, 0.0, 0.0),
@@ -320,7 +320,7 @@ describe(
         expect(imagery).toBeUndefined();
       });
 
-      it("returns undefined when globe has no pickable layers", function () {
+      it("returns undefined when globe has no pickable layers", async function () {
         const ellipsoid = Ellipsoid.WGS84;
         camera.lookAt(
           new Cartesian3(ellipsoid.maximumRadius, 0.0, 0.0),
@@ -339,7 +339,7 @@ describe(
           new Cartesian3(0.0, 0.0, 100.0),
         );
         camera.lookAtTransform(Matrix4.IDENTITY);
-        return updateUntilDone(globe, scene).then(function () {
+        return updateUntilDone(globe, scene).then(async function () {
           const ray = new Ray(camera.position, camera.direction);
           const imagery = scene.imageryLayers.pickImageryLayers(ray, scene);
 
@@ -370,7 +370,7 @@ describe(
           new Cartesian3(0.0, 0.0, 100.0),
         );
         camera.lookAtTransform(Matrix4.IDENTITY);
-        return updateUntilDone(globe, scene).then(function () {
+        return updateUntilDone(globe, scene).then(async function () {
           const ray = new Ray(camera.position, camera.direction);
           const imagery = scene.imageryLayers.pickImageryLayers(ray, scene);
 
@@ -418,7 +418,7 @@ describe(
           new Cartesian3(0.0, 0.0, 100.0),
         );
         camera.lookAtTransform(Matrix4.IDENTITY);
-        return updateUntilDone(globe, scene).then(function () {
+        return updateUntilDone(globe, scene).then(async function () {
           const ray = new Ray(camera.position, camera.direction);
           const imagery = scene.imageryLayers.pickImageryLayers(ray, scene);
 
@@ -451,7 +451,7 @@ describe(
         globe.imageryLayers.removeAll();
       });
 
-      it("returns undefined when pick ray does not intersect surface", function () {
+      it("returns undefined when pick ray does not intersect surface", async function () {
         const ellipsoid = Ellipsoid.WGS84;
         camera.lookAt(
           new Cartesian3(ellipsoid.maximumRadius, 0.0, 0.0),
@@ -466,10 +466,10 @@ describe(
           ray,
           scene,
         );
-        expect(featuresPromise).toBeUndefined();
+        expect(await featuresPromise).toBeUndefined();
       });
 
-      it("returns undefined when globe has no pickable layers", function () {
+      it("returns undefined when globe has no pickable layers", async function () {
         const ellipsoid = Ellipsoid.WGS84;
         camera.lookAt(
           new Cartesian3(ellipsoid.maximumRadius, 0.0, 0.0),
@@ -481,7 +481,7 @@ describe(
           ray,
           scene,
         );
-        expect(featuresPromise).toBeUndefined();
+        expect(await featuresPromise).toBeUndefined();
       });
 
       it("returns undefined when ImageryProvider does not implement pickFeatures", function () {
@@ -502,7 +502,7 @@ describe(
 
         globe.imageryLayers.addImageryProvider(provider);
 
-        return updateUntilDone(globe, scene).then(function () {
+        return updateUntilDone(globe, scene).then(async function () {
           const ellipsoid = Ellipsoid.WGS84;
           camera.lookAt(
             new Cartesian3(ellipsoid.maximumRadius, 0.0, 0.0),
@@ -514,7 +514,7 @@ describe(
             ray,
             scene,
           );
-          expect(featuresPromise).toBeUndefined();
+          expect(await featuresPromise).toBeUndefined();
         });
       });
 
@@ -540,7 +540,7 @@ describe(
 
         globe.imageryLayers.addImageryProvider(provider);
 
-        return updateUntilDone(globe, scene).then(function () {
+        return updateUntilDone(globe, scene).then(async function () {
           const ellipsoid = Ellipsoid.WGS84;
           camera.lookAt(
             new Cartesian3(ellipsoid.maximumRadius, 0.0, 0.0),
@@ -552,7 +552,7 @@ describe(
             ray,
             scene,
           );
-          expect(featuresPromise).toBeUndefined();
+          expect(await featuresPromise).toBeUndefined();
         });
       });
 

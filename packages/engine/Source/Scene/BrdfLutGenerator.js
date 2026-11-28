@@ -9,7 +9,7 @@ import Framebuffer from "../Renderer/Framebuffer.js";
 import RenderState from "../Renderer/RenderState.js";
 import Sampler from "../Renderer/Sampler.js";
 import Texture from "../Renderer/Texture.js";
-import BrdfLutGeneratorFS from "../Shaders/BrdfLutGeneratorFS.js";
+import BrdfLutGeneratorFS from "../Shaders/WebGPU/BrdfLutGenerator.js";
 
 /**
  * @private
@@ -48,21 +48,29 @@ BrdfLutGenerator.prototype.update = function (frameState) {
       pixelFormat: PixelFormat.RGBA,
       pixelDatatype: PixelDatatype.UNSIGNED_BYTE,
       sampler: Sampler.NEAREST,
+      mipLevelCount: 1,
     });
 
-    this._colorTexture = colorTexture;
     const framebuffer = new Framebuffer({
       context: context,
       colorTextures: [colorTexture],
       destroyAttachments: false,
     });
 
-    createCommand(this, context, framebuffer);
-    this._drawCommand.execute(context);
-    framebuffer.destroy();
-    this._drawCommand.shaderProgram =
-      this._drawCommand.shaderProgram &&
-      this._drawCommand.shaderProgram.destroy();
+    try {
+      createCommand(this, context, framebuffer);
+      context.executeOffscreen(this._drawCommand);
+      this._colorTexture = colorTexture;
+    } catch (error) {
+      context.destroyAfterFrame(colorTexture);
+      throw error;
+    } finally {
+      framebuffer.destroy();
+      if (this._drawCommand?.shaderProgram !== undefined) {
+        context.destroyAfterFrame(this._drawCommand.shaderProgram);
+        this._drawCommand = undefined;
+      }
+    }
   }
 };
 

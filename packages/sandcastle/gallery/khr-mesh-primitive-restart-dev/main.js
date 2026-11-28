@@ -7,27 +7,12 @@ import Sandcastle from "Sandcastle";
 // maximum value for the accessor's component type (0xFF / 0xFFFF /
 // 0xFFFFFFFF) to begin a new primitive.
 //
-// Requires WebGL 2 (PRIMITIVE_RESTART_FIXED_INDEX). Use the context dropdown
-// to force a WebGL 1 context, where results vary by browser/GPU backend:
-// nothing, corrupted geometry, or even correct rendering.
-//
 // The sample models below are from the KHR_mesh_primitive_restart proposal:
 // https://github.com/KhronosGroup/glTF/pull/2569
 // Each contains a single mesh primitive with multiple topologies separated
 // by inline restart values.
 
-let viewer;
-
-function createViewer(requestWebgl1) {
-  if (Cesium.defined(viewer)) {
-    viewer.destroy();
-  }
-  viewer = new Cesium.Viewer("cesiumContainer", {
-    contextOptions: { requestWebgl1: requestWebgl1 },
-  });
-}
-
-createViewer(false);
+const viewer = await Cesium.Viewer.create("cesiumContainer");
 
 const models = {
   "Hilbert Curve (LINE_STRIP, 32-bit indices)": {
@@ -64,10 +49,8 @@ const modelMatrix = Cesium.Transforms.headingPitchRollToFixedFrame(
 );
 
 let model;
-let currentEntry;
 
 async function loadModel(entry) {
-  currentEntry = entry;
   if (Cesium.defined(model)) {
     viewer.scene.primitives.remove(model);
     model = undefined;
@@ -106,22 +89,5 @@ Sandcastle.addToolbarMenu(
     onselect: () => loadModel(entry),
   })),
 );
-
-Sandcastle.addToolbarMenu([
-  {
-    text: "WebGL 2 (restart supported)",
-    onselect: () => {
-      createViewer(false);
-      loadModel(currentEntry);
-    },
-  },
-  {
-    text: "WebGL 1 (restart unsupported; behavior varies)",
-    onselect: () => {
-      createViewer(true);
-      loadModel(currentEntry);
-    },
-  },
-]);
 
 await loadModel(Object.values(models)[0]);

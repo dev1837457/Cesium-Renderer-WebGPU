@@ -5,6 +5,7 @@ import {
   ColorGeometryInstanceAttribute,
   Ellipsoid,
   FixedFrameTransforms,
+  HeadingPitchRange,
   GeometryInstance,
   Matrix4,
   Rectangle,
@@ -23,16 +24,15 @@ import {
   StencilConstants,
   Vector3DTileGeometry,
 } from "../../index.js";
-import createWebglVersionHelper from "../createWebglVersionHelper.js";
 import createScene from "../../../../Specs/createScene.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 
 describe(
   "Scene/Vector3DTileGeometry",
   function () {
-    createWebglVersionHelper(createGeometrySpecs);
+    describe("with WebGPU context", createGeometrySpecs);
 
-    function createGeometrySpecs(contextOptions) {
+    function createGeometrySpecs() {
       let scene;
       let rectangle;
       let geometry;
@@ -122,7 +122,7 @@ describe(
       };
 
       beforeAll(function () {
-        scene = createScene({ contextOptions: contextOptions });
+        scene = createScene();
 
         rectangle = Rectangle.fromDegrees(-80.0, 20.0, -70.0, 30.0);
         reusableGlobePrimitive = createPrimitive(rectangle, Pass.GLOBE);
@@ -257,17 +257,19 @@ describe(
             }),
           ),
         );
-        return loadGeometries(geometry).then(function () {
+        return loadGeometries(geometry).then(async function () {
           scene.camera.setView({
             destination: rectangle,
           });
           scene.camera.zoomIn(scene.camera.positionCartographic.height * 0.9);
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
 
           batchTable.setColor(0, Color.BLUE);
           geometry.updateCommands(0, Color.BLUE);
           batchTable.update(mockTileset, scene.frameState);
-          expect(scene).toRender([0, 0, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
         });
       }
 
@@ -294,7 +296,7 @@ describe(
             }),
           ),
         );
-        return loadGeometries(geometry).then(function () {
+        return loadGeometries(geometry).then(async function () {
           let i;
           for (i = 0; i < length; ++i) {
             batchTable.setShow(i, false);
@@ -313,12 +315,16 @@ describe(
 
             batchTable.setShow(i, true);
             batchTable.update(mockTileset, scene.frameState);
-            expect(scene).toRender([255, 255, 255, 255]);
+            await expectAsync(Promise.resolve(scene)).toRender([
+              255, 255, 255, 255,
+            ]);
 
             batchTable.setColor(i, Color.BLUE);
             geometry.updateCommands(i, Color.BLUE);
             batchTable.update(mockTileset, scene.frameState);
-            expect(scene).toRender([0, 0, 255, 255]);
+            await expectAsync(Promise.resolve(scene)).toRender([
+              0, 0, 255, 255,
+            ]);
 
             batchTable.setShow(i, false);
           }
@@ -666,7 +672,7 @@ describe(
           }),
         );
         geometry.forceRebatch = true;
-        return loadGeometries(geometry).then(function () {
+        return loadGeometries(geometry).then(async function () {
           let i;
           for (i = 0; i < length; ++i) {
             batchTable.setShow(i, false);
@@ -685,12 +691,16 @@ describe(
 
             batchTable.setShow(i, true);
             batchTable.update(mockTileset, scene.frameState);
-            expect(scene).toRender([255, 255, 255, 255]);
+            await expectAsync(Promise.resolve(scene)).toRender([
+              255, 255, 255, 255,
+            ]);
 
             batchTable.setColor(i, Color.BLUE);
             geometry.updateCommands(i, Color.BLUE);
             batchTable.update(mockTileset, scene.frameState);
-            expect(scene).toRender([0, 0, 255, 255]);
+            await expectAsync(Promise.resolve(scene)).toRender([
+              0, 0, 255, 255,
+            ]);
 
             batchTable.setShow(i, false);
           }
@@ -732,22 +742,29 @@ describe(
             batchTable: batchTable,
           }),
         );
-        return loadGeometries(geometry).then(function () {
+        return loadGeometries(geometry).then(async function () {
           scene.camera.lookAtTransform(
             modelMatrix,
             new Cartesian3(0.0, 0.0, 1.0),
           );
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
 
-          scene.camera.lookAtTransform(
+          const unclassified = Matrix4.multiplyByPoint(
             modelMatrix,
-            new Cartesian3(radii.x, 0.0, 1.0),
+            new Cartesian3(radii.x * 2.0, 0.0, 0.0),
+            new Cartesian3(),
           );
-          expect(scene).toRender([255, 0, 0, 255]);
+          scene.camera.lookAt(
+            unclassified,
+            new HeadingPitchRange(0.0, -Math.PI / 2.0, 100.0),
+          );
+          await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
 
           scene.invertClassification = true;
           scene.invertClassificationColor = new Color(0.25, 0.25, 0.25, 1.0);
-          expect(scene).toRender([64, 0, 0, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([64, 0, 0, 255]);
 
           scene.invertClassification = false;
         });
@@ -780,17 +797,19 @@ describe(
           }),
         );
         geometry.debugWireframe = true;
-        return loadGeometries(geometry).then(function () {
+        return loadGeometries(geometry).then(async function () {
           scene.camera.setView({
             destination: rectangle,
           });
           scene.camera.zoomIn(scene.camera.positionCartographic.height * 0.9);
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
 
           batchTable.setColor(0, Color.BLUE);
           geometry.updateCommands(0, Color.BLUE);
           batchTable.update(mockTileset, scene.frameState);
-          expect(scene).toRender([0, 0, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
         });
       });
 
@@ -830,7 +849,7 @@ describe(
             batchTable: batchTable,
           }),
         );
-        return loadGeometries(geometry).then(function () {
+        return loadGeometries(geometry).then(async function () {
           scene.camera.lookAtTransform(
             modelMatrix,
             new Cartesian3(0.0, 0.0, 1.0),
@@ -839,26 +858,34 @@ describe(
           geometry.classificationType = ClassificationType.CESIUM_3D_TILE;
           globePrimitive.show = false;
           tilesetPrimitive.show = true;
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
           globePrimitive.show = true;
           tilesetPrimitive.show = false;
-          expect(scene).toRender([255, 0, 0, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
 
           geometry.classificationType = ClassificationType.TERRAIN;
           globePrimitive.show = false;
           tilesetPrimitive.show = true;
-          expect(scene).toRender([255, 0, 0, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
           globePrimitive.show = true;
           tilesetPrimitive.show = false;
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
 
           geometry.classificationType = ClassificationType.BOTH;
           globePrimitive.show = false;
           tilesetPrimitive.show = true;
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
           globePrimitive.show = true;
           tilesetPrimitive.show = false;
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
 
           globePrimitive.show = true;
           tilesetPrimitive.show = true;
@@ -890,7 +917,7 @@ describe(
             boundingVolume: new BoundingSphere(center, 500000.0),
           }),
         );
-        return loadGeometries(geometry).then(function () {
+        return loadGeometries(geometry).then(async function () {
           scene.camera.setView({
             destination: rectangle,
           });
@@ -906,9 +933,11 @@ describe(
 
           scene.frameState.passes.pick = true;
           batchTable.update(mockTileset, scene.frameState);
-          expect(scene).toPickAndCall(function (result) {
-            expect(result).toBe(features[0]);
-          });
+          await expectAsync(Promise.resolve(scene)).toPickAndCall(
+            function (result) {
+              expect(result).toBe(features[0]);
+            },
+          );
 
           mockTileset.getFeature = getFeature;
         });

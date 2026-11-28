@@ -11,11 +11,13 @@ import {
   RequestScheduler,
   CustomShader,
   GaussianSplat3DTileContent,
+  UniformType,
   VertexAttributeSemantic,
 } from "../../index.js";
 import GaussianSplatPrimitive from "../../Source/Scene/GaussianSplatPrimitive.js";
 import Cesium3DTilesTester from "../../../../Specs/Cesium3DTilesTester.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import { readWebGPUScenePixels } from "../../../../Specs/webgpu.js";
 import createCanvas from "../../../../Specs/createCanvas.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 
@@ -30,16 +32,20 @@ describe(
     let camera;
 
     const canvassize = { width: 512, height: 512 };
-    const samplePosition =
-      ((canvassize.width / 2) * canvassize.height + canvassize.width / 2) * 4;
+    const samplePosition = {
+      x: canvassize.width / 2,
+      y: canvassize.height / 2,
+      width: 1,
+      height: 1,
+    };
 
-    beforeAll(function () {
+    beforeAll(async function () {
       const canvas = createCanvas(canvassize.width, canvassize.height);
-      scene = createScene({ canvas });
+      scene = await createWebGPUScene({ canvas });
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     beforeEach(function () {
@@ -93,6 +99,10 @@ describe(
 
       expect(tile.content).toBeDefined();
       expect(tile.content instanceof GaussianSplat3DTileContent).toBe(true);
+      await pollToPromise(function () {
+        scene.renderForSpecs();
+        return tileset.gaussianSplatPrimitive.isStable;
+      });
     });
 
     it("loads a Gaussian splats tileset and toggles visibility", async function () {
@@ -120,20 +130,41 @@ describe(
         scene.renderForSpecs();
         return gsPrim.isStable;
       });
-      scene.renderForSpecs();
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[samplePosition + 0]).not.toBe(0);
-        expect(rgba[samplePosition + 1]).not.toBe(0);
-        expect(rgba[samplePosition + 2]).not.toBe(0);
+      {
+        const rgba = await readWebGPUScenePixels(scene, samplePosition);
+        expect(rgba[0]).not.toBe(0);
+        expect(rgba[1]).not.toBe(0);
+        expect(rgba[2]).not.toBe(0);
+      }
+
+      const customShader = new CustomShader({
+        uniforms: {
+          tint: { type: UniformType.VEC3, value: Cartesian3.UNIT_X },
+        },
+        fragmentShaderText: `
+          fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+            (*material).diffuse = customUniforms.tint;
+          }
+        `,
       });
+      try {
+        tileset.customShader = customShader;
+        const tinted = await readWebGPUScenePixels(scene, samplePosition);
+        expect(tinted[0]).toBeGreaterThan(0);
+        expect(tinted[1]).toBe(0);
+        expect(tinted[2]).toBe(0);
+      } finally {
+        tileset.customShader = undefined;
+        customShader.destroy();
+      }
 
       tileset.show = false;
-      scene.renderForSpecs();
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[samplePosition + 0]).toBe(0);
-        expect(rgba[samplePosition + 1]).toBe(0);
-        expect(rgba[samplePosition + 2]).toBe(0);
-      });
+      {
+        const rgba = await readWebGPUScenePixels(scene, samplePosition);
+        expect(rgba[0]).toBe(0);
+        expect(rgba[1]).toBe(0);
+        expect(rgba[2]).toBe(0);
+      }
     });
 
     it("retries pending snapshot sorting when sorter is temporarily unavailable", function () {
@@ -535,12 +566,12 @@ describe(
         scene.renderForSpecs();
       }
 
-      scene.renderForSpecs();
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[samplePosition + 0]).toBeCloseTo(targetYellow.red, -10);
-        expect(rgba[samplePosition + 1]).toBeCloseTo(targetYellow.green, -10);
-        expect(rgba[samplePosition + 2]).toBeCloseTo(targetYellow.blue, -10);
-      });
+      {
+        const rgba = await readWebGPUScenePixels(scene, samplePosition);
+        expect(rgba[0]).toBeCloseTo(targetYellow.red, -10);
+        expect(rgba[1]).toBeCloseTo(targetYellow.green, -10);
+        expect(rgba[2]).toBeCloseTo(targetYellow.blue, -10);
+      }
 
       scene.camera.lookAtTransform(enu, orangeish);
 
@@ -550,12 +581,12 @@ describe(
         return gsPrim.isStable;
       });
 
-      scene.renderForSpecs();
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[samplePosition + 0]).toBeCloseTo(targetOrange.red, -10);
-        expect(rgba[samplePosition + 1]).toBeCloseTo(targetOrange.green, -10);
-        expect(rgba[samplePosition + 2]).toBeCloseTo(targetOrange.blue, -10);
-      });
+      {
+        const rgba = await readWebGPUScenePixels(scene, samplePosition);
+        expect(rgba[0]).toBeCloseTo(targetOrange.red, -10);
+        expect(rgba[1]).toBeCloseTo(targetOrange.green, -10);
+        expect(rgba[2]).toBeCloseTo(targetOrange.blue, -10);
+      }
       scene.camera.lookAtTransform(enu, purplish);
 
       await Cesium3DTilesTester.waitForTileContentReady(scene, tileset.root);
@@ -564,12 +595,12 @@ describe(
         return gsPrim.isStable;
       });
 
-      scene.renderForSpecs();
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[samplePosition + 0]).toBeCloseTo(targetPurple.red, -10);
-        expect(rgba[samplePosition + 1]).toBeCloseTo(targetPurple.green, -10);
-        expect(rgba[samplePosition + 2]).toBeCloseTo(targetPurple.blue, -10);
-      });
+      {
+        const rgba = await readWebGPUScenePixels(scene, samplePosition);
+        expect(rgba[0]).toBeCloseTo(targetPurple.red, -10);
+        expect(rgba[1]).toBeCloseTo(targetPurple.green, -10);
+        expect(rgba[2]).toBeCloseTo(targetPurple.blue, -10);
+      }
     });
 
     it("customShader defaults to DefaultCustomShader", function () {

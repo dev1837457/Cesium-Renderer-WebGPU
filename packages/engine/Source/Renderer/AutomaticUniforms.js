@@ -27,8 +27,12 @@ datatypeToGlsl[WebGLConstants.FLOAT_MAT4] = "mat4";
 datatypeToGlsl[WebGLConstants.SAMPLER_2D] = "sampler2D";
 datatypeToGlsl[WebGLConstants.SAMPLER_CUBE] = "samplerCube";
 
+AutomaticUniform.prototype.getType = function () {
+  return datatypeToGlsl[this._datatype];
+};
+
 AutomaticUniform.prototype.getDeclaration = function (name) {
-  let declaration = `uniform ${datatypeToGlsl[this._datatype]} ${name}`;
+  let declaration = `uniform ${this.getType()} ${name}`;
 
   const size = this._size;
   if (size === 1) {

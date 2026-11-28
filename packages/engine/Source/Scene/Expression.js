@@ -192,11 +192,11 @@ Expression.prototype.getShaderFunction = function (
     shaderState,
   );
 
+  const signature = shaderState.wgsl
+    ? `fn ${functionSignature} -> ${returnType}`
+    : `${returnType} ${functionSignature}`;
   shaderExpression =
-    `${returnType} ${functionSignature}\n` +
-    `{\n` +
-    `    return ${shaderExpression};\n` +
-    `}\n`;
+    `${signature}\n` + `{\n` + `    return ${shaderExpression};\n` + `}\n`;
 
   return shaderExpression;
 };
@@ -1857,19 +1857,19 @@ function numberToString(number) {
   return number.toString();
 }
 
-function colorToVec3(color) {
+function colorToVec3(color, suffix) {
   const r = numberToString(color.red);
   const g = numberToString(color.green);
   const b = numberToString(color.blue);
-  return `vec3(${r}, ${g}, ${b})`;
+  return `vec3${suffix}(${r}, ${g}, ${b})`;
 }
 
-function colorToVec4(color) {
+function colorToVec4(color, suffix) {
   const r = numberToString(color.red);
   const g = numberToString(color.green);
   const b = numberToString(color.blue);
   const a = numberToString(color.alpha);
-  return `vec4(${r}, ${g}, ${b}, ${a})`;
+  return `vec4${suffix}(${r}, ${g}, ${b}, ${a})`;
 }
 
 function getExpressionArray(
@@ -1890,9 +1890,9 @@ function getExpressionArray(
   return expressions;
 }
 
-function getVariableName(variableName, variableSubstitutionMap) {
+function getVariableName(variableName, variableSubstitutionMap, nullSentinel) {
   if (!defined(variableSubstitutionMap[variableName])) {
-    return Expression.NULL_SENTINEL;
+    return nullSentinel;
   }
 
   return variableSubstitutionMap[variableName];
@@ -1908,6 +1908,9 @@ Node.prototype.getShaderExpression = function (
   shaderState,
   parent,
 ) {
+  const wgsl = shaderState.wgsl;
+  const suffix = wgsl ? "f" : "";
+  const nullSentinel = wgsl ? "5906376272000.0" : Expression.NULL_SENTINEL;
   let color;
   let left;
   let right;
@@ -1968,15 +1971,19 @@ Node.prototype.getShaderExpression = function (
       if (checkFeature(this)) {
         return undefined;
       }
-      return getVariableName(value, variableSubstitutionMap);
+      return getVariableName(value, variableSubstitutionMap, nullSentinel);
     case ExpressionNodeType.UNARY:
       // Supported types: +, -, !, Boolean, Number
       if (value === "Boolean") {
         return `bool(${left})`;
       } else if (value === "Number") {
-        return `float(${left})`;
+        return `${wgsl ? "f32" : "float"}(${left})`;
       } else if (value === "round") {
         return `floor(${left} + 0.5)`;
+      } else if (wgsl && value === "radians") {
+        return `(${left} * 0.0174532925199433)`;
+      } else if (wgsl && value === "degrees") {
+        return `(${left} * 57.2957795130823)`;
       } else if (defined(unaryFunctions[value])) {
         return `${value}(${left})`;
       } else if (value === "isNaN") {
@@ -1984,7 +1991,7 @@ Node.prototype.getShaderExpression = function (
         return `(${left} != ${left})`;
       } else if (value === "isFinite") {
         // In GLSL 2.0 use isinf instead. GLSL doesn't have an infinity constant so use czm_infinity which is an arbitrarily big enough number.
-        return `(abs(${left}) < czm_infinity)`;
+        return `(abs(${left}) < ${nullSentinel})`;
       } else if (
         value === "String" ||
         value === "isExactClass" ||
@@ -1999,13 +2006,13 @@ Node.prototype.getShaderExpression = function (
     case ExpressionNodeType.BINARY:
       // Supported types: ||, &&, ===, !==, <, >, <=, >=, +, -, *, /, %
       if (value === "%") {
-        return `mod(${left}, ${right})`;
+        return wgsl ? `(${left} % ${right})` : `mod(${left}, ${right})`;
       } else if (value === "===") {
         return `(${left} == ${right})`;
       } else if (value === "!==") {
         return `(${left} != ${right})`;
       } else if (value === "atan2") {
-        return `atan(${left}, ${right})`;
+        return `${wgsl ? "atan2" : "atan"}(${left}, ${right})`;
       } else if (defined(binaryFunctions[value])) {
         return `${value}(${left}, ${right})`;
       }
@@ -2016,10 +2023,12 @@ Node.prototype.getShaderExpression = function (
       }
       break;
     case ExpressionNodeType.CONDITIONAL:
-      return `(${test} ? ${left} : ${right})`;
+      return wgsl
+        ? `select(${right}, ${left}, ${test})`
+        : `(${test} ? ${left} : ${right})`;
     case ExpressionNodeType.MEMBER:
       if (checkFeature(this._left)) {
-        return getVariableName(right, variableSubstitutionMap);
+        return getVariableName(right, variableSubstitutionMap, nullSentinel);
       }
       // This is intended for accessing the components of vector properties. String members aren't supported.
       // Check for 0.0 rather than 0 because all numbers are previously converted to decimals.
@@ -2032,18 +2041,18 @@ Node.prototype.getShaderExpression = function (
       } else if (right === "a" || right === "w" || right === "3.0") {
         return `${left}[3]`;
       }
-      return `${left}[int(${right})]`;
+      return `${left}[${wgsl ? "i32" : "int"}(${right})]`;
     case ExpressionNodeType.FUNCTION_CALL:
       throw new RuntimeError(
         `Error generating style shader: "${value}" is not supported.`,
       );
     case ExpressionNodeType.ARRAY:
       if (value.length === 4) {
-        return `vec4(${value[0]}, ${value[1]}, ${value[2]}, ${value[3]})`;
+        return `vec4${suffix}(${value[0]}, ${value[1]}, ${value[2]}, ${value[3]})`;
       } else if (value.length === 3) {
-        return `vec3(${value[0]}, ${value[1]}, ${value[2]})`;
+        return `vec3${suffix}(${value[0]}, ${value[1]}, ${value[2]})`;
       } else if (value.length === 2) {
-        return `vec2(${value[0]}, ${value[1]})`;
+        return `vec2${suffix}(${value[0]}, ${value[1]})`;
       }
       throw new RuntimeError(
         "Error generating style shader: Invalid array length. Array length should be 2, 3, or 4.",
@@ -2057,7 +2066,7 @@ Node.prototype.getShaderExpression = function (
         "Error generating style shader: Converting a variable to a string is not supported.",
       );
     case ExpressionNodeType.LITERAL_NULL:
-      return Expression.NULL_SENTINEL;
+      return nullSentinel;
     case ExpressionNodeType.LITERAL_BOOLEAN:
       return value ? "true" : "false";
     case ExpressionNodeType.LITERAL_NUMBER:
@@ -2081,7 +2090,7 @@ Node.prototype.getShaderExpression = function (
       // Check for css color strings
       color = Color.fromCssColorString(value, scratchColor);
       if (defined(color)) {
-        return colorToVec3(color);
+        return colorToVec3(color, suffix);
       }
       throw new RuntimeError(
         "Error generating style shader: String literals are not supported.",
@@ -2090,49 +2099,49 @@ Node.prototype.getShaderExpression = function (
       args = left;
       if (value === "color") {
         if (!defined(args)) {
-          return "vec4(1.0)";
+          return `vec4${suffix}(1.0)`;
         } else if (args.length > 1) {
           const rgb = args[0];
           const alpha = args[1];
           if (alpha !== "1.0") {
             shaderState.translucent = true;
           }
-          return `vec4(${rgb}, ${alpha})`;
+          return `vec4${suffix}(${rgb}, ${alpha})`;
         }
-        return `vec4(${args[0]}, 1.0)`;
+        return `vec4${suffix}(${args[0]}, 1.0)`;
       } else if (value === "rgb") {
         color = convertRGBToColor(this);
         if (defined(color)) {
-          return colorToVec4(color);
+          return colorToVec4(color, suffix);
         }
-        return `vec4(${args[0]} / 255.0, ${args[1]} / 255.0, ${args[2]} / 255.0, 1.0)`;
+        return `vec4${suffix}(${args[0]} / 255.0, ${args[1]} / 255.0, ${args[2]} / 255.0, 1.0)`;
       } else if (value === "rgba") {
         if (args[3] !== "1.0") {
           shaderState.translucent = true;
         }
         color = convertRGBToColor(this);
         if (defined(color)) {
-          return colorToVec4(color);
+          return colorToVec4(color, suffix);
         }
-        return `vec4(${args[0]} / 255.0, ${args[1]} / 255.0, ${args[2]} / 255.0, ${args[3]})`;
+        return `vec4${suffix}(${args[0]} / 255.0, ${args[1]} / 255.0, ${args[2]} / 255.0, ${args[3]})`;
       } else if (value === "hsl") {
         color = convertHSLToRGB(this);
         if (defined(color)) {
-          return colorToVec4(color);
+          return colorToVec4(color, suffix);
         }
-        return `vec4(czm_HSLToRGB(vec3(${args[0]}, ${args[1]}, ${args[2]})), 1.0)`;
+        return `vec4${suffix}(${wgsl ? "pointStyleHslToRgb" : "czm_HSLToRGB"}(vec3${suffix}(${args[0]}, ${args[1]}, ${args[2]})), 1.0)`;
       } else if (value === "hsla") {
         color = convertHSLToRGB(this);
         if (defined(color)) {
           if (color.alpha !== 1.0) {
             shaderState.translucent = true;
           }
-          return colorToVec4(color);
+          return colorToVec4(color, suffix);
         }
         if (args[3] !== "1.0") {
           shaderState.translucent = true;
         }
-        return `vec4(czm_HSLToRGB(vec3(${args[0]}, ${args[1]}, ${args[2]})), ${args[3]})`;
+        return `vec4${suffix}(${wgsl ? "pointStyleHslToRgb" : "czm_HSLToRGB"}(vec3${suffix}(${args[0]}, ${args[1]}, ${args[2]})), ${args[3]})`;
       }
       break;
     case ExpressionNodeType.LITERAL_VECTOR:
@@ -2144,7 +2153,7 @@ Node.prototype.getShaderExpression = function (
       }
       //>>includeEnd('debug');
       length = left.length;
-      vectorExpression = `${value}(`;
+      vectorExpression = `${value}${suffix}(`;
       for (let i = 0; i < length; ++i) {
         vectorExpression += left[i];
         if (i < length - 1) {
@@ -2158,7 +2167,7 @@ Node.prototype.getShaderExpression = function (
         "Error generating style shader: Regular expressions are not supported.",
       );
     case ExpressionNodeType.LITERAL_UNDEFINED:
-      return Expression.NULL_SENTINEL;
+      return nullSentinel;
     case ExpressionNodeType.BUILTIN_VARIABLE:
       if (value === "tiles3d_tileset_time") {
         return value;

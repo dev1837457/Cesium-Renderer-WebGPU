@@ -19,8 +19,8 @@ import MetadataType from "./MetadataType.js";
  *
  * @example
  * // On left click, display all the properties for a voxel cell in the console log.
- * handler.setInputAction(function(movement) {
- *   const voxelCell = scene.pickVoxel(movement.position);
+ * handler.setInputAction(async function (movement) {
+ *   const voxelCell = await scene.pickVoxel(movement.position);
  *   if (voxelCell instanceof Cesium.VoxelCell) {
  *     const propertyIds = voxelCell.getPropertyIds();
  *     const length = propertyIds.length;

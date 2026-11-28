@@ -29,7 +29,7 @@ describe(
       scene.destroyForSpecs();
     });
 
-    it("draws a sky box from Images", function () {
+    it("draws a sky box from Images", async function () {
       skyBox = new SkyBox({
         sources: {
           positiveX: loadedImage,
@@ -41,13 +41,13 @@ describe(
         },
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.skyBox = skyBox;
-      expect(scene).toRender([0, 0, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
     });
 
-    it("does not render when show is false", function () {
+    it("does not render when show is false", async function () {
       skyBox = new SkyBox({
         sources: {
           positiveX: "./Data/Images/Blue.png",
@@ -60,13 +60,13 @@ describe(
         show: false,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.skyBox = skyBox;
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
     });
 
-    it("does not render when show is set to false after construction", function () {
+    it("does not render when show is set to false after construction", async function () {
       skyBox = new SkyBox({
         sources: {
           positiveX: loadedImage,
@@ -79,13 +79,13 @@ describe(
       });
 
       scene.skyBox = skyBox;
-      expect(scene).toRender([0, 0, 255, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
 
       skyBox.show = false;
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
     });
 
-    it("does not render in 2D", function () {
+    it("does not render in 2D", async function () {
       skyBox = new SkyBox({
         sources: {
           positiveX: "./Data/Images/Blue.png",
@@ -98,10 +98,10 @@ describe(
       });
 
       scene.mode = SceneMode.SCENE2D;
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.skyBox = skyBox;
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
     });
 
     it("does not render without a render pass", function () {

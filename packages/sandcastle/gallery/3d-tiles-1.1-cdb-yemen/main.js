@@ -172,7 +172,7 @@ const selected = {
   originalColor: new Cesium.Color(),
 };
 
-handler.setInputAction(function (movement) {
+handler.setInputAction(async function (movement) {
   if (enablePicking) {
     // If a feature was previously highlighted, undo the highlight
     if (Cesium.defined(highlighted.feature)) {
@@ -180,7 +180,7 @@ handler.setInputAction(function (movement) {
       highlighted.feature = undefined;
     }
 
-    const feature = scene.pick(movement.endPosition);
+    const feature = await scene.pick(movement.endPosition);
     const featurePicked = feature instanceof Cesium.Cesium3DTileFeature;
 
     const isTerrainFeature = featurePicked && feature.hasProperty("substrates");
@@ -226,14 +226,14 @@ handler.setInputAction(function (movement) {
   }
 }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 
-handler.setInputAction(function (movement) {
+handler.setInputAction(async function (movement) {
   // If a feature was previously selected, undo the highlight
   if (Cesium.defined(selected.feature)) {
     selected.feature.color = selected.originalColor;
     selected.feature = undefined;
   }
 
-  const feature = scene.pick(movement.position);
+  const feature = await scene.pick(movement.position);
   const featurePicked = feature instanceof Cesium.Cesium3DTileFeature;
   const isBuildingFeature = featurePicked && feature.hasProperty("HGT");
 

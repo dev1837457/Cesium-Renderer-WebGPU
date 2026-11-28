@@ -176,11 +176,9 @@ GeometryPipelineStage.process = function (
       index = renderResources.attributeIndex++;
     }
 
-    // Use flat interpolation for point primitive vertex attributes (only supported in WebGL 2)
+    // Point primitive attributes represent one value per point.
     const interpolationQualifier =
-      !isPositionAttribute &&
-      primitive.primitiveType === PrimitiveType.POINTS &&
-      frameState.context.webgl2
+      !isPositionAttribute && primitive.primitiveType === PrimitiveType.POINTS
         ? "flat"
         : undefined;
 

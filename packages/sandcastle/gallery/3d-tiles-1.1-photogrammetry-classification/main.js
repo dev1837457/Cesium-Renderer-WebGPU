@@ -2,7 +2,7 @@ import * as Cesium from "cesium";
 import Sandcastle from "Sandcastle";
 
 // San Francisco Ferry Building photogrammetry model provided by Aerometrex
-const viewer = new Cesium.Viewer("cesiumContainer", {
+const viewer = await Cesium.Viewer.create("cesiumContainer", {
   infoBox: false,
   orderIndependentTranslucency: false,
   terrain: Cesium.Terrain.fromWorldTerrain(),
@@ -65,7 +65,7 @@ const translucentWindowsStyle = new Cesium.Cesium3DTileStyle({
 
 // Dummy shader that sets the UNLIT lighting mode. For use with the classification style
 const emptyFragmentShader =
-  "void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {}";
+  "fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {}";
 const unlitShader = new Cesium.CustomShader({
   lightingModel: Cesium.LightingModel.UNLIT,
   fragmentShaderText: emptyFragmentShader,
@@ -74,26 +74,26 @@ const unlitShader = new Cesium.CustomShader({
 const materialShader = new Cesium.CustomShader({
   lightingModel: Cesium.LightingModel.PBR,
   fragmentShaderText: `
-      const int WINDOW = 0;
-      const int FRAME = 1;
-      const int WALL = 2;
-      const int ROOF = 3;
-      const int SKYLIGHT = 4;
-      const int AIR_CONDITIONER_WHITE = 5;
-      const int AIR_CONDITIONER_BLACK = 6;
-      const int AIR_CONDITIONER_TALL = 7;
-      const int CLOCK = 8;
-      const int PILLARS = 9;
-      const int STREET_LIGHT = 10;
-      const int TRAFFIC_LIGHT = 11;
+      const WINDOW = 0;
+      const FRAME = 1;
+      const WALL = 2;
+      const ROOF = 3;
+      const SKYLIGHT = 4;
+      const AIR_CONDITIONER_WHITE = 5;
+      const AIR_CONDITIONER_BLACK = 6;
+      const AIR_CONDITIONER_TALL = 7;
+      const CLOCK = 8;
+      const PILLARS = 9;
+      const STREET_LIGHT = 10;
+      const TRAFFIC_LIGHT = 11;
 
-      void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
-        int featureId = fsInput.featureIds.featureId_0;
+      fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+        let featureId = fsInput.featureIds.featureId_0;
 
         if (featureId == CLOCK) {
           // Shiny brass
-          material.specular = vec3(0.98, 0.90, 0.59);
-          material.roughness = 0.1;
+          (*material).specularTint = vec3f(0.98, 0.90, 0.59);
+          (*material).roughness = 0.1;
         } else if (
           featureId == STREET_LIGHT ||
           featureId == AIR_CONDITIONER_BLACK ||
@@ -102,21 +102,21 @@ const materialShader = new Cesium.CustomShader({
           featureId == ROOF
         ) {
           // dull aluminum
-          material.specular = vec3(0.91, 0.92, 0.92);
-          material.roughness = 0.5;
+          (*material).specularTint = vec3f(0.91, 0.92, 0.92);
+          (*material).roughness = 0.5;
         } else if (featureId == WINDOW || featureId == SKYLIGHT) {
           // make translucent, but also set an orange emissive color so it looks like
           // it's lit from inside
-          material.emissive = vec3(1.0, 0.3, 0.0);
-          material.alpha = 0.5;
+          (*material).emissive = vec3f(1.0, 0.3, 0.0);
+          (*material).alpha = 0.5;
         } else if (featureId == WALL || featureId == FRAME || featureId == PILLARS) {
           // paint the walls and pillars white to contrast the brass clock
-          material.diffuse = mix(material.diffuse, vec3(1.0), 0.8);
-          material.roughness = 0.9;
+          (*material).diffuse = mix((*material).diffuse, vec3f(1.0), 0.8);
+          (*material).roughness = 0.9;
         } else {
           // brighten everything else
-          material.diffuse += 0.05;
-          material.roughness = 0.9;
+          (*material).diffuse += vec3f(0.05);
+          (*material).roughness = 0.9;
         }
       }
       `,
@@ -132,13 +132,13 @@ const selectFeatureShader = new Cesium.CustomShader({
   },
   lightingModel: Cesium.LightingModel.PBR,
   fragmentShaderText: `
-      const int NOTHING_SELECTED = 12;
-      void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
-        int featureId = fsInput.featureIds.featureId_0;
+      const NOTHING_SELECTED = 12;
+      fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+        let featureId = fsInput.featureIds.featureId_0;
 
-        if (u_selectedFeature < NOTHING_SELECTED && featureId == u_selectedFeature) {
-          material.specular = vec3(1.00, 0.85, 0.57);
-          material.roughness = 0.1;
+        if (customUniforms.u_selectedFeature < NOTHING_SELECTED && featureId == customUniforms.u_selectedFeature) {
+          (*material).specularTint = vec3f(1.00, 0.85, 0.57);
+          (*material).roughness = 0.1;
         }
       }
       `,
@@ -153,27 +153,27 @@ const multipleFeatureIdsShader = new Cesium.CustomShader({
   },
   lightingModel: Cesium.LightingModel.UNLIT,
   fragmentShaderText: `
-      const int IDS0_WINDOW = 0;
-      const int IDS1_FACADE = 2;
-      const int IDS1_ROOF = 3;
-      const vec3 PURPLE = vec3(0.5, 0.0, 1.0);
-      const vec3 YELLOW = vec3(1.0, 1.0, 0.0);
-      const vec3 NO_TINT = vec3(1.0);
+      const IDS0_WINDOW = 0;
+      const IDS1_FACADE = 2;
+      const IDS1_ROOF = 3;
+      const PURPLE = vec3f(0.5, 0.0, 1.0);
+      const YELLOW = vec3f(1.0, 1.0, 0.0);
+      const NO_TINT = vec3f(1.0);
 
-      void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
-        int featureId0 = fsInput.featureIds.featureId_0; // fine features
-        int featureId1 = fsInput.featureIds.featureId_1; // coarse features
+      fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+        let featureId0 = fsInput.featureIds.featureId_0; // fine features
+        let featureId1 = fsInput.featureIds.featureId_1; // coarse features
 
         // use both feature ID sets to determine where the features are
-        float isWindow = float(featureId0 == IDS0_WINDOW);
-        float isFacade = float(featureId1 == IDS1_FACADE);
-        float isRoof = float(featureId1 == IDS1_ROOF);
+        let isWindow = f32(featureId0 == IDS0_WINDOW);
+        let isFacade = f32(featureId1 == IDS1_FACADE);
+        let isRoof = f32(featureId1 == IDS1_ROOF);
 
         // Tint the roof windows yellow and facade windows purple
-        vec3 tint = NO_TINT;
+        var tint = NO_TINT;
         tint = mix(tint, YELLOW, isWindow * isRoof);
         tint = mix(tint, PURPLE, isWindow * isFacade);
-        material.diffuse *= tint;
+        (*material).diffuse *= tint;
       }
       `,
 });
@@ -240,9 +240,9 @@ nameOverlay.style.fontSize = "12px";
 
 let enablePicking = true;
 const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
-handler.setInputAction(function (movement) {
+handler.setInputAction(async function (movement) {
   if (enablePicking) {
-    const pickedObject = viewer.scene.pick(movement.endPosition);
+    const pickedObject = await viewer.scene.pick(movement.endPosition);
     if (pickedObject instanceof Cesium.Cesium3DTileFeature) {
       nameOverlay.style.display = "block";
       nameOverlay.style.bottom = `${
@@ -261,11 +261,11 @@ handler.setInputAction(function (movement) {
 }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 
 const clickHandler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-clickHandler.setInputAction(function (movement) {
+clickHandler.setInputAction(async function (movement) {
   if (enablePicking) {
-    const pickedObject = scene.pick(movement.position);
+    const pickedObject = await scene.pick(movement.position);
     if (
-      Cesium.defined(pickedObject) &&
+      pickedObject instanceof Cesium.Cesium3DTileFeature &&
       Cesium.defined(pickedObject.featureId)
     ) {
       selectFeatureShader.setUniform(

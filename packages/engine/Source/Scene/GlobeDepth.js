@@ -9,8 +9,8 @@ import {
 import ClearCommand from "../Renderer/ClearCommand.js";
 import FramebufferManager from "../Renderer/FramebufferManager.js";
 import RenderState from "../Renderer/RenderState.js";
-import PassThrough from "../Shaders/PostProcessStages/PassThrough.js";
-import PassThroughDepth from "../Shaders/PostProcessStages/PassThroughDepth.js";
+import PassThrough from "../Shaders/WebGPU/PassThrough.js";
+import PassThroughDepth from "../Shaders/WebGPU/PassThroughDepth.js";
 import BlendingState from "./BlendingState.js";
 import StencilConstants from "./StencilConstants.js";
 import StencilFunction from "./StencilFunction.js";
@@ -169,7 +169,7 @@ function updateCopyCommands(globeDepth, context, width, height, passState) {
           zFail: StencilOperation.KEEP,
           zPass: StencilOperation.KEEP,
         },
-        backFunction: StencilFunction.NEVER,
+        backFunction: StencilFunction.EQUAL,
         reference: StencilConstants.CESIUM_3D_TILE_MASK,
         mask: StencilConstants.CESIUM_3D_TILE_MASK,
       },
@@ -180,6 +180,7 @@ function updateCopyCommands(globeDepth, context, width, height, passState) {
     globeDepth._copyDepthCommand = context.createViewportQuadCommand(
       PassThroughDepth,
       {
+        textureBindings: ["u_depthTexture"],
         uniformMap: {
           u_depthTexture: function () {
             return globeDepth.colorFramebufferManager.getDepthStencilTexture();
@@ -198,6 +199,7 @@ function updateCopyCommands(globeDepth, context, width, height, passState) {
     globeDepth._copyColorCommand = context.createViewportQuadCommand(
       PassThrough,
       {
+        textureBindings: ["colorTexture"],
         uniformMap: {
           colorTexture: function () {
             return globeDepth.colorFramebufferManager.getColorTexture();
@@ -214,6 +216,7 @@ function updateCopyCommands(globeDepth, context, width, height, passState) {
     globeDepth._tempCopyDepthCommand = context.createViewportQuadCommand(
       PassThroughDepth,
       {
+        textureBindings: ["u_depthTexture"],
         uniformMap: {
           u_depthTexture: function () {
             return globeDepth._tempCopyDepthTexture;
@@ -232,6 +235,7 @@ function updateCopyCommands(globeDepth, context, width, height, passState) {
     globeDepth._updateDepthCommand = context.createViewportQuadCommand(
       PassThrough,
       {
+        textureBindings: ["colorTexture"],
         uniformMap: {
           colorTexture: function () {
             return globeDepth._tempCopyDepthFramebuffer.getColorTexture();
@@ -280,7 +284,7 @@ GlobeDepth.prototype.update = function (
   const { width, height } = viewport;
 
   const pixelDatatype = hdr
-    ? context.halfFloatingPointTexture
+    ? context.colorBufferHalfFloat
       ? PixelDatatype.HALF_FLOAT
       : PixelDatatype.FLOAT
     : PixelDatatype.UNSIGNED_BYTE;
@@ -306,7 +310,7 @@ GlobeDepth.prototype.update = function (
 };
 
 /**
- * If using MSAA, resolve the stencil.
+ * If using MSAA, resolve depth and the stencil bit used to update 3D Tiles depth.
  *
  * @param {Context} context
  * @param {boolean} blitStencil <code>true</code> if the stencil has been set.
@@ -315,7 +319,11 @@ GlobeDepth.prototype.update = function (
  */
 GlobeDepth.prototype.prepareColorTextures = function (context, blitStencil) {
   if (!this.picking && this._numSamples > 1) {
-    this._outputFramebuffer.prepareTextures(context, blitStencil);
+    this._outputFramebuffer.prepareTextures(
+      context,
+      blitStencil,
+      StencilConstants.CESIUM_3D_TILE_MASK,
+    );
   }
 };
 

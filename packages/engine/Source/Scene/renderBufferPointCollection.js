@@ -9,6 +9,7 @@ import {
   PrimitiveType,
   WebGLConstants,
   defined,
+  dequantizeComponent,
 } from "@cesium/core";
 import BufferPoint from "./BufferPoint.js";
 import Buffer from "../Renderer/Buffer.js";
@@ -16,15 +17,16 @@ import BufferUsage from "../Renderer/BufferUsage.js";
 import VertexArray from "../Renderer/VertexArray.js";
 import RenderState from "../Renderer/RenderState.js";
 import BlendingState from "./BlendingState.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
-import BufferPointMaterialVS from "../Shaders/BufferPointMaterialVS.js";
-import BufferPointMaterialFS from "../Shaders/BufferPointMaterialFS.js";
+import bufferPrimitiveSource from "../Shaders/WebGPU/BufferPrimitive.js";
+import bufferPointSource from "../Shaders/WebGPU/BufferPoint.js";
+import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
 import BufferPointMaterial from "./BufferPointMaterial.js";
 import BlendOption from "./BlendOption.js";
 import BufferPrimitiveCollection from "./BufferPrimitiveCollection.js";
+import bindBufferPrimitives from "./bindBufferPrimitives.js";
 
 /** @import FrameState from "./FrameState.js"; */
 /** @import BufferPointCollection from "./BufferPointCollection.js"; */
@@ -120,7 +122,6 @@ const pointStyle = {
 const pickColor = new Color();
 const cartesian = new Cartesian3();
 const encodedCartesian = new EncodedCartesian3();
-
 /**
  * @param {BufferPointCollection} collection
  * @param {FrameState} frameState
@@ -143,6 +144,8 @@ function renderBufferPointCollection(
   };
   const tracker = renderContext.changeTracker;
   const useFloat64 = collection._positionDatatype === ComponentDatatype.DOUBLE;
+  const useIntegerPosition =
+    !useFloat64 && collection._positionDatatype !== ComponentDatatype.FLOAT;
   const attributeLocations = useFloat64
     ? BufferPointAttributeLocationsFloat64
     : BufferPointAttributeLocations;
@@ -176,7 +179,11 @@ function renderBufferPointCollection(
             positionHigh: new Float32Array(featureCountMax * 3),
             positionLow: new Float32Array(featureCountMax * 3),
           }
-        : { position: collection._positionView }),
+        : {
+            position: useIntegerPosition
+              ? new Float32Array(featureCountMax * 3)
+              : collection._positionView,
+          }),
       pickColor: new Uint8Array(featureCountMax * 4),
       showSizeColorAlpha: new Float32Array(featureCountMax * 4),
       outlineWidthColorAlpha: new Float32Array(featureCountMax * 3),
@@ -248,6 +255,17 @@ function renderBufferPointCollection(
   }
 
   // Fast path for position-only updates.
+  if (useIntegerPosition && tracker.flags & DirtyFlags.GEOMETRY) {
+    const { offset, count } = tracker;
+    const vertices = collection._positionView;
+    const positions = renderContext.attributeArrays.position;
+    const normalized = collection._positionNormalized;
+    for (let index = offset * 3; index < (offset + count) * 3; index++) {
+      positions[index] = normalized
+        ? dequantizeComponent(vertices[index], collection._positionDatatype)
+        : vertices[index];
+    }
+  }
   if (tracker.count > 0 && tracker.flags & DirtyFlags.GEOMETRY && useFloat64) {
     const { attributeArrays } = renderContext;
     const { offset, count, full } = tracker;
@@ -283,11 +301,10 @@ function renderBufferPointCollection(
           ? [
               {
                 index: BufferPointAttributeLocations.position,
-                componentDatatype: collection._positionDatatype,
+                componentDatatype: ComponentDatatype.FLOAT,
                 componentsPerAttribute: 3,
-                normalize: collection._positionNormalized,
                 vertexBuffer: Buffer.createVertexBuffer({
-                  typedArray: collection._positionView,
+                  typedArray: attributeArrays.position,
                   context,
                   usage: BufferUsage.STATIC_DRAW,
                 }),
@@ -319,6 +336,7 @@ function renderBufferPointCollection(
           index: attributeLocations.pickColor,
           componentDatatype: ComponentDatatype.UNSIGNED_BYTE,
           componentsPerAttribute: 4,
+          normalize: true,
           vertexBuffer: Buffer.createVertexBuffer({
             typedArray: attributeArrays.pickColor,
             context,
@@ -345,7 +363,7 @@ function renderBufferPointCollection(
             usage: BufferUsage.STATIC_DRAW,
           }),
         },
-      ],
+      ].map((attribute) => ({ ...attribute, instanceDivisor: 1 })),
     });
   } else if (tracker.count > 0 && tracker.flags & DirtyFlags.PROPERTIES) {
     // Update all vertex attributes.
@@ -415,12 +433,7 @@ function renderBufferPointCollection(
   }
 
   if (!defined(renderContext.shaderProgram)) {
-    const vertexDefines = [];
-    if (useFloat64) {
-      vertexDefines.push("USE_FLOAT64");
-    }
     if (useStyleUniforms) {
-      vertexDefines.push("USE_STYLE");
       renderContext.uniformMap = {
         u_color: () => style.color,
         u_outlineColor: () => style.outlineColor,
@@ -429,17 +442,36 @@ function renderBufferPointCollection(
       };
     }
     renderContext.useStyleUniforms = useStyleUniforms;
+    const nativeSource = bufferPointSource
+      .replace(
+        "POSITION_ATTRIBUTES",
+        useFloat64
+          ? "@location(0) positionHigh: vec3f, @location(1) positionLow: vec3f,"
+          : "@location(0) position: vec3f,",
+      )
+      .replace(
+        "POINT_POSITION",
+        useFloat64
+          ? "(input.positionHigh - uniforms.cameraHigh.xyz) + (input.positionLow - uniforms.cameraLow.xyz)"
+          : "input.position",
+      )
+      .replace("PICK_LOCATION", String(attributeLocations.pickColor))
+      .replace("COLOR_LOCATION", String(attributeLocations.showSizeColorAlpha))
+      .replace(
+        "OUTLINE_LOCATION",
+        String(attributeLocations.outlineWidthColorAlpha),
+      );
 
     renderContext.shaderProgram = ShaderProgram.fromCache({
       context,
-      vertexShaderSource: new ShaderSource({
-        sources: [BufferPointMaterialVS],
-        defines: vertexDefines,
-      }),
-      fragmentShaderSource: new ShaderSource({
-        sources: [BufferPointMaterialFS],
-      }),
-      attributeLocations,
+      vertexShaderSource: `${bufferPrimitiveSource}\n${nativeSource}\n${weightedTranslucency}`,
+      fragmentShaderSource: `${bufferPrimitiveSource}\n${nativeSource}\n${weightedTranslucency}`,
+      vertexShaderEntryPoint: "vertex",
+      fragmentShaderEntryPoint: "fragment",
+      pickFragmentEntryPoint: "pick",
+      oitFragmentEntryPoint: "oit",
+      getBindGroups: bindBufferPrimitives,
+      bindingKey: "buffer-point-collection",
     });
   }
 
@@ -449,11 +481,12 @@ function renderBufferPointCollection(
       renderState: renderContext.renderState,
       shaderProgram: renderContext.shaderProgram,
       uniformMap: renderContext.uniformMap,
-      primitiveType: PrimitiveType.POINTS,
+      primitiveType: PrimitiveType.TRIANGLES,
       pass,
       pickId: collection._allowPicking ? "v_pickColor" : undefined,
       owner: collection,
-      count: collection.primitiveCount,
+      count: 6,
+      instanceCount: collection.primitiveCount,
       modelMatrix: collection.modelMatrix, // shared reference
       boundingVolume: collection.boundingVolume, // shared reference
       debugShowBoundingVolume: collection.debugShowBoundingVolume,
@@ -462,8 +495,8 @@ function renderBufferPointCollection(
 
   const command = renderContext.command;
 
-  if (command.count !== collection.primitiveCount) {
-    command.count = collection.primitiveCount;
+  if (command.instanceCount !== collection.primitiveCount) {
+    command.instanceCount = collection.primitiveCount;
   }
 
   if (command.debugShowBoundingVolume !== collection.debugShowBoundingVolume) {

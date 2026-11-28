@@ -712,8 +712,8 @@ canvas.onclick = function () {
 const handler = new Cesium.ScreenSpaceEventHandler(canvas);
 
 // Click object to turn castShadows on/off
-handler.setInputAction(function (movement) {
-  const picked = scene.pick(movement.position);
+handler.setInputAction(async function (movement) {
+  const picked = await scene.pick(movement.position);
   if (Cesium.defined(picked) && Cesium.defined(picked.primitive)) {
     const castShadows = Cesium.ShadowMode.castShadows(picked.primitive.shadows);
     const receiveShadows = Cesium.ShadowMode.receiveShadows(
@@ -727,8 +727,8 @@ handler.setInputAction(function (movement) {
 }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
 // Middle click object to turn receiveShadows on/off
-handler.setInputAction(function (movement) {
-  const picked = scene.pick(movement.position);
+handler.setInputAction(async function (movement) {
+  const picked = await scene.pick(movement.position);
   if (Cesium.defined(picked)) {
     const castShadows = Cesium.ShadowMode.castShadows(picked.primitive.shadows);
     const receiveShadows = Cesium.ShadowMode.receiveShadows(

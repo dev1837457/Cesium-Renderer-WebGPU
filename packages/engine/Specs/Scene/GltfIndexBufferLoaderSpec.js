@@ -530,6 +530,7 @@ describe(
       await waitForLoaderProcess(indexBufferLoader, scene);
 
       expect(indexBufferLoader.buffer.sizeInBytes).toBe(expectedByteLength);
+      return indexBufferLoader.buffer;
     }
 
     it("loads uint32 indices", function () {
@@ -544,8 +545,12 @@ describe(
       return loadIndices(3, indicesUint16.byteLength);
     });
 
-    it("loads uint8 indices", function () {
-      return loadIndices(4, indicesUint8.byteLength);
+    it("preserves uint8 index values in a WebGPU index buffer", async function () {
+      const indices = Uint16Array.from(indicesUint8);
+      const buffer = await loadIndices(4, indices.byteLength);
+      const actual = new Uint16Array(indices.length);
+      await buffer.getBufferData(actual);
+      expect(actual).toEqual(indices);
     });
 
     it("loads from draco", async function () {

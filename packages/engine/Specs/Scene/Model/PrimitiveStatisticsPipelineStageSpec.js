@@ -44,11 +44,7 @@ describe(
     const gltfLoaders = [];
 
     beforeAll(function () {
-      scene = createScene({
-        contextOptions: {
-          requestWebgl1: true,
-        },
-      });
+      scene = createScene();
     });
 
     afterAll(function () {

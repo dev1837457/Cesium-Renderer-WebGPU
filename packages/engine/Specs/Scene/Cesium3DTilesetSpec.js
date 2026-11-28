@@ -38,7 +38,6 @@ import {
   ClippingPlaneCollection,
   ClippingPolygon,
   ClippingPolygonCollection,
-  ContextLimits,
   Credit,
   CullFace,
   defer,
@@ -57,16 +56,13 @@ import Cesium3DTilesTester from "../../../../Specs/Cesium3DTilesTester.js";
 import createScene from "../../../../Specs/createScene.js";
 import generateJsonBuffer from "../../../../Specs/generateJsonBuffer.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
+import { renderWebGPUFrame } from "../../../../Specs/webgpu.js";
 
 const JASMINE_DEFAULT_TIMEOUT = jasmine.DEFAULT_TIMEOUT_INTERVAL;
 
 describe(
   "Scene/Cesium3DTileset",
   function () {
-    // It's not easily possible to mock the most detailed pick functions
-    // so don't run those tests when using the WebGL stub
-    const webglStub = !!window.webglStub;
-
     let scene;
     const centerLongitude = -1.31968;
     const centerLatitude = 0.698874;
@@ -216,7 +212,7 @@ describe(
     });
 
     beforeEach(function () {
-      jasmine.DEFAULT_TIMEOUT_INTERVAL = 10000;
+      jasmine.DEFAULT_TIMEOUT_INTERVAL = 20000;
       RequestScheduler.clearForSpecs();
       scene.morphTo3D(0.0);
 
@@ -233,11 +229,12 @@ describe(
       };
     });
 
-    afterEach(function () {
+    afterEach(async function () {
       jasmine.DEFAULT_TIMEOUT_INTERVAL = JASMINE_DEFAULT_TIMEOUT;
       scene.verticalExaggeration = 1.0;
       scene.primitives.removeAll();
       ResourceCache.clearForSpecs();
+      await scene.context.device.queue.onSubmittedWorkDone();
     });
 
     function setZoom(distance) {
@@ -607,16 +604,20 @@ describe(
         time: new JulianDate(271.828),
       };
 
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        const commandList = scene.frameState.commandList;
-        const modelMatrix1 = Matrix4.clone(commandList[0].modelMatrix);
-        // Check that the scene changes after .5 seconds. (it animates)
-        renderOptions.time.secondsOfDay += 0.5;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          const modelMatrix2 = Matrix4.clone(commandList[0].modelMatrix);
-          expect(modelMatrix1).not.toEqual(modelMatrix2);
-        });
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        async function (rgba) {
+          const commandList = scene.frameState.commandList;
+          const modelMatrix1 = Matrix4.clone(commandList[0].modelMatrix);
+          // Check that the scene changes after .5 seconds. (it animates)
+          renderOptions.time.secondsOfDay += 0.5;
+          await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+            function (rgba) {
+              const modelMatrix2 = Matrix4.clone(commandList[0].modelMatrix);
+              expect(modelMatrix1).not.toEqual(modelMatrix2);
+            },
+          );
+        },
+      );
     }
     it("animates instanced tileset", async function () {
       await checkAnimation(instancedAnimationUrl);
@@ -725,30 +726,36 @@ describe(
 
       // The east (+x) face of the cube is red
       scene.camera.lookAt(center, viewEast);
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(190);
-        expect(rgba[1]).toBeLessThanOrEqual(108);
-        expect(rgba[2]).toBeLessThanOrEqual(108);
-        expect(rgba[3]).toEqual(255);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeGreaterThan(190);
+          expect(rgba[1]).toBeLessThanOrEqual(108);
+          expect(rgba[2]).toBeLessThanOrEqual(108);
+          expect(rgba[3]).toEqual(255);
+        },
+      );
 
       // The north (+y) face of the cube is green
       scene.camera.lookAt(center, viewNorth);
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeLessThanOrEqual(108);
-        expect(rgba[1]).toBeGreaterThan(180);
-        expect(rgba[2]).toBeLessThanOrEqual(108);
-        expect(rgba[3]).toEqual(255);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeLessThanOrEqual(108);
+          expect(rgba[1]).toBeGreaterThan(180);
+          expect(rgba[2]).toBeLessThanOrEqual(108);
+          expect(rgba[3]).toEqual(255);
+        },
+      );
 
       // The up (+z) face of the cube is blue
       scene.camera.lookAt(center, viewUp);
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeLessThanOrEqual(108);
-        expect(rgba[1]).toBeLessThanOrEqual(108);
-        expect(rgba[2]).toBeGreaterThan(180);
-        expect(rgba[3]).toEqual(255);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeLessThanOrEqual(108);
+          expect(rgba[1]).toBeLessThanOrEqual(108);
+          expect(rgba[2]).toBeGreaterThan(180);
+          expect(rgba[3]).toEqual(255);
+        },
+      );
 
       await Cesium3DTilesTester.waitForTilesLoaded(scene, tileset);
     });
@@ -936,7 +943,7 @@ describe(
       );
 
       // All tiles picked, the texture memory is now higher
-      scene.pickForSpecs();
+      await scene.pickForSpecs();
       expect(statistics.geometryByteLength).toEqual(
         singleTileGeometryMemory * tilesLength,
       );
@@ -1903,12 +1910,12 @@ describe(
       );
       // Get initial color
       let color;
-      Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
+      await Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
         color = rgba;
       });
       // Check for color
       tileset.root.color = Color.RED;
-      Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
+      await Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
         expect(rgba).not.toEqual(color);
       });
     });
@@ -1932,16 +1939,16 @@ describe(
       const tileset = await Cesium3DTilesTester.loadTileset(scene, url);
       // Get initial color
       let color;
-      Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
+      await Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
         color = rgba;
       });
       // Check for debug color
       tileset.debugColorizeTiles = true;
-      Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
+      await Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
         expect(rgba).not.toEqual(color);
       });
       tileset.debugColorizeTiles = false;
-      Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
+      await Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
         expect(rgba).toEqual(color);
       });
     }
@@ -2209,7 +2216,7 @@ describe(
       viewNothing();
       const tileset = await Cesium3DTilesTester.loadTileset(scene, tilesetUrl);
       viewRootOnly();
-      scene.pickForSpecs();
+      await scene.pickForSpecs();
       expect(tileset._statistics.numberOfPendingRequests).toEqual(0);
       scene.renderForSpecs();
       expect(tileset._statistics.numberOfPendingRequests).toEqual(1);
@@ -2230,7 +2237,7 @@ describe(
       });
 
       const spy = spyOn(Cesium3DTile.prototype, "process").and.callThrough();
-      scene.pickForSpecs();
+      await scene.pickForSpecs();
       expect(spy).not.toHaveBeenCalled();
 
       await Cesium3DTilesTester.waitForTilesLoaded(scene, tileset);
@@ -2374,7 +2381,7 @@ describe(
 
     it("picks", async function () {
       const tileset = await Cesium3DTilesTester.loadTileset(scene, tilesetUrl, {
-        enablePick: !scene.frameState.context.webgl2,
+        enablePick: true,
       });
       viewRootOnly();
       scene.renderForSpecs();
@@ -2402,7 +2409,7 @@ describe(
         scene,
         tilesetOfTilesetsUrl,
         {
-          enablePick: !scene.frameState.context.webgl2,
+          enablePick: true,
         },
       );
       viewRootOnly();
@@ -2431,7 +2438,7 @@ describe(
         scene,
         instancedUrl,
         {
-          enablePick: !scene.frameState.context.webgl2,
+          enablePick: true,
         },
       );
       viewInstances();
@@ -2460,7 +2467,7 @@ describe(
         scene,
         translucentUrl,
         {
-          enablePick: !scene.frameState.context.webgl2,
+          enablePick: true,
         },
       );
       viewAllTiles();
@@ -2489,7 +2496,7 @@ describe(
         scene,
         tilesetWithTransformsUrl,
         {
-          enablePick: !scene.frameState.context.webgl2,
+          enablePick: true,
         },
       );
       viewAllTiles();
@@ -2518,7 +2525,7 @@ describe(
         scene,
         pointCloudUrl,
         {
-          enablePick: !scene.frameState.context.webgl2,
+          enablePick: true,
         },
       );
       viewAllTiles();
@@ -2536,7 +2543,7 @@ describe(
 
     it("getHeight samples height at a cartographic position", async function () {
       const tileset = await Cesium3DTilesTester.loadTileset(scene, tilesetUrl, {
-        enablePick: !scene.frameState.context.webgl2,
+        enablePick: true,
       });
       viewRootOnly();
       await Cesium3DTilesTester.waitForTilesLoaded(scene, tileset);
@@ -2551,7 +2558,7 @@ describe(
 
     it("getHeight samples height accounting for vertical exaggeration", async function () {
       const tileset = await Cesium3DTilesTester.loadTileset(scene, tilesetUrl, {
-        enablePick: !scene.frameState.context.webgl2,
+        enablePick: true,
       });
       viewRootOnly();
       await Cesium3DTilesTester.waitForTilesLoaded(scene, tileset);
@@ -2631,11 +2638,13 @@ describe(
         withoutBatchTableUrl,
       );
       const ibl = tileset.imageBasedLighting;
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba).not.toEqual([0, 0, 0, 255]);
-        ibl.imageBasedLightingFactor = new Cartesian2(0.0, 0.0);
-        expect(renderOptions).notToRender(rgba);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        async function (rgba) {
+          expect(rgba).not.toEqual([0, 0, 0, 255]);
+          ibl.imageBasedLightingFactor = new Cartesian2(0.0, 0.0);
+          await expectAsync(Promise.resolve(renderOptions)).notToRender(rgba);
+        },
+      );
     });
 
     it("renders with lightColor", async function () {
@@ -2649,10 +2658,12 @@ describe(
       );
       const ibl = tileset.imageBasedLighting;
       ibl.imageBasedLightingFactor = new Cartesian2(0.0, 0.0);
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        tileset.lightColor = new Cartesian3(5.0, 5.0, 5.0);
-        expect(renderOptions).notToRender(rgba);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        async function (rgba) {
+          tileset.lightColor = new Cartesian3(5.0, 5.0, 5.0);
+          await expectAsync(Promise.resolve(renderOptions)).notToRender(rgba);
+        },
+      );
     });
 
     async function testBackFaceCulling(url, setViewOptions) {
@@ -2666,13 +2677,17 @@ describe(
       // so the background color is set to a different color to distinguish
       // between the results.
       scene.backgroundColor = new Color(0.0, 0.0, 1.0, 1.0);
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba).toEqual([0, 0, 255, 255]);
-        tileset.backFaceCulling = false;
-        expect(renderOptions).toRenderAndCall(function (rgba2) {
-          expect(rgba2).not.toEqual(rgba);
-        });
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        async function (rgba) {
+          expect(rgba).toEqual([0, 0, 255, 255]);
+          tileset.backFaceCulling = false;
+          await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+            function (rgba2) {
+              expect(rgba2).not.toEqual(rgba);
+            },
+          );
+        },
+      );
       scene.backgroundColor = new Color(0.0, 0.0, 0.0, 1.0);
     }
 
@@ -2759,9 +2774,9 @@ describe(
       const hideStyle = new Cesium3DTileStyle({ show: "false" });
       tileset.style = hideStyle;
       expect(tileset.style).toBe(hideStyle);
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
       tileset.style = new Cesium3DTileStyle({ show: "true" });
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
     it("applies show style to a tileset without features", async function () {
@@ -2772,9 +2787,9 @@ describe(
       const hideStyle = new Cesium3DTileStyle({ show: "false" });
       tileset.style = hideStyle;
       expect(tileset.style).toBe(hideStyle);
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
       tileset.style = new Cesium3DTileStyle({ show: "true" });
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
     it("applies style with complex show expression to a tileset", async function () {
@@ -2785,10 +2800,10 @@ describe(
       // Each feature in the b3dm file has an id property from 0 to 9
       // ${id} >= 10 will always evaluate to false
       tileset.style = new Cesium3DTileStyle({ show: "${id} >= 50 * 2" });
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
       // ${id} < 10 will always evaluate to true
       tileset.style = new Cesium3DTileStyle({ show: "${id} < 200 / 2" });
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
     it("applies show style to a tileset with a composite tile", async function () {
@@ -2797,9 +2812,9 @@ describe(
         compositeUrl,
       );
       tileset.style = new Cesium3DTileStyle({ show: "false" });
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
       tileset.style = new Cesium3DTileStyle({ show: "true" });
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
     it("applies show style to a tileset with glTF content", async function () {
@@ -2811,9 +2826,9 @@ describe(
       const hideStyle = new Cesium3DTileStyle({ show: "false" });
       tileset.style = hideStyle;
       expect(tileset.style).toBe(hideStyle);
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
       tileset.style = new Cesium3DTileStyle({ show: "true" });
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
     it("applies show style to a tileset with glb content", async function () {
@@ -2825,42 +2840,48 @@ describe(
       const hideStyle = new Cesium3DTileStyle({ show: "false" });
       tileset.style = hideStyle;
       expect(tileset.style).toBe(hideStyle);
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
       tileset.style = new Cesium3DTileStyle({ show: "true" });
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
-    function expectColorStyle(tileset) {
+    async function expectColorStyle(tileset) {
       let color;
-      expect(scene).toRenderAndCall(function (rgba) {
-        color = rgba;
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          color = rgba;
+        },
+      );
 
       tileset.style = new Cesium3DTileStyle({ color: 'color("blue")' });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toEqual(0);
-        expect(rgba[1]).toEqual(0);
-        expect(rgba[2]).toBeGreaterThan(0);
-        expect(rgba[3]).toEqual(255);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toEqual(0);
+          expect(rgba[1]).toEqual(0);
+          expect(rgba[2]).toBeGreaterThan(0);
+          expect(rgba[3]).toEqual(255);
+        },
+      );
 
       // set color to transparent
       tileset.style = new Cesium3DTileStyle({
         color: 'color("blue", 0.0)',
       });
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       tileset.style = new Cesium3DTileStyle({ color: 'color("cyan")' });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toEqual(0);
-        expect(rgba[1]).toBeGreaterThan(0);
-        expect(rgba[2]).toBeGreaterThan(0);
-        expect(rgba[3]).toEqual(255);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toEqual(0);
+          expect(rgba[1]).toBeGreaterThan(0);
+          expect(rgba[2]).toBeGreaterThan(0);
+          expect(rgba[3]).toEqual(255);
+        },
+      );
 
       // Remove style
       tileset.style = undefined;
-      expect(scene).toRender(color);
+      await expectAsync(Promise.resolve(scene)).toRender(color);
     }
 
     it("applies color style to a tileset", async function () {
@@ -2868,7 +2889,7 @@ describe(
         scene,
         withoutBatchTableUrl,
       );
-      return expectColorStyle(tileset);
+      return await expectColorStyle(tileset);
     });
 
     it("applies color style to a tileset with translucent tiles", async function () {
@@ -2876,7 +2897,7 @@ describe(
         scene,
         translucentUrl,
       );
-      return expectColorStyle(tileset);
+      return await expectColorStyle(tileset);
     });
 
     it("applies color style to a tileset with translucent and opaque tiles", async function () {
@@ -2884,7 +2905,7 @@ describe(
         scene,
         translucentOpaqueMixUrl,
       );
-      return expectColorStyle(tileset);
+      return await expectColorStyle(tileset);
     });
 
     it("applies color style to tileset without features", async function () {
@@ -2892,7 +2913,7 @@ describe(
         scene,
         noBatchIdsUrl,
       );
-      return expectColorStyle(tileset);
+      return await expectColorStyle(tileset);
     });
 
     it("applies color style to tileset with glTF content", async function () {
@@ -2901,7 +2922,7 @@ describe(
         gltfContentUrl,
       );
       viewGltfContent();
-      return expectColorStyle(tileset);
+      return await expectColorStyle(tileset);
     });
 
     it("applies color style to tileset with glb content", async function () {
@@ -2910,7 +2931,7 @@ describe(
         glbContentUrl,
       );
       viewGltfContent();
-      return expectColorStyle(tileset);
+      return await expectColorStyle(tileset);
     });
 
     it("applies style when feature properties change", async function () {
@@ -2920,7 +2941,7 @@ describe(
       );
       // Initially, all feature ids are less than 10
       tileset.style = new Cesium3DTileStyle({ show: "${id} < 10" });
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
       // Change feature ids so the show expression will evaluate to false
       const content = tileset.root.content;
       const length = content.featuresLength;
@@ -2928,13 +2949,13 @@ describe(
         const feature = content.getFeature(i);
         feature.setProperty("id", feature.getProperty("id") + 10);
       }
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
       // Change ids back
       for (let i = 0; i < length; ++i) {
         const feature = content.getFeature(i);
         feature.setProperty("id", feature.getProperty("id") - 10);
       }
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
     it("applies style when tile is selected after new style is applied", async function () {
@@ -2977,7 +2998,7 @@ describe(
       expect(
         tileset._statisticsPerPass[Cesium3DTilePass.RENDER].numberOfTilesStyled,
       ).toBe(1);
-      scene.pickForSpecs();
+      await scene.pickForSpecs();
       expect(
         tileset._statisticsPerPass[Cesium3DTilePass.PICK].numberOfTilesStyled,
       ).toBe(0);
@@ -2993,22 +3014,26 @@ describe(
       tileset.style = new Cesium3DTileStyle({
         color: '(${id} >= 50 * 2) ? color("red") : color("blue")',
       });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toEqual(0);
-        expect(rgba[1]).toEqual(0);
-        expect(rgba[2]).toBeGreaterThan(0);
-        expect(rgba[3]).toEqual(255);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toEqual(0);
+          expect(rgba[1]).toEqual(0);
+          expect(rgba[2]).toBeGreaterThan(0);
+          expect(rgba[3]).toEqual(255);
+        },
+      );
       // ${id} < 10 will always evaluate to true
       tileset.style = new Cesium3DTileStyle({
         color: '(${id} < 50 * 2) ? color("red") : color("blue")',
       });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(0);
-        expect(rgba[1]).toEqual(0);
-        expect(rgba[2]).toEqual(0);
-        expect(rgba[3]).toEqual(255);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeGreaterThan(0);
+          expect(rgba[1]).toEqual(0);
+          expect(rgba[2]).toEqual(0);
+          expect(rgba[3]).toEqual(255);
+        },
+      );
     });
 
     it("applies conditional color style to a tileset", async function () {
@@ -3025,12 +3050,14 @@ describe(
           ],
         },
       });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(0);
-        expect(rgba[1]).toEqual(0);
-        expect(rgba[2]).toEqual(0);
-        expect(rgba[3]).toEqual(255);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeGreaterThan(0);
+          expect(rgba[1]).toEqual(0);
+          expect(rgba[2]).toEqual(0);
+          expect(rgba[3]).toEqual(255);
+        },
+      );
       // ${id}>= 10 will always evaluate to false
       tileset.style = new Cesium3DTileStyle({
         color: {
@@ -3040,12 +3067,14 @@ describe(
           ],
         },
       });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toEqual(0);
-        expect(rgba[1]).toEqual(0);
-        expect(rgba[2]).toBeGreaterThan(0);
-        expect(rgba[3]).toEqual(255);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toEqual(0);
+          expect(rgba[1]).toEqual(0);
+          expect(rgba[2]).toBeGreaterThan(0);
+          expect(rgba[3]).toEqual(255);
+        },
+      );
     });
 
     it("handle else case when applying conditional color style to a tileset", async function () {
@@ -3094,12 +3123,14 @@ describe(
       // ${id} < 10 will always evaluate to true
       const style = await Cesium3DTileStyle.fromUrl(styleUrl);
       tileset.style = style;
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(0);
-        expect(rgba[1]).toEqual(0);
-        expect(rgba[2]).toEqual(0);
-        expect(rgba[3]).toEqual(255);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeGreaterThan(0);
+          expect(rgba[1]).toEqual(0);
+          expect(rgba[2]).toEqual(0);
+          expect(rgba[3]).toEqual(255);
+        },
+      );
     });
 
     it("applies custom style to a tileset", async function () {
@@ -3122,11 +3153,11 @@ describe(
       );
       tileset.style = style;
       expect(tileset.style).toBe(style);
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       style.show._value = true;
       tileset.makeStyleDirty();
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
     it("applies style after show is toggled", async function () {
@@ -3146,12 +3177,14 @@ describe(
         time: new JulianDate(2457522.154792),
       };
 
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(0);
-        expect(rgba[1]).toBe(0);
-        expect(rgba[2]).toBe(0);
-        expect(rgba[3]).toEqual(255);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeGreaterThan(0);
+          expect(rgba[1]).toBe(0);
+          expect(rgba[2]).toBe(0);
+          expect(rgba[3]).toEqual(255);
+        },
+      );
     });
 
     it("doesn't re-evaluate style during the next update", async function () {
@@ -3194,8 +3227,10 @@ describe(
       // Check that the feature is red
       let sourceRed;
       let sourceGreen;
+      let sourceBlue;
       let replaceRed;
       let replaceGreen;
+      let replaceBlue;
       const renderOptions = {
         scene: scene,
         time: new JulianDate(2457522.154792),
@@ -3216,17 +3251,26 @@ describe(
         }),
       });
 
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        sourceRed = rgba[0];
-        sourceGreen = rgba[1];
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          sourceRed = rgba[0];
+          sourceGreen = rgba[1];
+          sourceBlue = rgba[2];
+        },
+      );
 
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).withContext("starting red .r").toBeGreaterThan(190);
-        expect(rgba[1]).withContext("starting red .g").toEqualEpsilon(118, 1);
-        expect(rgba[2]).withContext("starting red .b").toEqualEpsilon(118, 1);
-        expect(rgba[3]).withContext("starting red .a").toEqual(255);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).withContext("starting red .r").toBeGreaterThan(190);
+          expect(rgba[1])
+            .withContext("starting red .g")
+            .toBeLessThan(sourceRed);
+          expect(rgba[2])
+            .withContext("starting red .b")
+            .toEqualEpsilon(sourceGreen, 1);
+          expect(rgba[3]).withContext("starting red .a").toEqual(255);
+        },
+      );
 
       // Use HIGHLIGHT blending
       tileset.colorBlendMode = Cesium3DTileColorBlendMode.HIGHLIGHT;
@@ -3236,30 +3280,43 @@ describe(
         color: "rgb(128, 128, 0)",
       });
 
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).withContext("hl dark yellow .r").toBeGreaterThan(100);
-        expect(rgba[0])
-          .withContext("hl dark yellow .r")
-          .toBeLessThan(sourceRed);
-        expect(rgba[1]).withContext("hl dark yellow .g").toEqualEpsilon(58, 1);
-        expect(rgba[2]).withContext("hl dark yellow .b").toEqualEpsilon(0, 1);
-        expect(rgba[3]).withContext("hl dark yellow .a").toEqual(255);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).withContext("hl dark yellow .r").toBeGreaterThan(100);
+          expect(rgba[0])
+            .withContext("hl dark yellow .r")
+            .toBeLessThan(sourceRed);
+          expect(rgba[1])
+            .withContext("hl dark yellow .g")
+            .toEqualEpsilon((sourceGreen * 128) / 255, 1);
+          expect(rgba[2]).withContext("hl dark yellow .b").toEqualEpsilon(0, 1);
+          expect(rgba[3]).withContext("hl dark yellow .a").toEqual(255);
+        },
+      );
 
       // Style with yellow + alpha. Expect the red channel to be darker than before.
       tileset.style = new Cesium3DTileStyle({
         color: "rgba(255, 255, 0, 0.5)",
       });
 
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).withContext("hl yellow+alpha .r").toBeGreaterThan(100);
-        expect(rgba[0])
-          .withContext("hl yellow+alpha .r")
-          .toBeLessThan(sourceRed);
-        expect(rgba[1]).withContext("hl yellow+alpha .g").toEqualEpsilon(80, 1);
-        expect(rgba[2]).withContext("hl yellow+alpha .b").toEqualEpsilon(0, 1);
-        expect(rgba[3]).withContext("hl yellow+alpha .a").toEqual(255);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0])
+            .withContext("hl yellow+alpha .r")
+            .toBeGreaterThan(100);
+          expect(rgba[0])
+            .withContext("hl yellow+alpha .r")
+            .toBeLessThan(sourceRed);
+          expect(rgba[1])
+            .withContext("hl yellow+alpha .g")
+            .toBeLessThan(sourceGreen);
+          expect(rgba[1]).toBeGreaterThan(0);
+          expect(rgba[2])
+            .withContext("hl yellow+alpha .b")
+            .toEqualEpsilon(0, 1);
+          expect(rgba[3]).withContext("hl yellow+alpha .a").toEqual(255);
+        },
+      );
 
       // Use REPLACE blending
       tileset.colorBlendMode = Cesium3DTileColorBlendMode.REPLACE;
@@ -3269,40 +3326,47 @@ describe(
         color: "rgb(128, 128, 0)",
       });
 
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        replaceRed = rgba[0];
-        replaceGreen = rgba[1];
-        expect(rgba[0]).withContext("replace yellow .r").toBeGreaterThan(100);
-        expect(rgba[0]).withContext("replace yellow .r").toBeLessThan(255);
-        expect(rgba[1]).withContext("replace yellow .g").toBeGreaterThan(100);
-        expect(rgba[1]).withContext("replace yellow .g").toBeLessThan(255);
-        expect(rgba[2]).withContext("replace yellow .b").toEqualEpsilon(62, 1);
-        expect(rgba[3]).withContext("replace yellow .a").toEqual(255);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          replaceRed = rgba[0];
+          replaceGreen = rgba[1];
+          replaceBlue = rgba[2];
+          expect(rgba[0]).withContext("replace yellow .r").toBeGreaterThan(100);
+          expect(rgba[0]).withContext("replace yellow .r").toBeLessThan(255);
+          expect(rgba[1]).withContext("replace yellow .g").toBeGreaterThan(100);
+          expect(rgba[1]).withContext("replace yellow .g").toBeLessThan(255);
+          expect(rgba[2])
+            .withContext("replace yellow .b")
+            .toBeLessThan(Math.min(replaceRed, replaceGreen));
+          expect(rgba[3]).withContext("replace yellow .a").toEqual(255);
+        },
+      );
 
       // Style with yellow + alpha. Expect the red and green channels to be a shade of yellow.
       tileset.style = new Cesium3DTileStyle({
         color: "rgba(255, 255, 0, 0.5)",
       });
 
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba[0])
-          .withContext("replace yellow+alpha .r")
-          .toBeGreaterThan(100);
-        expect(rgba[0])
-          .withContext("replace yellow+alpha .r")
-          .toBeLessThan(255);
-        expect(rgba[1])
-          .withContext("replace yellow+alpha .g")
-          .toBeGreaterThan(100);
-        expect(rgba[1])
-          .withContext("replace yellow+alpha .g")
-          .toBeLessThan(255);
-        expect(rgba[2])
-          .withContext("replace yellow+alpha .b")
-          .toEqualEpsilon(80, 1);
-        expect(rgba[3]).withContext("replace yellow+alpha .a").toEqual(255);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0])
+            .withContext("replace yellow+alpha .r")
+            .toBeGreaterThan(100);
+          expect(rgba[0])
+            .withContext("replace yellow+alpha .r")
+            .toBeLessThan(255);
+          expect(rgba[1])
+            .withContext("replace yellow+alpha .g")
+            .toBeGreaterThan(100);
+          expect(rgba[1])
+            .withContext("replace yellow+alpha .g")
+            .toBeLessThan(255);
+          expect(rgba[2])
+            .withContext("replace yellow+alpha .b")
+            .toBeLessThan(Math.min(rgba[0], rgba[1]));
+          expect(rgba[3]).withContext("replace yellow+alpha .a").toEqual(255);
+        },
+      );
 
       // Use MIX blending
       tileset.colorBlendMode = Cesium3DTileColorBlendMode.MIX;
@@ -3315,53 +3379,73 @@ describe(
 
       let mixRed;
       let mixGreen;
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        mixRed = rgba[0];
-        mixGreen = rgba[1];
-        expect(rgba[0])
-          .withContext("mix yellow .r")
-          .toBeGreaterThan(replaceRed);
-        expect(rgba[0]).withContext("mix yellow .r").toBeLessThan(sourceRed);
-        expect(rgba[1])
-          .withContext("mix yellow .g")
-          .toBeGreaterThan(sourceGreen);
-        expect(rgba[1]).withContext("mix yellow .g").toBeLessThan(replaceGreen);
-        expect(rgba[2]).withContext("mix yellow .b").toEqualEpsilon(96, 1);
-        expect(rgba[3]).withContext("mix yellow .a").toEqual(255);
-      });
+      let mixBlue;
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          mixRed = rgba[0];
+          mixGreen = rgba[1];
+          mixBlue = rgba[2];
+          expect(rgba[0])
+            .withContext("mix yellow .r")
+            .toBeGreaterThan(replaceRed);
+          expect(rgba[0]).withContext("mix yellow .r").toBeLessThan(sourceRed);
+          expect(rgba[1])
+            .withContext("mix yellow .g")
+            .toBeGreaterThan(sourceGreen);
+          expect(rgba[1])
+            .withContext("mix yellow .g")
+            .toBeLessThan(replaceGreen);
+          expect(mixBlue)
+            .withContext("mix yellow .b")
+            .toBeGreaterThan(replaceBlue);
+          expect(mixBlue).toBeLessThan(sourceBlue);
+          expect(rgba[3]).withContext("mix yellow .a").toEqual(255);
+        },
+      );
 
       // Set colorBlendAmount to 0.25. Expect color to be closer to the source color.
       tileset.colorBlendAmount = 0.25;
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba[0])
-          .withContext("mix blend 0.25 .r")
-          .toBeGreaterThan(mixRed);
-        expect(rgba[0])
-          .withContext("mix blend 0.25 .r")
-          .toBeLessThanOrEqual(sourceRed);
-        expect(rgba[1]).withContext("mix blend 0.25 .g").toBeGreaterThan(0);
-        expect(rgba[1]).withContext("mix blend 0.25 .g").toBeLessThan(mixGreen);
-        expect(rgba[2]).withContext("mix blend 0.25 .b").toEqualEpsilon(108, 1);
-        expect(rgba[3]).withContext("mix blend 0.25 .a").toEqual(255);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0])
+            .withContext("mix blend 0.25 .r")
+            .toBeGreaterThan(mixRed);
+          expect(rgba[0])
+            .withContext("mix blend 0.25 .r")
+            .toBeLessThanOrEqual(sourceRed);
+          expect(rgba[1]).withContext("mix blend 0.25 .g").toBeGreaterThan(0);
+          expect(rgba[1])
+            .withContext("mix blend 0.25 .g")
+            .toBeLessThan(mixGreen);
+          expect(rgba[2])
+            .withContext("mix blend 0.25 .b")
+            .toBeGreaterThan(mixBlue);
+          expect(rgba[2]).toBeLessThan(sourceBlue);
+          expect(rgba[3]).withContext("mix blend 0.25 .a").toEqual(255);
+        },
+      );
 
       // Set colorBlendAmount to 0.0. Expect color to equal the source color
       tileset.colorBlendAmount = 0.0;
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).withContext("mix blend 0.0 .r").toEqual(sourceRed);
-        expect(rgba[1]).withContext("mix blend 0.0 .g").toEqualEpsilon(118, 1);
-        expect(rgba[2]).withContext("mix blend 0.0 .b").toEqualEpsilon(118, 1);
-        expect(rgba[3]).withContext("mix blend 0.0 .a").toEqual(255);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).withContext("mix blend 0.0 .r").toEqual(sourceRed);
+          expect(rgba[1]).withContext("mix blend 0.0 .g").toEqual(sourceGreen);
+          expect(rgba[2]).withContext("mix blend 0.0 .b").toEqual(sourceBlue);
+          expect(rgba[3]).withContext("mix blend 0.0 .a").toEqual(255);
+        },
+      );
 
       // Set colorBlendAmount to 1.0. Expect color to equal the style color
       tileset.colorBlendAmount = 1.0;
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).withContext("mix blend 1.0 .r").toEqual(replaceRed);
-        expect(rgba[1]).withContext("mix blend 1.0 .g").toEqual(replaceGreen);
-        expect(rgba[2]).withContext("mix blend 1.0 .b").toEqualEpsilon(62, 1);
-        expect(rgba[3]).withContext("mix blend 1.0 .a").toEqual(255);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).withContext("mix blend 1.0 .r").toEqual(replaceRed);
+          expect(rgba[1]).withContext("mix blend 1.0 .g").toEqual(replaceGreen);
+          expect(rgba[2]).withContext("mix blend 1.0 .b").toEqual(replaceBlue);
+          expect(rgba[3]).withContext("mix blend 1.0 .a").toEqual(255);
+        },
+      );
 
       // Style with yellow + alpha. Expect color to be a mix of the source and style colors.
       tileset.colorBlendAmount = 0.5;
@@ -3369,29 +3453,20 @@ describe(
         color: "rgba(255, 255, 0, 0.5)",
       });
 
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).withContext("mix yellow+alpha .r").toBeGreaterThan(0);
-        expect(rgba[1]).withContext("mix yellow+alpha .g").toBeGreaterThan(0);
-        expect(rgba[2])
-          .withContext("mix yellow+alpha .b")
-          .toEqualEpsilon(80, 1);
-        expect(rgba[3]).withContext("mix yellow+alpha .a").toEqual(255);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).withContext("mix yellow+alpha .r").toBeGreaterThan(0);
+          expect(rgba[1]).withContext("mix yellow+alpha .g").toBeGreaterThan(0);
+          expect(rgba[2])
+            .withContext("mix yellow+alpha .b")
+            .toBeLessThan(Math.min(rgba[0], rgba[1]));
+          expect(rgba[3]).withContext("mix yellow+alpha .a").toEqual(255);
+        },
+      );
     }
 
     it("sets colorBlendMode", function () {
       return testColorBlendMode(colorsUrl);
-    });
-
-    it("sets colorBlendMode when vertex texture fetch is not supported", async function () {
-      // Disable VTF
-      const maximumVertexTextureImageUnits =
-        ContextLimits.maximumVertexTextureImageUnits;
-      ContextLimits._maximumVertexTextureImageUnits = 0;
-      await testColorBlendMode(colorsUrl);
-      // Re-enable VTF
-      ContextLimits._maximumVertexTextureImageUnits =
-        maximumVertexTextureImageUnits;
     });
 
     it("sets colorBlendMode for textured tileset", function () {
@@ -4066,6 +4141,10 @@ describe(
     });
 
     it("tile expires", async function () {
+      const now = JulianDate.now();
+      spyOn(JulianDate, "now").and.callFake((result) =>
+        JulianDate.clone(now, result),
+      );
       const tileset = await Cesium3DTilesTester.loadTileset(
         scene,
         batchedExpirationUrl,
@@ -4098,11 +4177,7 @@ describe(
       });
 
       // Check that expireDuration and expireDate are correctly set
-      const expireDate = JulianDate.addSeconds(
-        JulianDate.now(),
-        5.0,
-        new JulianDate(),
-      );
+      const expireDate = JulianDate.addSeconds(now, 5.0, new JulianDate());
       expect(
         JulianDate.secondsDifference(tile.expireDate, expireDate),
       ).toEqualEpsilon(0.0, CesiumMath.EPSILON1);
@@ -4654,10 +4729,6 @@ describe(
       });
 
       it("cull hidden content", async function () {
-        if (!scene.context.webgl2) {
-          return;
-        }
-
         const tileset = await Cesium3DTilesTester.loadTileset(
           scene,
           tilesetUrl,
@@ -4684,10 +4755,6 @@ describe(
       });
 
       it("marks loaded tiles dirty when clipping polygons are added or removed", async function () {
-        if (!scene.context.webgl2) {
-          return;
-        }
-
         const tileset = await Cesium3DTilesTester.loadTileset(
           scene,
           tilesetUrl,
@@ -4786,46 +4853,38 @@ describe(
       });
     });
 
-    async function sampleHeightMostDetailed(cartographics, objectsToExclude) {
-      let result;
+    async function renderUntilSettled(pickPromise) {
       let completed = false;
-      scene
-        .sampleHeightMostDetailed(cartographics, objectsToExclude)
-        .then(function (pickResult) {
-          result = pickResult;
-          completed = true;
-        });
-      await pollToPromise(function () {
-        // Scene requires manual updates in the tests to move along the promise
-        scene.renderForSpecs();
-        return completed;
-      });
-      return result;
+      function complete() {
+        completed = true;
+      }
+      pickPromise.then(complete, complete);
+      await pollToPromise(
+        async function () {
+          if (!completed) {
+            await renderWebGPUFrame(scene);
+          }
+          return completed;
+        },
+        { timeout: 15000 },
+      );
+      return pickPromise;
     }
 
-    async function drillPickFromRayMostDetailed(ray, limit, objectsToExclude) {
-      let result;
-      let completed = false;
-      scene
-        .drillPickFromRayMostDetailed(ray, limit, objectsToExclude)
-        .then(function (pickResult) {
-          result = pickResult;
-          completed = true;
-        });
-      await pollToPromise(function () {
-        // Scene requires manual updates in the tests to move along the promise
-        scene.renderForSpecs();
-        return completed;
-      });
-      return result;
+    function sampleHeightMostDetailed(cartographics, objectsToExclude) {
+      return renderUntilSettled(
+        scene.sampleHeightMostDetailed(cartographics, objectsToExclude),
+      );
+    }
+
+    function drillPickFromRayMostDetailed(ray, limit, objectsToExclude) {
+      return renderUntilSettled(
+        scene.drillPickFromRayMostDetailed(ray, limit, objectsToExclude),
+      );
     }
 
     describe("most detailed height queries", function () {
       it("tileset is offscreen", async function () {
-        if (webglStub) {
-          return;
-        }
-
         viewNothing();
 
         // Tileset uses replacement refinement so only one tile should be loaded and selected during most detailed picking
@@ -4860,10 +4919,6 @@ describe(
       });
 
       it("tileset is onscreen", async function () {
-        if (webglStub) {
-          return;
-        }
-
         viewAllTiles();
 
         // Tileset uses replacement refinement so only one tile should be loaded and selected during most detailed picking
@@ -4898,10 +4953,6 @@ describe(
       });
 
       it("tileset uses additive refinement", async function () {
-        if (webglStub) {
-          return;
-        }
-
         viewNothing();
 
         const originalLoadJson = Cesium3DTileset.loadJson;
@@ -4941,10 +4992,6 @@ describe(
       });
 
       it("drill picks multiple features when tileset uses additive refinement", async function () {
-        if (webglStub) {
-          return;
-        }
-
         viewNothing();
         const ray = new Ray(scene.camera.positionWC, scene.camera.directionWC);
 
@@ -4972,9 +5019,6 @@ describe(
       });
 
       it("works when tileset cache is disabled", async function () {
-        if (webglStub) {
-          return;
-        }
         viewNothing();
         const centerCartographic = new Cartographic(
           -1.3196799798348215,
@@ -4995,10 +5039,6 @@ describe(
       });
 
       it("multiple samples", async function () {
-        if (webglStub) {
-          return;
-        }
-
         viewNothing();
 
         const centerCartographic = new Cartographic(

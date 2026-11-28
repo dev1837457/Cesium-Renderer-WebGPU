@@ -564,6 +564,7 @@ Material.prototype.update = function (context) {
       texture = new Texture({
         context: context,
         pixelFormat: image.internalFormat,
+        pixelDatatype: image.pixelDatatype,
         width: image.width,
         height: image.height,
         source: {
@@ -1930,5 +1931,7 @@ Material._materialCache.addMaterial(Material.WaterMaskType, {
   },
   translucent: false,
 });
+
+Material._getUniformType = getUniformType;
 
 export default Material;

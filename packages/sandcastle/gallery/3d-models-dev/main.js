@@ -138,8 +138,11 @@ async function createModel(url, height, heading, pitch, roll) {
 }
 
 const handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-handler.setInputAction(function (movement) {
-  const pick = scene.pick(movement.endPosition);
+handler.setInputAction(async function (movement) {
+  const pick =
+    /** @type {{node?: Cesium.ModelNode, mesh?: {name: string}} | undefined} */ (
+      await scene.pick(movement.endPosition)
+    );
   if (
     Cesium.defined(pick) &&
     Cesium.defined(pick.node) &&

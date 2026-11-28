@@ -19,11 +19,10 @@ import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import VertexArray from "../Renderer/VertexArray.js";
-import PolylineCommon from "../Shaders/PolylineCommon.js";
-import Vector3DTileClampedPolylinesVS from "../Shaders/Vector3DTileClampedPolylinesVS.js";
-import Vector3DTileClampedPolylinesFS from "../Shaders/Vector3DTileClampedPolylinesFS.js";
+import vectorTileClampedPolyline from "../Shaders/WebGPU/VectorTileClampedPolyline.js";
+import vectorTileFeature from "../Shaders/WebGPU/VectorTileFeature.js";
+import windowToEye from "../Shaders/WebGPU/WindowToEye.js";
 import BlendingState from "./BlendingState.js";
 import Cesium3DTileFeature from "./Cesium3DTileFeature.js";
 import ClassificationType from "./ClassificationType.js";
@@ -373,7 +372,7 @@ function finishVertexArray(polylines, context) {
     });
     const batchIdAttributeBuffer = Buffer.createVertexBuffer({
       context: context,
-      typedArray: batchIdAttribute,
+      typedArray: Uint32Array.from(batchIdAttribute),
       usage: BufferUsage.STATIC_DRAW,
     });
 
@@ -427,7 +426,7 @@ function finishVertexArray(polylines, context) {
       {
         index: attributeLocations.a_batchId,
         vertexBuffer: batchIdAttributeBuffer,
-        componentDatatype: ComponentDatatype.UNSIGNED_SHORT,
+        componentDatatype: ComponentDatatype.UNSIGNED_INT,
         componentsPerAttribute: 1,
       },
     ];
@@ -539,47 +538,88 @@ function createRenderStates(primitive) {
   primitive._rs3DTiles = getRenderState(true);
 }
 
+const clampedPolylineSource = `${windowToEye}\n${vectorTileFeature}\n${vectorTileClampedPolyline}`;
+const clampedPolylineUniforms = new Float32Array(68);
+const scratchInverseProjection = new Matrix4();
+
+function bindClampedPolyline(pipeline, command, context) {
+  const values = clampedPolylineUniforms;
+  const state = context.uniformState;
+  const uniforms = command.uniformMap;
+  const projection = state.projection;
+  Matrix4.pack(uniforms.u_modifiedModelView(), values, 0);
+  Matrix4.pack(projection, values, 16);
+  Matrix4.pack(
+    Matrix4.inverse(projection, scratchInverseProjection),
+    values,
+    32,
+  );
+  const viewport = state.viewportCartesian4;
+  values[48] = viewport.x;
+  values[49] = context.framebufferHeight - viewport.y - viewport.w;
+  values[50] = viewport.z;
+  values[51] = viewport.w;
+  values[52] = state.currentFrustum.x;
+  values[53] = state.currentFrustum.y;
+  values[54] = state.log2FarDepthFromNearPlusOne;
+  values[55] = state.frameState.useLogDepth ? 1.0 : 0.0;
+  values[56] =
+    2.0 *
+    state.pixelRatio *
+    Math.max(
+      1.0 / (Math.abs(projection[0]) * viewport.z),
+      1.0 / (Math.abs(projection[5]) * viewport.w),
+    );
+  Cartesian2.pack(uniforms.u_minimumMaximumVectorHeights(), values, 57);
+  values[59] = projection[15] === 0.0 ? 1.0 : 0.0;
+  values[60] = command.owner._batchTable.featuresLength;
+  Color.pack(uniforms.u_highlightColor(), values, 64);
+  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
+  context.destroyAfterFrame(buffer);
+  const style = uniforms.tile_batchTexture?.() ?? context.defaultTexture;
+  const entries = [
+    { binding: 0, resource: { buffer: buffer._getBuffer() } },
+    { binding: 1, resource: style.view },
+    {
+      binding: 3,
+      resource: (state.globeDepthTexture ?? context.defaultTexture).view,
+    },
+  ];
+  if (command.shaderProgram.fragmentShaderEntryPoint === "pick") {
+    const pick = uniforms.tile_pickTexture?.() ?? context.defaultTexture;
+    entries.push({ binding: 2, resource: pick.view });
+  }
+  return [
+    context.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries,
+    }),
+  ];
+}
+
 function createShaders(primitive, context) {
   if (defined(primitive._sp)) {
     return;
   }
 
-  const batchTable = primitive._batchTable;
-
-  const vsSource = batchTable.getVertexShaderCallback(
-    false,
-    "a_batchId",
-    undefined,
-  )(Vector3DTileClampedPolylinesVS);
-  const fsSource = batchTable.getFragmentShaderCallback(
-    false,
-    undefined,
-    true,
-  )(Vector3DTileClampedPolylinesFS);
-
-  const vs = new ShaderSource({
-    defines: ["VECTOR_TILE", "CLIP_POLYLINE"],
-    sources: [PolylineCommon, vsSource],
-  });
-  const fs = new ShaderSource({
-    defines: ["VECTOR_TILE"],
-    sources: [fsSource],
-  });
-
   primitive._sp = ShaderProgram.fromCache({
-    context: context,
-    vertexShaderSource: vs,
-    fragmentShaderSource: fs,
-    attributeLocations: attributeLocations,
+    context,
+    vertexShaderSource: clampedPolylineSource,
+    fragmentShaderSource: clampedPolylineSource,
+    vertexShaderEntryPoint: "vertex",
+    fragmentShaderEntryPoint: "fragment",
+    pickFragmentEntryPoint: "pick",
+    getBindGroups: bindClampedPolyline,
+    bindingKey: "vector-tile-clamped-polyline",
   });
 }
 
 function queueCommands(primitive, frameState) {
   let command = primitive._command;
   if (!defined(primitive._command)) {
-    const uniformMap = primitive._batchTable.getUniformMapCallback()(
-      primitive._uniformMap,
-    );
+    const combineUniforms = primitive._batchTable.getUniformMapCallback();
+    const uniformMap =
+      combineUniforms?.(primitive._uniformMap) ?? primitive._uniformMap;
     command = primitive._command = new DrawCommand({
       owner: primitive,
       vertexArray: primitive._va,

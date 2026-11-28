@@ -15,10 +15,15 @@ import {
   Matrix4,
   Plane,
   RuntimeError,
-  combine,
   defined,
   destroyObject,
 } from "@cesium/core";
+import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
+import polylineJoin from "../Shaders/WebGPU/PolylineJoin.js";
+import polylineMaterial from "../Shaders/WebGPU/PolylineMaterial.js";
+import packPolylineMaterial, {
+  isPolylineMaterial,
+} from "./PolylineMaterial.js";
 import Buffer from "../Renderer/Buffer.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
 import ContextLimits from "../Renderer/ContextLimits.js";
@@ -26,17 +31,15 @@ import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import Texture from "../Renderer/Texture.js";
 import VertexArray from "../Renderer/VertexArray.js";
-import PolylineCommon from "../Shaders/PolylineCommon.js";
-import PolylineFS from "../Shaders/PolylineFS.js";
-import PolylineVS from "../Shaders/PolylineVS.js";
+import polylineShader from "../Shaders/WebGPU/PolylineCollection.js";
 import BatchTable from "./BatchTable.js";
 import BlendingState from "./BlendingState.js";
 import Material from "./Material.js";
 import Polyline from "./Polyline.js";
 import SceneMode from "./SceneMode.js";
+import createSurfaceMaterial from "./SurfaceMaterial.js";
 
 const SHOW_INDEX = Polyline.SHOW_INDEX;
 const WIDTH_INDEX = Polyline.WIDTH_INDEX;
@@ -403,6 +406,88 @@ function createBatchTable(collection, context) {
   );
 }
 
+const batchWidth = new Cartesian2();
+const batchPick = new Cartesian4();
+const batchHigh = new Cartesian3();
+const batchLow = new Cartesian4();
+const batchDistances = new Cartesian2();
+
+function updatePolylineBatch(collection, context) {
+  const table = collection._batchTable;
+  if (collection._gpuBatchBuffer !== undefined && !table._batchValuesDirty) {
+    return;
+  }
+
+  const values = new Float32Array(collection._polylines.length * 16);
+  for (const polyline of collection._polylines) {
+    const index = polyline._index;
+    const offset = index * 16;
+    table.getBatchedAttribute(index, 0, batchWidth);
+    table.getBatchedAttribute(index, 1, batchPick);
+    table.getBatchedAttribute(index, 2, batchHigh);
+    table.getBatchedAttribute(index, 3, batchLow);
+    table.getBatchedAttribute(index, 4, batchDistances);
+    values.set(
+      [batchWidth.x, batchWidth.y, batchDistances.x, batchDistances.y],
+      offset,
+    );
+    Cartesian4.divideByScalar(batchPick, 255.0, batchPick);
+    Cartesian4.pack(batchPick, values, offset + 4);
+    Cartesian3.pack(batchHigh, values, offset + 8);
+    Cartesian4.pack(batchLow, values, offset + 12);
+  }
+
+  if (collection._gpuBatchBuffer !== undefined) {
+    context.destroyAfterFrame(collection._gpuBatchBuffer);
+  }
+  collection._gpuBatchBuffer = Buffer.createStorageBuffer({
+    context,
+    typedArray: values,
+  });
+  table._batchValuesDirty = false;
+}
+
+function createPolylineBindings(pipeline, command, context, surfaceMaterial) {
+  const state = context.uniformState;
+  const collection = command.owner;
+  const material = command.uniformMap.material;
+  const values = new Float32Array(64);
+  Matrix4.pack(state.modelViewRelativeToEye, values, 0);
+  Matrix4.pack(state.projection, values, 16);
+  Cartesian3.pack(state.encodedCameraPositionMCHigh, values, 32);
+  Cartesian3.pack(state.encodedCameraPositionMCLow, values, 36);
+  values[40] = state.viewport.width;
+  values[41] = state.viewport.height;
+  values[42] = state.pixelRatio;
+  values[43] = state.frameState.morphTime;
+  values[44] = state.currentFrustum.x;
+  values[45] = state.farDepthFromNearPlusOne;
+  values[46] = state.oneOverLog2FarDepthFromNearPlusOne;
+  values[47] = state.frameState.useLogDepth ? 1 : 0;
+  values[48] =
+    state.frameState.mode === SceneMode.SCENE2D ? state.eyeHeight2D.y : -1;
+  if (surfaceMaterial === undefined) {
+    packPolylineMaterial(material, values, 49, 52);
+  }
+  Color.pack(collection._highlightColor, values, 60);
+  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
+  context.destroyAfterFrame(buffer);
+  const entries = [
+    { binding: 0, resource: { buffer: buffer._getBuffer() } },
+    {
+      binding: 1,
+      resource: { buffer: collection._gpuBatchBuffer._getBuffer() },
+    },
+  ];
+  surfaceMaterial?.bind(context, material, entries);
+  return [
+    context.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries,
+    }),
+  ];
+}
+
 const scratchUpdatePolylineEncodedCartesian = new EncodedCartesian3();
 const scratchUpdatePolylineCartesian4 = new Cartesian4();
 const scratchNearFarCartesian2 = new Cartesian2();
@@ -588,7 +673,7 @@ PolylineCollection.prototype.update = function (frameState) {
     });
   }
 
-  this._batchTable.update(frameState);
+  updatePolylineBatch(this, context);
 
   if (pass.render || pass.pick) {
     const colorList = this._colorCommands;
@@ -614,9 +699,6 @@ function createCommandLists(
 
   const vertexArrays = polylineCollection._vertexArrays;
   const debugShowBoundingVolume = polylineCollection.debugShowBoundingVolume;
-
-  const batchTable = polylineCollection._batchTable;
-  const uniformCallback = batchTable.getUniformMapCallback();
 
   const length = vertexArrays.length;
   for (let m = 0; m < length; ++m) {
@@ -656,10 +738,7 @@ function createCommandLists(
 
             ++commandIndex;
 
-            uniformMap = combine(
-              uniformCallback(currentMaterial._uniforms),
-              polylineCollection._uniformMap,
-            );
+            uniformMap = { material: currentMaterial };
 
             command.boundingVolume = BoundingSphere.clone(
               boundingSphereScratch,
@@ -673,7 +752,7 @@ function createCommandLists(
               : polylineCollection._opaqueRS;
             command.pass = translucent ? Pass.TRANSLUCENT : Pass.OPAQUE;
             command.debugShowBoundingVolume = debugShowBoundingVolume;
-            command.pickId = "v_pickColor";
+            command.pickId = "pick";
 
             command.uniformMap = uniformMap;
             command.count = count;
@@ -748,10 +827,7 @@ function createCommandLists(
 
         ++commandIndex;
 
-        uniformMap = combine(
-          uniformCallback(currentMaterial._uniforms),
-          polylineCollection._uniformMap,
-        );
+        uniformMap = { material: currentMaterial };
 
         command.boundingVolume = BoundingSphere.clone(
           boundingSphereScratch,
@@ -767,7 +843,7 @@ function createCommandLists(
           ? Pass.TRANSLUCENT
           : Pass.OPAQUE;
         command.debugShowBoundingVolume = debugShowBoundingVolume;
-        command.pickId = "v_pickColor";
+        command.pickId = "pick";
 
         command.uniformMap = uniformMap;
         command.count = count;
@@ -817,6 +893,7 @@ PolylineCollection.prototype.isDestroyed = function () {
  */
 PolylineCollection.prototype.destroy = function () {
   destroyVertexArrays(this);
+  this._gpuBatchBuffer?.destroy();
   releaseShaders(this);
   destroyPolylines(this);
   this._batchTable = this._batchTable && this._batchTable.destroy();
@@ -860,7 +937,6 @@ function createVertexArrays(collection, context, projection) {
   let indices;
 
   const batchTable = collection._batchTable;
-  const useHighlightColor = collection._useHighlightColor;
 
   //used to determine the vertexBuffer offset if the indicesArray goes over 64k.
   //if it's the same polyline while it goes over 64k, the offset needs to backtrack componentsPerAttribute * componentDatatype bytes
@@ -876,7 +952,7 @@ function createVertexArrays(collection, context, projection) {
   for (x in polylineBuckets) {
     if (polylineBuckets.hasOwnProperty(x)) {
       bucket = polylineBuckets[x];
-      bucket.updateShader(context, batchTable, useHighlightColor);
+      bucket.updateShader(context);
       totalLength += bucket.lengthOfPositions;
     }
   }
@@ -1119,7 +1195,9 @@ function createVertexArrays(collection, context, projection) {
 
         const va = new VertexArray({
           context: context,
-          attributes: attributes,
+          attributes: attributes.filter(
+            (attribute) => attribute.vertexBuffer !== undefined,
+          ),
           indexBuffer: indexBuffer,
         });
         collection._vertexArrays.push({
@@ -1326,45 +1404,67 @@ PolylineBucket.prototype.addPolyline = function (p) {
   p._bucket = this;
 };
 
-PolylineBucket.prototype.updateShader = function (
-  context,
-  batchTable,
-  useHighlightColor,
-) {
+PolylineBucket.prototype.updateShader = function (context) {
   if (defined(this.shaderProgram)) {
     return;
   }
 
-  const defines = ["DISTANCE_DISPLAY_CONDITION"];
-  if (useHighlightColor) {
-    defines.push("VECTOR_TILE");
+  const useWorld =
+    this.mode === SceneMode.SCENE3D || this.mode === SceneMode.MORPHING;
+  const useProjected = this.mode !== SceneMode.SCENE3D;
+  const declarations = [];
+  for (const [name, location] of Object.entries(attributeLocations)) {
+    const world = name.includes("3D");
+    const projected = name.includes("2D");
+    if ((world && !useWorld) || (projected && !useProjected)) {
+      continue;
+    }
+    declarations.push(
+      `@location(${location}) ${name}: ${location === 0 ? "vec4f" : "vec3f"},`,
+    );
   }
 
-  // Check for use of v_polylineAngle in material shader
-  if (
-    this.material.shaderSource.search(/in\s+float\s+v_polylineAngle;/g) !== -1
-  ) {
-    defines.push("POLYLINE_DASH");
+  function eyePosition(name) {
+    const world = `relative(input.${name}3DHigh, input.${name}3DLow)`;
+    const projected = `relative(input.${name}2DHigh.zxy, input.${name}2DLow.zxy)`;
+    if (!useProjected) {
+      return world;
+    }
+    if (!useWorld) {
+      return projected;
+    }
+    return `mix(${projected}, ${world}, uniforms.viewport.w)`;
   }
 
-  defines.push("CLIP_POLYLINE");
-
-  const fs = new ShaderSource({
-    defines: defines,
-    sources: ["in vec4 v_pickColor;\n", this.material.shaderSource, PolylineFS],
-  });
-
-  const vsSource = batchTable.getVertexShaderCallback()(PolylineVS);
-  const vs = new ShaderSource({
-    defines: defines,
-    sources: [PolylineCommon, vsSource],
-  });
+  const surfaceMaterial = isPolylineMaterial(this.material)
+    ? undefined
+    : createSurfaceMaterial(this.material, 2);
+  const materialShader = surfaceMaterial?.shader ?? polylineMaterial;
+  const sampleMaterial =
+    surfaceMaterial === undefined
+      ? `samplePolylineMaterial(input.position.xy, uv, input.angle, input.width,
+                             uniforms.viewport.xyz, uniforms.options.yzw,
+                             uniforms.color, uniforms.secondaryColor)`
+      : `${surfaceMaterial.functionName}(uv${surfaceMaterial.lighting ? ", input.positionEC" : ""})`;
+  const collectionShader = polylineShader
+    .replace("LINE_ATTRIBUTES", declarations.join("\n    "))
+    .replace("LINE_POSITION", eyePosition("position"))
+    .replace("PREVIOUS_POSITION", eyePosition("prevPosition"))
+    .replace("NEXT_POSITION", eyePosition("nextPosition"))
+    .replace("SAMPLE_POLYLINE_MATERIAL", sampleMaterial);
+  const source = `${polylineJoin}\n${materialShader}\n${collectionShader}\n${weightedTranslucency}`;
 
   this.shaderProgram = ShaderProgram.fromCache({
-    context: context,
-    vertexShaderSource: vs,
-    fragmentShaderSource: fs,
-    attributeLocations: attributeLocations,
+    context,
+    vertexShaderSource: source,
+    fragmentShaderSource: source,
+    vertexShaderEntryPoint: "vertex",
+    fragmentShaderEntryPoint: "fragment",
+    pickFragmentEntryPoint: "pick",
+    oitFragmentEntryPoint: "oit",
+    bindingKey: "polylineCollection",
+    getBindGroups: (pipeline, command, context) =>
+      createPolylineBindings(pipeline, command, context, surfaceMaterial),
   });
 };
 

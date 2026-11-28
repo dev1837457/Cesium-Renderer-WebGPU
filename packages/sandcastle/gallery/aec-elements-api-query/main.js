@@ -298,7 +298,7 @@ function clearResults() {
 
 // Click: pick element and fetch properties, or deselect on empty click
 viewer.screenSpaceEventHandler.setInputAction(async function (movement) {
-  const feature = viewer.scene.pick(movement.position);
+  const feature = await viewer.scene.pick(movement.position);
   if (
     !Cesium.defined(feature) ||
     !(feature instanceof Cesium.Cesium3DTileFeature)
@@ -326,8 +326,8 @@ viewer.screenSpaceEventHandler.setInputAction(async function (movement) {
 }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
 // Hover: preview highlight
-viewer.screenSpaceEventHandler.setInputAction(function (movement) {
-  const feature = viewer.scene.pick(movement.endPosition);
+viewer.screenSpaceEventHandler.setInputAction(async function (movement) {
+  const feature = await viewer.scene.pick(movement.endPosition);
   const elementId = Cesium.IonAssetElementService.getElementId(feature);
   if (Cesium.defined(elementId)) {
     if (elementId !== hoveredElementId) {

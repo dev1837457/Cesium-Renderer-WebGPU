@@ -3,8 +3,8 @@ import { test, expect } from "./test.js";
 test("Shows cartographic position on mouse over", async ({ cesiumPage }) => {
   await cesiumPage.goto();
 
-  await cesiumPage.page.evaluate(() => {
-    const viewer = new Cesium.Viewer("cesiumContainer", {
+  await cesiumPage.page.evaluate(async () => {
+    const viewer = await Cesium.Viewer.create("cesiumContainer", {
       selectionIndicator: false,
       infoBox: false,
     });

@@ -55,6 +55,7 @@ export async function copyEngineAssets(destination) {
     "!packages/engine/Source/**/*.js",
     "!packages/engine/Source/**/*.ts",
     "!packages/engine/Source/**/*.glsl",
+    "!packages/engine/Source/**/*.wgsl",
     "!packages/engine/Source/**/*.css",
     "!packages/engine/Source/**/*.md",
   ];

@@ -126,6 +126,7 @@ function DebugAppearance(options) {
    */
   this.translucent = options.translucent ?? false;
 
+  Appearance._setShaderOverrides(this, options);
   this._vertexShaderSource = options.vertexShaderSource ?? vs;
   this._fragmentShaderSource = options.fragmentShaderSource ?? fs;
   this._renderState = Appearance.getDefaultRenderState(
@@ -139,6 +140,10 @@ function DebugAppearance(options) {
 
   this._attributeName = attributeName;
   this._glslDatatype = glslDatatype;
+  this._perInstanceAttribute = perInstanceAttribute;
+  this._normalizedVector = ["normal", "tangent", "bitangent"].includes(
+    attributeName,
+  );
 }
 
 Object.defineProperties(DebugAppearance.prototype, {

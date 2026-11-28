@@ -726,9 +726,11 @@ function getAllPropertyIds(primitive, structuralMetadata) {
   const primitivePropertyIds = new Set();
 
   function addUsedPropertyIds(propertyContainerIds, propertyContainers) {
-    for (const id of propertyContainerIds) {
-      const propertyContainer = propertyContainers[id];
-      const classProperties = propertyContainer.class.properties;
+    for (const id of propertyContainerIds ?? []) {
+      const classProperties = propertyContainers?.[id]?.class?.properties;
+      if (!defined(classProperties)) {
+        continue;
+      }
 
       Object.keys(classProperties).forEach((propertyId) =>
         primitivePropertyIds.add(propertyId),

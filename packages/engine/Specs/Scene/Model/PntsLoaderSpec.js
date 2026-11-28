@@ -195,34 +195,14 @@ describe(
       expect(attribute.min).toBeDefined();
     }
 
-    function expectPositionQuantized(attribute) {
-      expect(attribute.name).toBe("POSITION");
-      expect(attribute.semantic).toBe(VertexAttributeSemantic.POSITION);
-      expect(attribute.componentDatatype).toBe(ComponentDatatype.FLOAT);
-      expect(attribute.type).toBe(AttributeType.VEC3);
-      expect(attribute.normalized).toBe(false);
-      expect(attribute.max).toBeDefined();
-      expect(attribute.min).toBeDefined();
-
-      const quantization = attribute.quantization;
-      expect(quantization.componentDatatype).toBe(
-        ComponentDatatype.UNSIGNED_SHORT,
-      );
-      expect(quantization.normalizationRange).toBeDefined();
-      expect(quantization.octEncoded).toBe(false);
-      expect(quantization.quantizedVolumeDimensions).toBeDefined();
-      expect(quantization.quantizedVolumeOffset).toBeDefined();
-      expect(quantization.quantizedVolumeStepSize).toBeDefined();
-      expect(quantization.type).toBe(AttributeType.VEC3);
-    }
-
     function expectColorRGB(attribute) {
       expect(attribute.name).toBe("COLOR");
       expect(attribute.semantic).toBe(VertexAttributeSemantic.COLOR);
       expect(attribute.setIndex).toBe(0);
       expect(attribute.componentDatatype).toBe(ComponentDatatype.UNSIGNED_BYTE);
-      expect(attribute.type).toBe(AttributeType.VEC3);
+      expect(attribute.type).toBe(AttributeType.VEC4);
       expect(attribute.normalized).toBe(true);
+      expect(attribute.buffer.sizeInBytes).toBe(attribute.count * 4);
     }
 
     function expectColorRGB565(attribute) {
@@ -272,29 +252,10 @@ describe(
       expect(attribute.quantization).not.toBeDefined();
     }
 
-    function expectNormalOctEncoded(attribute, componentDatatype, isDraco) {
-      expect(attribute.name).toBe("NORMAL");
-      expect(attribute.semantic).toBe(VertexAttributeSemantic.NORMAL);
-      expect(attribute.componentDatatype).toBe(ComponentDatatype.FLOAT);
-      expect(attribute.type).toBe(AttributeType.VEC3);
-      expect(attribute.normalized).toBe(false);
-
-      const quantization = attribute.quantization;
-      expect(quantization.componentDatatype).toBe(componentDatatype);
-      expect(quantization.normalizationRange).toBeDefined();
-      expect(quantization.octEncoded).toBe(true);
-      const isZXY = isDraco;
-      expect(quantization.octEncodedZXY).toBe(isZXY);
-      expect(quantization.quantizedVolumeDimensions).not.toBeDefined();
-      expect(quantization.quantizedVolumeOffset).not.toBeDefined();
-      expect(quantization.quantizedVolumeStepSize).not.toBeDefined();
-      expect(quantization.type).toBe(AttributeType.VEC2);
-    }
-
-    function expectBatchId(attribute, componentDatatype) {
+    function expectBatchId(attribute) {
       expect(attribute.name).toBe("_FEATURE_ID");
       expect(attribute.semantic).toBe(VertexAttributeSemantic.FEATURE_ID);
-      expect(attribute.componentDatatype).toBe(componentDatatype);
+      expect(attribute.componentDatatype).toBe(ComponentDatatype.UNSIGNED_INT);
       expect(attribute.type).toBe(AttributeType.SCALAR);
       expect(attribute.normalized).toBe(false);
       expect(attribute.quantization).not.toBeDefined();
@@ -408,11 +369,7 @@ describe(
         const attributes = primitive.attributes;
         expect(attributes.length).toBe(3);
         expectPosition(attributes[0]);
-        expectNormalOctEncoded(
-          attributes[1],
-          ComponentDatatype.UNSIGNED_BYTE,
-          false,
-        );
+        expectNormal(attributes[1]);
         expectColorRGB(attributes[2]);
         expectCountsToBe(attributes, 1000);
       });
@@ -427,7 +384,7 @@ describe(
         const primitive = components.nodes[0].primitives[0];
         const attributes = primitive.attributes;
         expect(attributes.length).toBe(2);
-        expectPositionQuantized(attributes[0], ComponentDatatype.UNSIGNED_BYTE);
+        expectPosition(attributes[0]);
         expectColorRGB(attributes[1]);
         expectCountsToBe(attributes, 1000);
       });
@@ -442,12 +399,8 @@ describe(
         const primitive = components.nodes[0].primitives[0];
         const attributes = primitive.attributes;
         expect(attributes.length).toBe(3);
-        expectPositionQuantized(attributes[0]);
-        expectNormalOctEncoded(
-          attributes[1],
-          ComponentDatatype.UNSIGNED_BYTE,
-          false,
-        );
+        expectPosition(attributes[0]);
+        expectNormal(attributes[1]);
         expectColorRGB(attributes[2]);
         expectCountsToBe(attributes, 1000);
       });
@@ -481,12 +434,8 @@ describe(
         const attributes = primitive.attributes;
         // 3 geometry attributes + 3 metadata attributes
         expect(attributes.length).toBe(6);
-        expectPositionQuantized(attributes[0]);
-        expectNormalOctEncoded(
-          attributes[1],
-          ComponentDatatype.UNSIGNED_BYTE,
-          true,
-        );
+        expectPosition(attributes[0]);
+        expectNormal(attributes[1]);
         expectColorRGB(attributes[2]);
         expectCountsToBe(attributes, 1000);
       });
@@ -520,7 +469,7 @@ describe(
         const attributes = primitive.attributes;
         // 3 geometry attributes + 3 metadata attributes
         expect(attributes.length).toBe(6);
-        expectPositionQuantized(attributes[0]);
+        expectPosition(attributes[0]);
         expectNormal(attributes[1]);
         expectColorRGB(attributes[2]);
         expectCountsToBe(attributes, 1000);
@@ -555,14 +504,10 @@ describe(
         const attributes = primitive.attributes;
         // 4 geometry attributes. No metadata attributes
         expect(attributes.length).toBe(4);
-        expectPositionQuantized(attributes[0]);
-        expectNormalOctEncoded(
-          attributes[1],
-          ComponentDatatype.UNSIGNED_BYTE,
-          true,
-        );
+        expectPosition(attributes[0]);
+        expectNormal(attributes[1]);
         expectColorRGB(attributes[2]);
-        expectBatchId(attributes[3], ComponentDatatype.UNSIGNED_BYTE);
+        expectBatchId(attributes[3]);
         expectCountsToBe(attributes, 1000);
       });
     });
@@ -625,7 +570,7 @@ describe(
         expectPosition(attributes[0]);
         expectNormal(attributes[1]);
         expectDefaultColor(attributes[2]);
-        expectBatchId(attributes[3], ComponentDatatype.UNSIGNED_BYTE);
+        expectBatchId(attributes[3]);
         expectCountsToBe(attributes, 1000);
       });
     });
@@ -654,7 +599,7 @@ describe(
       });
     });
 
-    it("BATCH_ID semantic uses componentType of UNSIGNED_SHORT by default", function () {
+    it("BATCH_ID semantic uses componentType of UNSIGNED_SHORT by default", async function () {
       const arrayBuffer = Cesium3DTilesTester.generatePointCloudTileBuffer({
         featureTableJson: {
           POINTS_LENGTH: 2,
@@ -664,15 +609,17 @@ describe(
         },
       });
 
-      return loadPntsArrayBuffer(arrayBuffer).then(function (loader) {
-        const components = loader.components;
-        const primitive = components.nodes[0].primitives[0];
-        const attributes = primitive.attributes;
-        expect(attributes.length).toBe(3);
-        expectPosition(attributes[0]);
-        expectDefaultColor(attributes[1]);
-        expectBatchId(attributes[2], ComponentDatatype.UNSIGNED_SHORT);
-      });
+      const loader = await loadPntsArrayBuffer(arrayBuffer);
+      const components = loader.components;
+      const primitive = components.nodes[0].primitives[0];
+      const attributes = primitive.attributes;
+      expect(attributes.length).toBe(3);
+      expectPosition(attributes[0]);
+      expectDefaultColor(attributes[1]);
+      expectBatchId(attributes[2]);
+      const featureIds = new Uint32Array(2);
+      await attributes[2].buffer.getBufferData(featureIds);
+      expect(Array.from(featureIds)).toEqual([0, 1]);
     });
 
     it("loads PointCloudWithPerPointProperties", function () {
@@ -800,14 +747,10 @@ describe(
           expect(attributes.length).toBe(6);
 
           const positionAttribute = attributes[0];
-          expectPositionQuantized(positionAttribute);
+          expectPosition(positionAttribute);
           expect(positionAttribute.typedArray).toBeDefined();
 
-          expectNormalOctEncoded(
-            attributes[1],
-            ComponentDatatype.UNSIGNED_BYTE,
-            true,
-          );
+          expectNormal(attributes[1]);
           expectColorRGB(attributes[2]);
           expectCountsToBe(attributes, 1000);
         },

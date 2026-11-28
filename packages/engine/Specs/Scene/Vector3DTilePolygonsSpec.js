@@ -27,17 +27,9 @@ import pollToPromise from "../../../../Specs/pollToPromise.js";
 describe(
   "Scene/Vector3DTilePolygons",
   function () {
-    createPolygonSpecs({});
+    createPolygonSpecs();
 
-    // Testing of this feature in WebGL is currently disabled due to test
-    // failures that started in https://github.com/CesiumGS/cesium/pull/8600.
-    // Classification does NOT work reliably in WebGL2 anyway, see
-    // https://github.com/CesiumGS/cesium/issues/8629
-    //createWebglVersionHelper(createPolygonSpecs);
-
-    function createPolygonSpecs(contextOptions) {
-      const webglMessage = contextOptions.requestWebgl1 ? "" : "WebGL 2";
-
+    function createPolygonSpecs() {
       let scene;
       let rectangle;
       let polygons;
@@ -127,7 +119,7 @@ describe(
       };
 
       beforeAll(function () {
-        scene = createScene({ contextOptions: contextOptions });
+        scene = createScene();
 
         rectangle = Rectangle.fromDegrees(-40.0, -40.0, 40.0, 40.0);
         reusableGlobePrimitive = createPrimitive(rectangle, Pass.GLOBE);
@@ -223,7 +215,7 @@ describe(
         };
       }
 
-      it(`renders a single polygon${webglMessage}`, function () {
+      it(`renders a single polygon`, function () {
         const rectangle = Rectangle.fromDegrees(-1.0, -1.0, 1.0, 1.0);
         const polygonOptions = createPolygon(rectangle);
 
@@ -249,21 +241,23 @@ describe(
             }),
           ),
         );
-        return loadPolygons(polygons).then(function () {
+        return loadPolygons(polygons).then(async function () {
           scene.camera.setView({
             destination: rectangle,
           });
 
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
 
           batchTable.setColor(0, Color.BLUE);
           polygons.updateCommands(0, Color.BLUE);
           batchTable.update(mockTileset, scene.frameState);
-          expect(scene).toRender([0, 0, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
         });
       });
 
-      it(`renders multiple polygons${webglMessage}`, function () {
+      it(`renders multiple polygons`, function () {
         const rectangle1 = Rectangle.fromDegrees(-1.0, -1.0, 1.0, 1.0);
         const rectangle2 = Rectangle.fromDegrees(1.0, -1.0, 2.0, 1.0);
         const cartographicPositions = [
@@ -302,32 +296,36 @@ describe(
             isCartographic: true,
           }),
         );
-        return loadPolygons(polygons).then(function () {
+        return loadPolygons(polygons).then(async function () {
           scene.camera.setView({
             destination: rectangle1,
           });
 
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
 
           batchTable.setColor(0, Color.BLUE);
           polygons.updateCommands(0, Color.BLUE);
           batchTable.update(mockTileset, scene.frameState);
-          expect(scene).toRender([0, 0, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
 
           scene.camera.setView({
             destination: rectangle2,
           });
 
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
 
           batchTable.setColor(1, Color.BLUE);
           polygons.updateCommands(1, Color.BLUE);
           batchTable.update(mockTileset, scene.frameState);
-          expect(scene).toRender([0, 0, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
         });
       });
 
-      it(`renders multiple polygons after re-batch${webglMessage}`, function () {
+      it(`renders multiple polygons after re-batch`, function () {
         const rectangle1 = Rectangle.fromDegrees(-1.0, -1.0, 1.0, 1.0);
         const rectangle2 = Rectangle.fromDegrees(1.0, -1.0, 2.0, 1.0);
         const cartographicPositions = [
@@ -367,32 +365,36 @@ describe(
           }),
         );
         polygons.forceRebatch = true;
-        return loadPolygons(polygons).then(function () {
+        return loadPolygons(polygons).then(async function () {
           scene.camera.setView({
             destination: rectangle1,
           });
 
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
 
           batchTable.setColor(0, Color.BLUE);
           polygons.updateCommands(0, Color.BLUE);
           batchTable.update(mockTileset, scene.frameState);
-          expect(scene).toRender([0, 0, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
 
           scene.camera.setView({
             destination: rectangle2,
           });
 
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
 
           batchTable.setColor(1, Color.BLUE);
           polygons.updateCommands(1, Color.BLUE);
           batchTable.update(mockTileset, scene.frameState);
-          expect(scene).toRender([0, 0, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
         });
       });
 
-      it(`renders multiple polygons with different minimum and maximum heights${webglMessage}`, function () {
+      it(`renders multiple polygons with different minimum and maximum heights`, function () {
         const rectangle1 = Rectangle.fromDegrees(-1.0, -1.0, 1.0, 1.0);
         const rectangle2 = Rectangle.fromDegrees(1.0, -1.0, 2.0, 1.0);
         const cartographicPositions = [
@@ -434,27 +436,29 @@ describe(
           }),
         );
         polygons.forceRebatch = true;
-        return loadPolygons(polygons).then(function () {
+        return loadPolygons(polygons).then(async function () {
           scene.camera.setView({
             destination: rectangle1,
           });
 
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
 
           batchTable.setColor(0, Color.BLUE);
           polygons.updateCommands(0, Color.BLUE);
           batchTable.update(mockTileset, scene.frameState);
-          expect(scene).toRender([0, 0, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
 
           scene.camera.setView({
             destination: rectangle2,
           });
 
-          expect(scene).toRender([255, 0, 0, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
         });
       });
 
-      it(`renders with inverted classification${webglMessage}`, function () {
+      it(`renders with inverted classification`, function () {
         const rectangle = Rectangle.fromDegrees(-1.0, -1.0, 1.0, 1.0);
         const polygonOptions = createPolygon(rectangle);
 
@@ -480,28 +484,30 @@ describe(
             }),
           ),
         );
-        return loadPolygons(polygons).then(function () {
+        return loadPolygons(polygons).then(async function () {
           scene.camera.setView({
             destination: Rectangle.fromDegrees(-2.0, -1.0, -1.0, 1.0),
           });
 
-          expect(scene).toRender([255, 0, 0, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
 
           scene.invertClassification = true;
           scene.invertClassificationColor = new Color(0.25, 0.25, 0.25, 1.0);
 
-          expect(scene).toRender([64, 0, 0, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([64, 0, 0, 255]);
 
           scene.camera.setView({
             destination: rectangle,
           });
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
 
           scene.invertClassification = false;
         });
       });
 
-      it(`renders wireframe${webglMessage}`, function () {
+      it(`renders wireframe`, function () {
         const rectangle = Rectangle.fromDegrees(-1.0, -1.0, 1.0, 1.0);
         const polygonOptions = createPolygon(rectangle);
 
@@ -528,21 +534,23 @@ describe(
           ),
         );
         polygons.debugWireframe = true;
-        return loadPolygons(polygons).then(function () {
+        return loadPolygons(polygons).then(async function () {
           scene.camera.setView({
             destination: rectangle,
           });
 
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
 
           batchTable.setColor(0, Color.BLUE);
           polygons.updateCommands(0, Color.BLUE);
           batchTable.update(mockTileset, scene.frameState);
-          expect(scene).toRender([0, 0, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
         });
       });
 
-      it(`renders based on classificationType${webglMessage}`, function () {
+      it(`renders based on classificationType`, function () {
         const rectangle = Rectangle.fromDegrees(-1.0, -1.0, 1.0, 1.0);
         const polygonOptions = createPolygon(rectangle);
 
@@ -569,7 +577,7 @@ describe(
             }),
           ),
         );
-        return loadPolygons(polygons).then(function () {
+        return loadPolygons(polygons).then(async function () {
           scene.camera.setView({
             destination: rectangle,
           });
@@ -577,33 +585,41 @@ describe(
           polygons.classificationType = ClassificationType.CESIUM_3D_TILE;
           globePrimitive.show = false;
           tilesetPrimitive.show = true;
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
           globePrimitive.show = true;
           tilesetPrimitive.show = false;
-          expect(scene).toRender([255, 0, 0, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
 
           polygons.classificationType = ClassificationType.TERRAIN;
           globePrimitive.show = false;
           tilesetPrimitive.show = true;
-          expect(scene).toRender([255, 0, 0, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
           globePrimitive.show = true;
           tilesetPrimitive.show = false;
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
 
           polygons.classificationType = ClassificationType.BOTH;
           globePrimitive.show = false;
           tilesetPrimitive.show = true;
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
           globePrimitive.show = true;
           tilesetPrimitive.show = false;
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
 
           globePrimitive.show = true;
           tilesetPrimitive.show = true;
         });
       });
 
-      it(`picks polygons${webglMessage}`, function () {
+      it(`picks polygons`, function () {
         const rectangle = Rectangle.fromDegrees(-1.0, -1.0, 1.0, 1.0);
         const polygonOptions = createPolygon(rectangle);
 
@@ -629,7 +645,7 @@ describe(
           ),
         );
         polygons.debugWireframe = true;
-        return loadPolygons(polygons).then(function () {
+        return loadPolygons(polygons).then(async function () {
           scene.camera.setView({
             destination: rectangle,
           });
@@ -644,15 +660,17 @@ describe(
 
           scene.frameState.passes.pick = true;
           batchTable.update(mockTileset, scene.frameState);
-          expect(scene).toPickAndCall(function (result) {
-            expect(result).toBe(features[0]);
-          });
+          await expectAsync(Promise.resolve(scene)).toPickAndCall(
+            function (result) {
+              expect(result).toBe(features[0]);
+            },
+          );
 
           mockTileset.getFeature = getFeature;
         });
       });
 
-      it(`isDestroyed${webglMessage}`, function () {
+      it(`isDestroyed`, function () {
         polygons = new Vector3DTilePolygons({});
         expect(polygons.isDestroyed()).toEqual(false);
         polygons.destroy();

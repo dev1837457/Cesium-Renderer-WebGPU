@@ -22,8 +22,8 @@ import Material from "./Material.js";
      * @param {boolean} [options.closed=false] When <code>true</code>, the geometry is expected to be closed so {@link MaterialAppearance#renderState} has backface culling enabled.
      * @param {MaterialAppearance.MaterialSupportType} [options.materialSupport=MaterialAppearance.MaterialSupport.TEXTURED] The type of materials that will be supported.
      * @param {Material} [options.material=Material.ColorType] The material used to determine the fragment color.
-     * @param {string} [options.vertexShaderSource] Optional GLSL vertex shader source to override the default vertex shader.
-     * @param {string} [options.fragmentShaderSource] Optional GLSL fragment shader source to override the default fragment shader.
+     * @param {string} [options.vertexShaderSource] Optional WGSL source defining <code>fn vertexMain(input: PrimitiveVertexInput) -> vec3f</code>.
+     * @param {string} [options.fragmentShaderSource] Optional WGSL source defining <code>fn fragmentMain(input: PrimitiveFragmentInput) -> vec4f</code>.
      * @param {object} [options.renderState] Optional render state to override the default render state.
      *
      * @see {@link https://github.com/CesiumGS/cesium/wiki/Fabric|Fabric}
@@ -75,6 +75,7 @@ function MaterialAppearance(options) {
    */
   this.translucent = translucent;
 
+  Appearance._setShaderOverrides(this, options);
   this._vertexShaderSource =
     options.vertexShaderSource ?? materialSupport.vertexShaderSource;
   this._fragmentShaderSource =

@@ -1,4 +1,5 @@
 import {
+  Cartesian2,
   Cartesian3,
   Cartesian4,
   Color,
@@ -41,13 +42,18 @@ import {
   VectorProvider,
   WebMapServiceImageryProvider,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUScenePixels,
+} from "../../../../Specs/webgpu.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 
 describe(
   "Scene/GlobeSurfaceTileProvider",
   function () {
     let scene;
+    const background = new Uint8Array([0, 0, 0, 255]);
 
     function forEachRenderedTile(
       quadtreePrimitive,
@@ -97,13 +103,13 @@ describe(
       });
     }
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
       scene.frameState.scene3DOnly = false;
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     beforeEach(function () {
@@ -398,7 +404,7 @@ describe(
     );
 
     it("renders in 2D geographic", async function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       const provider = await SingleTileImageryProvider.fromUrl(
         "Data/Images/Red16x16.png",
@@ -411,11 +417,11 @@ describe(
       );
 
       await updateUntilDone(scene.globe);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
     it("renders in 2D web mercator", async function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       const provider = await SingleTileImageryProvider.fromUrl(
         "Data/Images/Red16x16.png",
@@ -428,11 +434,11 @@ describe(
       );
 
       await updateUntilDone(scene.globe);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
     it("renders in Columbus View geographic", async function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       const provider = await SingleTileImageryProvider.fromUrl(
         "Data/Images/Red16x16.png",
@@ -445,11 +451,11 @@ describe(
       );
 
       await updateUntilDone(scene.globe);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
     it("renders in Columbus View web mercator", async function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       const provider = await SingleTileImageryProvider.fromUrl(
         "Data/Images/Red16x16.png",
@@ -462,11 +468,11 @@ describe(
       );
 
       await updateUntilDone(scene.globe);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
     it("renders in 3D", async function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       const provider = await SingleTileImageryProvider.fromUrl(
         "Data/Images/Red16x16.png",
@@ -479,11 +485,11 @@ describe(
       );
 
       await updateUntilDone(scene.globe);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
     it("renders in 3D (2)", async function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       const provider = await SingleTileImageryProvider.fromUrl(
         "Data/Images/Red16x16.png",
@@ -496,13 +502,15 @@ describe(
       );
 
       await updateUntilDone(scene.globe);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
     it("renders imagery layers according to show property", async function () {
       await updateUntilDone(scene.globe);
       let renderedRed;
-      expect(scene).toRenderAndCall((rgba) => (renderedRed = rgba[0]));
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        (rgba) => (renderedRed = rgba[0]),
+      );
 
       const provider = await SingleTileImageryProvider.fromUrl(
         "Data/Images/Red16x16.png",
@@ -510,14 +518,14 @@ describe(
       const layer = scene.imageryLayers.addImageryProvider(provider);
 
       await updateUntilDone(scene.globe);
-      expect(scene).toRenderAndCall((rgba) =>
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall((rgba) =>
         expect(rgba[0]).toBeGreaterThan(renderedRed),
       );
 
       layer.show = false;
 
       await updateUntilDone(scene.globe);
-      expect(scene).toRenderAndCall((rgba) =>
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall((rgba) =>
         expect(rgba[0]).toEqual(renderedRed),
       );
     });
@@ -553,7 +561,7 @@ describe(
 
     describe("fog", function () {
       it("culls tiles in full fog", async function () {
-        expect(scene).toRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
         const provider = await SingleTileImageryProvider.fromUrl(
           "Data/Images/Red16x16.png",
         );
@@ -567,19 +575,19 @@ describe(
         scene.camera.lookUp(1.2); // Horizon-view
 
         await updateUntilDone(scene.globe);
-        expect(scene).notToRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
 
         scene.fog.enabled = true;
         scene.fog.density = 1.0;
         scene.fog.screenSpaceErrorFactor = 0.0;
 
-        expect(scene).toRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
         scene.fog = oldFog;
       });
 
       it("culls tiles but does not render fog visuals when renderable is false", async function () {
-        expect(scene).toRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
         const provider = await SingleTileImageryProvider.fromUrl(
           "Data/Images/Red16x16.png",
         );
@@ -593,27 +601,29 @@ describe(
         scene.camera.lookUp(1.2); // Horizon-view
 
         await updateUntilDone(scene.globe);
-        expect(scene).notToRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
 
         scene.fog.enabled = true;
         scene.fog.density = 0.001;
         scene.fog.screenSpaceErrorFactor = 0.0;
 
         let result;
-        expect(scene).toRenderAndCall(function (rgba) {
-          result = rgba;
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            result = rgba;
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+          },
+        );
 
         scene.fog.renderable = false;
-        expect(scene).notToRender(result);
-        expect(scene).notToRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(scene)).notToRender(result);
+        await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
 
         scene.fog = oldFog;
       });
 
       it("culls tiles because of increased SSE", async function () {
-        expect(scene).toRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
         const provider = await SingleTileImageryProvider.fromUrl(
           "Data/Images/Red16x16.png",
         );
@@ -627,27 +637,29 @@ describe(
         scene.camera.lookUp(1.2); // Horizon-view
 
         await updateUntilDone(scene.globe);
-        expect(scene).notToRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
 
         scene.fog.enabled = true;
         scene.fog.density = 0.001;
         scene.fog.screenSpaceErrorFactor = 0.0;
         let result;
-        expect(scene).toRenderAndCall(function (rgba) {
-          result = rgba;
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            result = rgba;
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+          },
+        );
 
         scene.fog.screenSpaceErrorFactor = 10000.0;
 
-        expect(scene).notToRender(result);
+        await expectAsync(Promise.resolve(scene)).notToRender(result);
 
         scene.fog = oldFog;
       });
     });
 
-    it("can change baseColor", function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+    it("can change baseColor", async function () {
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
       scene.globe.baseColor = Color.RED;
       scene.fog.enabled = false;
       switchViewMode(
@@ -655,8 +667,8 @@ describe(
         new GeographicProjection(Ellipsoid.WGS84),
       );
 
-      return updateUntilDone(scene.globe).then(function () {
-        expect(scene).toRender([255, 0, 0, 255]);
+      return updateUntilDone(scene.globe).then(async function () {
+        await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
       });
     });
 
@@ -671,7 +683,7 @@ describe(
       );
 
       await updateUntilDone(scene.globe);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
 
       switchViewMode(
         SceneMode.COLUMBUS_VIEW,
@@ -679,11 +691,11 @@ describe(
       );
 
       await updateUntilDone(scene.globe);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
-    it("renders even if imagery root tiles fail to load", function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+    it("renders even if imagery root tiles fail to load", async function () {
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       const providerWithInvalidRootTiles = new WebMapServiceImageryProvider({
         url: "/invalid",
@@ -696,13 +708,13 @@ describe(
         new GeographicProjection(Ellipsoid.WGS84),
       );
 
-      return updateUntilDone(scene.globe).then(function () {
-        expect(scene).notToRender([0, 0, 0, 255]);
+      return updateUntilDone(scene.globe).then(async function () {
+        await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
       });
     });
 
     it("passes layer adjustment values as uniforms", async function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       const provider = await SingleTileImageryProvider.fromUrl(
         "Data/Images/Red16x16.png",
@@ -725,7 +737,7 @@ describe(
       );
 
       await updateUntilDone(scene.globe);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
 
       let tileCommandCount = 0;
       const commandList = scene.frameState.commandList;
@@ -755,7 +767,7 @@ describe(
     });
 
     it("renders imagery cutout", async function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       const provider = await SingleTileImageryProvider.fromUrl(
         "Data/Images/Red16x16.png",
@@ -770,21 +782,25 @@ describe(
 
       let baseColor;
       await updateUntilDone(scene.globe);
-      expect(scene).toRenderAndCall(function (rgba) {
-        baseColor = rgba;
-        expect(rgba).not.toEqual([0, 0, 0, 255]);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          baseColor = rgba;
+          expect(rgba).not.toEqual([0, 0, 0, 255]);
+        },
+      );
       layer.cutoutRectangle = undefined;
 
       await updateUntilDone(scene.globe);
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba).not.toEqual(baseColor);
-        expect(rgba).not.toEqual([0, 0, 0, 255]);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba).not.toEqual(baseColor);
+          expect(rgba).not.toEqual([0, 0, 0, 255]);
+        },
+      );
     });
 
     it("renders imagery with color-to-alpha", async function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       const provider = await SingleTileImageryProvider.fromUrl(
         "Data/Images/Red16x16.png",
@@ -798,12 +814,14 @@ describe(
 
       let layerColor;
       await updateUntilDone(scene.globe);
-      expect(scene).toRenderAndCall(function (rgba) {
-        layerColor = rgba;
-        // Expect the layer color to be mostly red
-        expect(layerColor[0]).toBeGreaterThan(layerColor[1]);
-        expect(layerColor[0]).toBeGreaterThan(layerColor[2]);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          layerColor = rgba;
+          // Expect the layer color to be mostly red
+          expect(layerColor[0]).toBeGreaterThan(layerColor[1]);
+          expect(layerColor[0]).toBeGreaterThan(layerColor[2]);
+        },
+      );
 
       layer.colorToAlpha = new Color(1.0, 0.0, 0.0);
       layer.colorToAlphaThreshold = 0.1;
@@ -824,9 +842,11 @@ describe(
         ]);
       }
 
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba).not.toEqual(layerColor);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba).not.toEqual(layerColor);
+        },
+      );
     });
 
     it("skips layer with uniform alpha value of zero", async function () {
@@ -843,7 +863,7 @@ describe(
       );
 
       await updateUntilDone(scene.globe);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
 
       let tileCommandCount = 0;
       const commandList = scene.frameState.commandList;
@@ -878,7 +898,7 @@ describe(
       );
 
       await updateUntilDone(scene.globe);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
 
       const renderStateWithAlphaBlending = RenderState.fromCache({
         blending: BlendingState.ALPHA_BLEND,
@@ -961,7 +981,7 @@ describe(
       );
 
       await updateUntilDone(scene.globe);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(await readWebGPUScenePixels(scene)).not.toEqual(background);
 
       let vectorTileCount = 0;
       const commandsByTile = new Map();
@@ -989,8 +1009,9 @@ describe(
         expect(commands.length).toBeGreaterThan(1);
         commands.forEach((command, i) => {
           const isFinalPass = i === commands.length - 1;
-          const defines = command.shaderProgram.fragmentShaderSource.defines;
-          expect(defines.includes("HAS_VECTOR_LAYER")).toBe(isFinalPass);
+          expect(command.shaderProgram.getPickProgram() !== undefined).toBe(
+            isFinalPass,
+          );
           expect(defined(command.pickId)).toBe(isFinalPass);
         });
       }
@@ -1005,6 +1026,7 @@ describe(
 
       const polygons = new BufferPolygonCollection({
         heightReference: HeightReference.CLAMP_TO_TERRAIN,
+        allowPicking: true,
       });
       polygons.add(
         {
@@ -1027,10 +1049,8 @@ describe(
       );
       await updateUntilDone(scene.globe);
 
-      let singlePassColor;
-      expect(scene).toRenderAndCall((rgba) => {
-        singlePassColor = Array.from(rgba);
-      });
+      const singlePassColor = await readWebGPUScenePixels(scene);
+      expect(singlePassColor[2]).toBeGreaterThan(0);
 
       // Fully transparent layers force extra imagery passes without adding color.
       const canvas = document.createElement("canvas");
@@ -1043,11 +1063,17 @@ describe(
       }
       await updateUntilDone(scene.globe);
 
-      expect(scene).toRenderAndCall((rgba) => {
-        for (let i = 0; i < 4; i++) {
-          expect(Math.abs(rgba[i] - singlePassColor[i])).toBeLessThanOrEqual(3);
-        }
-      });
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        singlePassColor,
+        3,
+      );
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toEqual(
+        jasmine.objectContaining({
+          collection: polygons,
+          index: 0,
+        }),
+      );
 
       const passCounts = new Map();
       for (const command of scene.frameState.commandList) {
@@ -1198,54 +1224,58 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("clipping planes selectively disable rendering globe surface", function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+    it("clipping planes selectively disable rendering globe surface", async function () {
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       switchViewMode(
         SceneMode.SCENE3D,
         new GeographicProjection(Ellipsoid.WGS84),
       );
 
-      return updateUntilDone(scene.globe).then(function () {
-        expect(scene).notToRender([0, 0, 0, 255]);
+      return updateUntilDone(scene.globe).then(async function () {
+        await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
 
         let result;
-        expect(scene).toRenderAndCall(function (rgba) {
-          result = rgba;
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            result = rgba;
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+          },
+        );
 
         const clipPlane = new ClippingPlane(Cartesian3.UNIT_Z, -10000.0);
         scene.globe.clippingPlanes = new ClippingPlaneCollection({
           planes: [clipPlane],
         });
 
-        expect(scene).notToRender(result);
+        await expectAsync(Promise.resolve(scene)).notToRender(result);
 
         clipPlane.distance = 0.0;
 
-        expect(scene).toRender(result);
+        await expectAsync(Promise.resolve(scene)).toRender(result);
 
         scene.globe.clippingPlanes = undefined;
       });
     });
 
-    it("renders with clipping planes edge styling on globe surface", function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+    it("renders with clipping planes edge styling on globe surface", async function () {
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       switchViewMode(
         SceneMode.SCENE3D,
         new GeographicProjection(Ellipsoid.WGS84),
       );
 
-      return updateUntilDone(scene.globe).then(function () {
-        expect(scene).notToRender([0, 0, 0, 255]);
+      return updateUntilDone(scene.globe).then(async function () {
+        await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
 
         let result;
-        expect(scene).toRenderAndCall(function (rgba) {
-          result = rgba;
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            result = rgba;
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+          },
+        );
 
         const clipPlane = new ClippingPlane(Cartesian3.UNIT_Z, -1000.0);
         scene.globe.clippingPlanes = new ClippingPlaneCollection({
@@ -1254,32 +1284,34 @@ describe(
           edgeColor: Color.RED,
         });
 
-        expect(scene).notToRender(result);
+        await expectAsync(Promise.resolve(scene)).notToRender(result);
 
         clipPlane.distance = 0.0;
 
-        expect(scene).toRender([255, 0, 0, 255]);
+        await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
 
         scene.globe.clippingPlanes = undefined;
       });
     });
 
-    it("renders with multiple clipping planes clipping regions according to the value of unionClippingPlane", function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+    it("renders with multiple clipping planes clipping regions according to the value of unionClippingPlane", async function () {
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       switchViewMode(
         SceneMode.SCENE3D,
         new GeographicProjection(Ellipsoid.WGS84),
       );
 
-      return updateUntilDone(scene.globe).then(function () {
-        expect(scene).notToRender([0, 0, 0, 255]);
+      return updateUntilDone(scene.globe).then(async function () {
+        await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
 
         let result;
-        expect(scene).toRenderAndCall(function (rgba) {
-          result = rgba;
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            result = rgba;
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+          },
+        );
 
         scene.globe.clippingPlanes = new ClippingPlaneCollection({
           planes: [
@@ -1289,11 +1321,11 @@ describe(
           unionClippingRegions: true,
         });
 
-        expect(scene).notToRender(result);
+        await expectAsync(Promise.resolve(scene)).notToRender(result);
 
         scene.globe.clippingPlanes.unionClippingRegions = false;
 
-        expect(scene).toRender(result);
+        await expectAsync(Promise.resolve(scene)).toRender(result);
 
         scene.globe.clippingPlanes = undefined;
       });
@@ -1410,11 +1442,7 @@ describe(
       });
 
       it("selectively disable rendering globe surface", async function () {
-        if (!scene.context.webgl2) {
-          return;
-        }
-
-        expect(scene).toRender([0, 0, 0, 255]);
+        expect(await readWebGPUScenePixels(scene)).toEqual(background);
 
         switchViewMode(
           SceneMode.SCENE3D,
@@ -1422,33 +1450,24 @@ describe(
         );
 
         await updateUntilDone(scene.globe);
-        expect(scene).notToRender([0, 0, 0, 255]);
-
-        let result;
-        expect(scene).toRenderAndCall(function (rgba) {
-          result = rgba;
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-        });
+        const result = await readWebGPUScenePixels(scene);
+        expect(result).not.toEqual(background);
 
         scene.globe.clippingPolygons = new ClippingPolygonCollection({
           polygons: [polygon],
         });
 
-        expect(scene).toRender(result);
+        expect(await readWebGPUScenePixels(scene)).toEqual(result);
 
         scene.globe.clippingPolygons.inverse = true;
 
-        expect(scene).not.toRender(result);
+        expect(await readWebGPUScenePixels(scene)).not.toEqual(result);
 
         scene.globe.clippingPolygons = undefined;
       });
 
       it("renders with multiple clipping regions", async function () {
-        if (!scene.context.webgl2) {
-          return;
-        }
-
-        expect(scene).toRender([0, 0, 0, 255]);
+        expect(await readWebGPUScenePixels(scene)).toEqual(background);
 
         switchViewMode(
           SceneMode.SCENE3D,
@@ -1456,13 +1475,8 @@ describe(
         );
 
         await updateUntilDone(scene.globe);
-        expect(scene).notToRender([0, 0, 0, 255]);
-
-        let result;
-        expect(scene).toRenderAndCall(function (rgba) {
-          result = rgba;
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-        });
+        const result = await readWebGPUScenePixels(scene);
+        expect(result).not.toEqual(background);
 
         const positionsB = Cartesian3.fromDegreesArray([
           153.033834435422932, -27.569622925766826, 153.033836082527984,
@@ -1474,20 +1488,16 @@ describe(
           polygons: [polygon, new ClippingPolygon({ positions: positionsB })],
         });
 
-        expect(scene).toRender(result);
+        expect(await readWebGPUScenePixels(scene)).toEqual(result);
 
         scene.globe.clippingPolygons.inverse = true;
 
-        expect(scene).not.toRender(result);
+        expect(await readWebGPUScenePixels(scene)).not.toEqual(result);
 
         scene.globe.clippingPolygons = undefined;
       });
 
       it("Clips tiles when completely inside clipping region", async function () {
-        if (!scene.context.webgl2) {
-          return;
-        }
-
         const globe = scene.globe;
         scene.globe.clippingPolygons = new ClippingPolygonCollection({
           polygons: [polygon],
@@ -1506,10 +1516,6 @@ describe(
       });
 
       it("Clips tiles that intersect a clipping region", async function () {
-        if (!scene.context.webgl2) {
-          return;
-        }
-
         const globe = scene.globe;
         scene.globe.clippingPolygons = new ClippingPolygonCollection({
           polygons: [polygon],
@@ -1527,10 +1533,6 @@ describe(
       });
 
       it("Doesn't clip tiles when completely outside clipping region", async function () {
-        if (!scene.context.webgl2) {
-          return;
-        }
-
         const globe = scene.globe;
         scene.globe.clippingPolygons = new ClippingPolygonCollection({
           polygons: [polygon],
@@ -1578,34 +1580,36 @@ describe(
       });
     });
 
-    it("cartographicLimitRectangle selectively enables rendering globe surface", function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+    it("cartographicLimitRectangle selectively enables rendering globe surface", async function () {
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
       switchViewMode(
         SceneMode.COLUMBUS_VIEW,
         new GeographicProjection(Ellipsoid.WGS84),
       );
       let result;
       return updateUntilDone(scene.globe)
-        .then(function () {
-          expect(scene).notToRender([0, 0, 0, 255]);
-          expect(scene).toRenderAndCall(function (rgba) {
-            result = rgba;
-            expect(rgba).not.toEqual([0, 0, 0, 255]);
-          });
+        .then(async function () {
+          await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
+          await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+            function (rgba) {
+              result = rgba;
+              expect(rgba).not.toEqual([0, 0, 0, 255]);
+            },
+          );
           scene.globe.cartographicLimitRectangle = Rectangle.fromDegrees(
             -2,
             -2,
             -1,
             -1,
           );
-          expect(scene).notToRender(result);
+          await expectAsync(Promise.resolve(scene)).notToRender(result);
           scene.camera.setView({
             destination: scene.globe.cartographicLimitRectangle,
           });
           return updateUntilDone(scene.globe);
         })
-        .then(function () {
-          expect(scene).toRender(result);
+        .then(async function () {
+          await expectAsync(Promise.resolve(scene)).toRender(result);
         });
     });
 

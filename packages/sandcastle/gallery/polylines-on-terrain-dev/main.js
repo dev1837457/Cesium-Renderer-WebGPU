@@ -68,8 +68,8 @@ scene.groundPrimitives.add(
 );
 
 const leftHandler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-leftHandler.setInputAction(function (movement) {
-  const pickedObject = viewer.scene.pick(movement.position);
+leftHandler.setInputAction(async function (movement) {
+  const pickedObject = await viewer.scene.pick(movement.position);
   if (Cesium.defined(pickedObject)) {
     console.log(pickedObject.id);
     // If picked the ground primitive, don't do anything

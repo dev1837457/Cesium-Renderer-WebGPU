@@ -4,24 +4,43 @@ import {
   Tonemapper,
 } from "../../index.js";
 
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUScenePixels,
+} from "../../../../Specs/webgpu.js";
 import ViewportPrimitive from "../../../../Specs/ViewportPrimitive.js";
+
+function constantColorShader(color) {
+  return `@fragment fn main() -> @location(0) vec4f { return ${color}; }`;
+}
+
+const channelShader = `
+  @group(0) @binding(0) var colorTexture: texture_2d<f32>;
+  @fragment fn main(@builtin(position) position: vec4f) -> @location(0) vec4f {
+    let color = textureLoad(colorTexture, vec2i(position.xy), 0);
+    return vec4f(color.r, 0.0, 1.0, 1.0);
+  }
+`;
 
 describe(
   "Scene/PostProcessStageCollection",
   function () {
     let scene;
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
       scene.postProcessStages.fxaa.enabled = false;
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     afterEach(function () {
+      if (scene === undefined) {
+        return;
+      }
       scene.postProcessStages.removeAll();
       scene.postProcessStages.fxaa.enabled = false;
       scene.postProcessStages.bloom.enabled = false;
@@ -40,41 +59,40 @@ describe(
       expect(stages.outputTexture).not.toBeDefined();
     });
 
-    it("adds stages", function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+    it("adds stages", async function () {
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "void main() { out_FragColor = vec4(1.0, 1.0, 0.0, 1.0); }",
+          fragmentShader: constantColorShader("vec4f(1.0, 1.0, 0.0, 1.0)"),
         }),
       );
       expect(scene.postProcessStages.length).toEqual(1);
 
       scene.renderForSpecs();
-      expect(scene).toRender([255, 255, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 255, 0, 255],
+      );
 
       scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "uniform sampler2D colorTexture;\n" +
-            "in vec2 v_textureCoordinates;\n" +
-            "void main() {\n" +
-            "    vec4 color = texture(colorTexture, v_textureCoordinates);\n" +
-            "    out_FragColor = vec4(color.r, 0.0, 1.0, 1.0);\n" +
-            "}",
+          fragmentShader: channelShader,
+          textureBindings: ["colorTexture"],
         }),
       );
       expect(scene.postProcessStages.length).toEqual(2);
 
       scene.renderForSpecs();
-      expect(scene).toRender([255, 0, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 0, 255, 255],
+      );
     });
 
     it("throws when adding the same stage", function () {
       const stage = new PostProcessStage({
-        fragmentShader:
-          "void main() { out_FragColor = vec4(1.0, 1.0, 0.0, 1.0); }",
+        fragmentShader: constantColorShader("vec4f(1.0, 1.0, 0.0, 1.0)"),
       });
       expect(function () {
         scene.postProcessStages.add(stage);
@@ -82,45 +100,44 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("removes a single stage", function () {
+    it("removes a single stage", async function () {
       const stage1 = scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "void main() { out_FragColor = vec4(1.0, 1.0, 0.0, 1.0); }",
+          fragmentShader: constantColorShader("vec4f(1.0, 1.0, 0.0, 1.0)"),
         }),
       );
       scene.renderForSpecs();
-      expect(scene).toRender([255, 255, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 255, 0, 255],
+      );
 
       scene.postProcessStages.remove(stage1);
       scene.renderForSpecs();
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("removes stages", function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+    it("removes stages", async function () {
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       const stage1 = scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "void main() { out_FragColor = vec4(1.0, 1.0, 0.0, 1.0); }",
+          fragmentShader: constantColorShader("vec4f(1.0, 1.0, 0.0, 1.0)"),
         }),
       );
       const stage2 = scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "uniform sampler2D colorTexture;\n" +
-            "in vec2 v_textureCoordinates;\n" +
-            "void main() {\n" +
-            "    vec4 color = texture(colorTexture, v_textureCoordinates);\n" +
-            "    out_FragColor = vec4(color.r, 0.0, 1.0, 1.0);\n" +
-            "}",
+          fragmentShader: channelShader,
+          textureBindings: ["colorTexture"],
         }),
       );
       expect(scene.postProcessStages.length).toEqual(2);
 
       scene.renderForSpecs();
-      expect(scene).toRender([255, 0, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 0, 255, 255],
+      );
 
       scene.postProcessStages.remove(stage1);
       expect(scene.postProcessStages.length).toEqual(1);
@@ -129,7 +146,7 @@ describe(
       expect(stage1.isDestroyed()).toEqual(true);
 
       scene.renderForSpecs();
-      expect(scene).toRender([0, 0, 255, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 255, 255]);
 
       scene.postProcessStages.remove(stage2);
       expect(scene.postProcessStages.length).toEqual(0);
@@ -137,7 +154,7 @@ describe(
       expect(stage2.isDestroyed()).toEqual(true);
 
       scene.renderForSpecs();
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       expect(scene.postProcessStages.remove(stage1)).toEqual(false);
     });
@@ -145,19 +162,13 @@ describe(
     it("gets stages at index", function () {
       const stage1 = scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "void main() { out_FragColor = vec4(1.0, 1.0, 0.0, 1.0); }",
+          fragmentShader: constantColorShader("vec4f(1.0, 1.0, 0.0, 1.0)"),
         }),
       );
       const stage2 = scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "uniform sampler2D colorTexture;\n" +
-            "in vec2 v_textureCoordinates;\n" +
-            "void main() {\n" +
-            "    vec4 color = texture(colorTexture, v_textureCoordinates);\n" +
-            "    out_FragColor = vec4(color.r, 0.0, 1.0, 1.0);\n" +
-            "}",
+          fragmentShader: channelShader,
+          textureBindings: ["colorTexture"],
         }),
       );
       expect(scene.postProcessStages.length).toEqual(2);
@@ -175,8 +186,7 @@ describe(
 
       scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "void main() { out_FragColor = vec4(1.0, 1.0, 0.0, 1.0); }",
+          fragmentShader: constantColorShader("vec4f(1.0, 1.0, 0.0, 1.0)"),
         }),
       );
       expect(function () {
@@ -187,30 +197,27 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("removes all", function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+    it("removes all", async function () {
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       const stage1 = scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "void main() { out_FragColor = vec4(1.0, 1.0, 0.0, 1.0); }",
+          fragmentShader: constantColorShader("vec4f(1.0, 1.0, 0.0, 1.0)"),
         }),
       );
       const stage2 = scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "uniform sampler2D colorTexture;\n" +
-            "in vec2 v_textureCoordinates;\n" +
-            "void main() {\n" +
-            "    vec4 color = texture(colorTexture, v_textureCoordinates);\n" +
-            "    out_FragColor = vec4(color.r, 0.0, 1.0, 1.0);\n" +
-            "}",
+          fragmentShader: channelShader,
+          textureBindings: ["colorTexture"],
         }),
       );
       expect(scene.postProcessStages.length).toEqual(2);
 
       scene.renderForSpecs();
-      expect(scene).toRender([255, 0, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 0, 255, 255],
+      );
 
       scene.postProcessStages.removeAll();
       expect(scene.postProcessStages.length).toEqual(0);
@@ -220,7 +227,7 @@ describe(
       expect(stage2.isDestroyed()).toEqual(true);
 
       scene.renderForSpecs();
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       expect(scene.postProcessStages.remove(stage1)).toEqual(false);
     });
@@ -228,19 +235,13 @@ describe(
     it("gets by stage name", function () {
       const stage1 = scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "void main() { out_FragColor = vec4(1.0, 1.0, 0.0, 1.0); }",
+          fragmentShader: constantColorShader("vec4f(1.0, 1.0, 0.0, 1.0)"),
         }),
       );
       const stage2 = scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "uniform sampler2D colorTexture;\n" +
-            "in vec2 v_textureCoordinates;\n" +
-            "void main() {\n" +
-            "    vec4 color = texture(colorTexture, v_textureCoordinates);\n" +
-            "    out_FragColor = vec4(color.r, 0.0, 1.0, 1.0);\n" +
-            "}",
+          fragmentShader: channelShader,
+          textureBindings: ["colorTexture"],
         }),
       );
 
@@ -258,19 +259,13 @@ describe(
     it("gets the output texture by stage name", function () {
       const stage1 = scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "void main() { out_FragColor = vec4(1.0, 1.0, 0.0, 1.0); }",
+          fragmentShader: constantColorShader("vec4f(1.0, 1.0, 0.0, 1.0)"),
         }),
       );
       const stage2 = scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "uniform sampler2D colorTexture;\n" +
-            "in vec2 v_textureCoordinates;\n" +
-            "void main() {\n" +
-            "    vec4 color = texture(colorTexture, v_textureCoordinates);\n" +
-            "    out_FragColor = vec4(color.r, 0.0, 1.0, 1.0);\n" +
-            "}",
+          fragmentShader: channelShader,
+          textureBindings: ["colorTexture"],
         }),
       );
       scene.postProcessStages.fxaa.enabled = true;
@@ -300,89 +295,100 @@ describe(
       ).not.toBeDefined();
     });
 
-    it("shows correct output when single stage is enabled then disabled", function () {
+    it("shows correct output when single stage is enabled then disabled", async function () {
       const stage = scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "void main() { out_FragColor = vec4(1.0, 0.0, 1.0, 1.0); }",
+          fragmentShader: constantColorShader("vec4f(1.0, 0.0, 1.0, 1.0)"),
         }),
       );
       scene.renderForSpecs();
-      expect(scene).toRender([255, 0, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 0, 255, 255],
+      );
 
       stage.enabled = false;
 
       scene.renderForSpecs();
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("shows correct output when single stage is disabled then enabled", function () {
+    it("shows correct output when single stage is disabled then enabled", async function () {
       const stage = scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "void main() { out_FragColor = vec4(1.0, 0.0, 1.0, 1.0); }",
+          fragmentShader: constantColorShader("vec4f(1.0, 0.0, 1.0, 1.0)"),
         }),
       );
       stage.enabled = false;
 
       scene.renderForSpecs();
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       stage.enabled = true;
 
       scene.renderForSpecs();
-      expect(scene).toRender([255, 0, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 0, 255, 255],
+      );
     });
 
-    it("shows correct output when additional stage is enabled then disabled", function () {
+    it("shows correct output when additional stage is enabled then disabled", async function () {
       scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "void main() { out_FragColor = vec4(1.0, 0.0, 1.0, 1.0); }",
+          fragmentShader: constantColorShader("vec4f(1.0, 0.0, 1.0, 1.0)"),
         }),
       );
       const stage = scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "void main() { out_FragColor = vec4(0.0, 1.0, 1.0, 1.0); }",
+          fragmentShader: constantColorShader("vec4f(0.0, 1.0, 1.0, 1.0)"),
         }),
       );
 
       scene.renderForSpecs();
-      expect(scene).toRender([0, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [0, 255, 255, 255],
+      );
 
       stage.enabled = false;
 
       scene.renderForSpecs();
-      expect(scene).toRender([255, 0, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 0, 255, 255],
+      );
     });
 
-    it("shows correct output when additional stage is disabled then enabled", function () {
+    it("shows correct output when additional stage is disabled then enabled", async function () {
       scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "void main() { out_FragColor = vec4(1.0, 0.0, 1.0, 1.0); }",
+          fragmentShader: constantColorShader("vec4f(1.0, 0.0, 1.0, 1.0)"),
         }),
       );
       const stage = scene.postProcessStages.add(
         new PostProcessStage({
-          fragmentShader:
-            "void main() { out_FragColor = vec4(0.0, 1.0, 1.0, 1.0); }",
+          fragmentShader: constantColorShader("vec4f(0.0, 1.0, 1.0, 1.0)"),
         }),
       );
       stage.enabled = false;
 
       scene.renderForSpecs();
-      expect(scene).toRender([255, 0, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 0, 255, 255],
+      );
 
       stage.enabled = true;
 
       scene.renderForSpecs();
-      expect(scene).toRender([0, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [0, 255, 255, 255],
+      );
     });
 
     describe("HDR tonemapping", () => {
-      const black = [0, 0, 0, 255];
       const grey = [0.5, 0.5, 0.5, 1.0];
       const white = [4.0, 4.0, 4.0, 1.0];
       const red = [4.0, 0.0, 0.0, 1.0];
@@ -394,119 +400,99 @@ describe(
        * @param {number[]} inputFragColor rgba in float values to use in fragment shader
        * @param {number[]} expectedColor rgba in rgb 0-255 to use for expected rendered colors
        */
-      function validateTonemapper(tonemapper, inputFragColor, expectedColor) {
-        if (!scene.highDynamicRangeSupported) {
-          return;
-        }
-
+      async function validateTonemapper(
+        tonemapper,
+        inputFragColor,
+        expectedColor,
+      ) {
+        expect(scene.highDynamicRangeSupported).toBeTrue();
         scene.postProcessStages.tonemapper = tonemapper;
 
-        const inputColorRgb = inputFragColor.map((n) =>
-          Math.floor(Math.min(Math.max(n * 255, 0), 255)),
+        const expectedSdr = inputFragColor.map((value) =>
+          Math.floor(Math.min(Math.max(value * 255, 0), 255)),
         );
-        const fs =
-          "void main() { \n" +
-          `    out_FragColor = vec4(${inputFragColor.join(", ")}); \n` +
-          "} \n";
-        scene.primitives.add(new ViewportPrimitive(fs));
+        const components = inputFragColor.map((value) => value.toFixed(3));
+        const fragment = `
+          @fragment fn main() -> @location(0) vec4f {
+            return vec4f(${components.join(", ")});
+          }`;
+        scene.primitives.add(new ViewportPrimitive(fragment));
 
-        // validate we start by rendering the expected color
-        expect(scene)
-          .withContext(`without HDR`)
-          .toRenderAndCall((rgba) => {
-            expect(rgba[0])
-              .withContext("r")
-              .toEqualEpsilon(inputColorRgb[0], 1);
-            expect(rgba[1])
-              .withContext("g")
-              .toEqualEpsilon(inputColorRgb[1], 1);
-            expect(rgba[2])
-              .withContext("b")
-              .toEqualEpsilon(inputColorRgb[2], 1);
-            expect(rgba[3]).withContext("a").toEqual(inputColorRgb[3]);
-          });
-        // toggle HDR on
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), expectedSdr, 1);
         scene.highDynamicRange = true;
-        // validate we render a DIFFERENT color, not black, and that it matches the expected color
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual(black);
-          expect(rgba).withContext(`with HDR`).not.toEqual(inputColorRgb);
-          expect(rgba[0]).withContext("r").toEqual(expectedColor[0]);
-          expect(rgba[1]).withContext("g").toEqual(expectedColor[1]);
-          expect(rgba[2]).withContext("b").toEqual(expectedColor[2]);
-          expect(rgba[3]).withContext("a").toEqual(expectedColor[3]);
-        });
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          expectedColor,
+          1,
+        );
       }
 
       describe("Reinhard", () => {
         it("white", () => {
-          validateTonemapper(Tonemapper.REINHARD, white, [230, 230, 230, 255]);
+          return validateTonemapper(
+            Tonemapper.REINHARD,
+            white,
+            [230, 230, 230, 255],
+          );
         });
         it("grey", () => {
-          validateTonemapper(Tonemapper.REINHARD, grey, [155, 155, 155, 255]);
+          return validateTonemapper(
+            Tonemapper.REINHARD,
+            grey,
+            [155, 155, 155, 255],
+          );
         });
         it("red", () => {
-          validateTonemapper(Tonemapper.REINHARD, red, [230, 0, 0, 255]);
+          return validateTonemapper(Tonemapper.REINHARD, red, [230, 0, 0, 255]);
         });
         it("green", () => {
-          validateTonemapper(Tonemapper.REINHARD, green, [0, 230, 0, 255]);
+          return validateTonemapper(
+            Tonemapper.REINHARD,
+            green,
+            [0, 230, 0, 255],
+          );
         });
         it("blue", () => {
-          validateTonemapper(Tonemapper.REINHARD, blue, [0, 0, 230, 255]);
+          return validateTonemapper(
+            Tonemapper.REINHARD,
+            blue,
+            [0, 0, 230, 255],
+          );
         });
       });
 
       describe("Modified Reinhard", () => {
         it("white", () => {
-          // our white point is currently set to 1.0 which means pure white in = pure white out
-          // this is a special check the helper cannot account for
-          if (!scene.highDynamicRangeSupported) {
-            return;
-          }
-
-          const fs =
-            "void main() { \n" +
-            "    out_FragColor = vec4(4.0, 4.0, 4.0, 1.0); \n" +
-            "} \n";
-          scene.primitives.add(new ViewportPrimitive(fs));
-
-          scene.postProcessStages.tonemapper = Tonemapper.MODIFIED_REINHARD;
-
-          expect(scene).toRender([255, 255, 255, 255]);
-          scene.highDynamicRange = true;
-          expect(scene).toRenderAndCall(function (rgba) {
-            expect(rgba).not.toEqual(black);
-            expect(rgba).toEqual([255, 255, 255, 255]);
-            expect(rgba[0]).withContext("r").toEqual(255);
-            expect(rgba[1]).withContext("g").toEqual(255);
-            expect(rgba[2]).withContext("b").toEqual(255);
-            expect(rgba[3]).withContext("a").toEqual(255);
-          });
-          scene.highDynamicRange = false;
+          // With white mapped to 1.0, the bright input still maps to white.
+          return validateTonemapper(
+            Tonemapper.MODIFIED_REINHARD,
+            white,
+            [255, 255, 255, 255],
+          );
         });
         it("grey", () => {
-          validateTonemapper(
+          return validateTonemapper(
             Tonemapper.MODIFIED_REINHARD,
             [0.5, 0.5, 0.5, 1.0],
             [186, 186, 186, 255],
           );
         });
         it("red", () => {
-          validateTonemapper(
+          return validateTonemapper(
             Tonemapper.MODIFIED_REINHARD,
             [0.5, 0.0, 0.0, 1.0],
             [186, 0, 0, 255],
           );
         });
         it("green", () => {
-          validateTonemapper(
+          return validateTonemapper(
             Tonemapper.MODIFIED_REINHARD,
             [0.0, 0.5, 0.0, 1.0],
             [0, 186, 0, 255],
           );
         });
         it("blue", () => {
-          validateTonemapper(
+          return validateTonemapper(
             Tonemapper.MODIFIED_REINHARD,
             [0.0, 0.0, 0.5, 1.0],
             [0, 0, 186, 255],
@@ -516,67 +502,87 @@ describe(
 
       describe("Filmic", () => {
         it("white", () => {
-          validateTonemapper(Tonemapper.FILMIC, white, [236, 236, 236, 255]);
+          return validateTonemapper(
+            Tonemapper.FILMIC,
+            white,
+            [236, 236, 236, 255],
+          );
         });
         it("grey", () => {
-          validateTonemapper(Tonemapper.FILMIC, grey, [142, 142, 142, 255]);
+          return validateTonemapper(
+            Tonemapper.FILMIC,
+            grey,
+            [142, 142, 142, 255],
+          );
         });
         it("red", () => {
-          validateTonemapper(Tonemapper.FILMIC, red, [236, 0, 0, 255]);
+          return validateTonemapper(Tonemapper.FILMIC, red, [236, 0, 0, 255]);
         });
         it("green", () => {
-          validateTonemapper(Tonemapper.FILMIC, green, [0, 236, 0, 255]);
+          return validateTonemapper(Tonemapper.FILMIC, green, [0, 236, 0, 255]);
         });
         it("blue", () => {
-          validateTonemapper(Tonemapper.FILMIC, blue, [0, 0, 236, 255]);
+          return validateTonemapper(Tonemapper.FILMIC, blue, [0, 0, 236, 255]);
         });
       });
 
       describe("ACES", () => {
         it("white", () => {
-          validateTonemapper(Tonemapper.ACES, white, [245, 245, 245, 255]);
+          return validateTonemapper(
+            Tonemapper.ACES,
+            white,
+            [245, 245, 245, 255],
+          );
         });
         it("grey", () => {
-          validateTonemapper(Tonemapper.ACES, grey, [169, 169, 169, 255]);
+          return validateTonemapper(
+            Tonemapper.ACES,
+            grey,
+            [169, 169, 169, 255],
+          );
         });
         it("red", () => {
-          validateTonemapper(Tonemapper.ACES, red, [245, 0, 0, 255]);
+          return validateTonemapper(Tonemapper.ACES, red, [245, 0, 0, 255]);
         });
         it("green", () => {
-          validateTonemapper(Tonemapper.ACES, green, [0, 245, 0, 255]);
+          return validateTonemapper(Tonemapper.ACES, green, [0, 245, 0, 255]);
         });
         it("blue", () => {
-          validateTonemapper(Tonemapper.ACES, blue, [0, 0, 245, 255]);
+          return validateTonemapper(Tonemapper.ACES, blue, [0, 0, 245, 255]);
         });
       });
 
       describe("PBR Neutral", () => {
         it("white", () => {
-          validateTonemapper(
+          return validateTonemapper(
             Tonemapper.PBR_NEUTRAL,
             white,
             [253, 253, 253, 255],
           );
         });
         it("grey", () => {
-          validateTonemapper(
+          return validateTonemapper(
             Tonemapper.PBR_NEUTRAL,
             grey,
             [179, 179, 179, 255],
           );
         });
         it("red", () => {
-          validateTonemapper(Tonemapper.PBR_NEUTRAL, red, [253, 149, 149, 255]);
+          return validateTonemapper(
+            Tonemapper.PBR_NEUTRAL,
+            red,
+            [253, 149, 149, 255],
+          );
         });
         it("green", () => {
-          validateTonemapper(
+          return validateTonemapper(
             Tonemapper.PBR_NEUTRAL,
             green,
             [149, 253, 149, 255],
           );
         });
         it("blue", () => {
-          validateTonemapper(
+          return validateTonemapper(
             Tonemapper.PBR_NEUTRAL,
             blue,
             [149, 149, 253, 255],
@@ -589,7 +595,7 @@ describe(
       const stages = new PostProcessStageCollection();
       const stage = stages.add(
         new PostProcessStage({
-          fragmentShader: "void main() { out_FragColor = vec4(1.0); }",
+          fragmentShader: constantColorShader("vec4f(1.0)"),
         }),
       );
       expect(stages.isDestroyed()).toEqual(false);

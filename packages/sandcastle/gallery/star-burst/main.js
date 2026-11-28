@@ -27,14 +27,14 @@ const scene = viewer.scene;
 const camera = scene.camera;
 const handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
 
-handler.setInputAction(function (movement) {
+handler.setInputAction(async function (movement) {
   // Star burst on left mouse click.
-  starBurst(movement.position);
+  await starBurst(Cesium.Cartesian2.clone(movement.position));
 }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
-handler.setInputAction(function (movement) {
+handler.setInputAction(async function (movement) {
   // Remove the star burst when the mouse exits the circle or show the label of the billboard the mouse is hovering over.
-  updateStarBurst(movement.endPosition);
+  await updateStarBurst(Cesium.Cartesian2.clone(movement.endPosition));
 }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 
 camera.moveStart.addEventListener(function () {
@@ -119,12 +119,12 @@ function offsetBillboard(
   labelEyeOffsets.push(labelOffset);
 }
 
-function starBurst(mousePosition) {
+async function starBurst(mousePosition) {
   if (Cesium.defined(starBurstState.pickedEntities)) {
     return;
   }
 
-  const pickedObjects = scene.drillPick(mousePosition);
+  const pickedObjects = await scene.drillPick(mousePosition);
   if (!Cesium.defined(pickedObjects) || pickedObjects.length < 2) {
     return;
   }
@@ -263,7 +263,7 @@ function starBurst(mousePosition) {
   starBurstState.radius = magnitude + magIncrease;
 }
 
-function updateStarBurst(mousePosition) {
+async function updateStarBurst(mousePosition) {
   if (!Cesium.defined(starBurstState.pickedEntities)) {
     return;
   }
@@ -295,7 +295,7 @@ function updateStarBurst(mousePosition) {
   ) {
     undoStarBurst();
   } else {
-    showLabels(mousePosition);
+    await showLabels(mousePosition);
   }
 }
 
@@ -332,8 +332,8 @@ function undoStarBurst() {
 
 let currentObject;
 
-function showLabels(mousePosition) {
-  const pickedObjects = scene.drillPick(mousePosition);
+async function showLabels(mousePosition) {
+  const pickedObjects = await scene.drillPick(mousePosition);
   let pickedObject;
 
   if (Cesium.defined(pickedObjects)) {

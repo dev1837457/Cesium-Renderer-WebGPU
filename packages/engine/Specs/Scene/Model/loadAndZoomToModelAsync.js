@@ -13,13 +13,24 @@ async function loadAndZoomToModelAsync(options, scene) {
   const model = await Model.fromGltfAsync(options);
   scene.primitives.add(model);
 
-  await pollToPromise(
-    function () {
-      scene.renderForSpecs();
-      return model.ready;
-    },
-    { timeout: 10000 },
-  );
+  let loadError;
+  const unsubscribe = model.errorEvent.addEventListener((error) => {
+    loadError = error;
+  });
+  try {
+    await pollToPromise(
+      function () {
+        scene.renderForSpecs();
+        if (loadError !== undefined) {
+          throw loadError;
+        }
+        return model.ready;
+      },
+      { timeout: 10000 },
+    );
+  } finally {
+    unsubscribe();
+  }
 
   scene.camera.flyToBoundingSphere(model.boundingSphere, {
     duration: 0,

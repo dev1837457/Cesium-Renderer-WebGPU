@@ -3,7 +3,7 @@
 import * as Cesium from "cesium";
 import Sandcastle from "Sandcastle";
 
-const viewer = new Cesium.Viewer("cesiumContainer", {
+const viewer = await Cesium.Viewer.create("cesiumContainer", {
   baseLayer: Cesium.ImageryLayer.fromProviderAsync(
     Cesium.TileMapServiceImageryProvider.fromUrl(
       Cesium.buildModuleUrl("Assets/Textures/NaturalEarthII"),
@@ -94,23 +94,17 @@ function constructRandomTileData(dimensions, type, randomSeed) {
 }
 
 const customShader = new Cesium.CustomShader({
-  fragmentShaderText: `void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
-  {
-      vec3 voxelNormal = fsInput.attributes.normalEC;
-      float diffuse = max(0.0, dot(voxelNormal, czm_lightDirectionEC));
-      float lighting = 0.5 + 0.5 * diffuse;
-
-      int tileIndex = fsInput.voxel.tileIndex;
-      int sampleIndex = fsInput.voxel.sampleIndex;
-      vec3 cellColor = fsInput.metadata.color.rgb * lighting;
-      if (tileIndex == u_selectedTile && sampleIndex == u_selectedSample) {
-          material.diffuse = mix(cellColor, vec3(1.0), 0.5);
-          material.alpha = fsInput.metadata.color.a;
-      } else {
-          material.diffuse = cellColor;
-          material.alpha = fsInput.metadata.color.a;
-      }
-  }`,
+  fragmentShaderText: `
+    fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+      let diffuse = max(0.0, dot(fsInput.attributes.normalEC, uniforms.lightDirection.xyz));
+      let lighting = 0.5 + 0.5 * diffuse;
+      let selected = fsInput.voxel.tileIndex == customUniforms.u_selectedTile &&
+                     fsInput.voxel.sampleIndex == customUniforms.u_selectedSample;
+      let cellColor = fsInput.metadata.color.rgb * lighting;
+      (*material).diffuse = select(cellColor, mix(cellColor, vec3f(1.0), 0.5), selected);
+      (*material).alpha = fsInput.metadata.color.a;
+    }
+  `,
   uniforms: {
     u_selectedTile: {
       type: Cesium.UniformType.INT,
@@ -176,9 +170,9 @@ Sandcastle.addToolbarMenu([
 const handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
 const pickedCoordinate = document.getElementById("pickedCoordinate");
 const pickedColor = document.getElementById("pickedColor");
-handler.setInputAction(function (movement) {
+handler.setInputAction(async function (movement) {
   const mousePosition = movement.endPosition;
-  const voxelCell = scene.pickVoxel(mousePosition);
+  const voxelCell = await scene.pickVoxel(mousePosition);
   if (!Cesium.defined(voxelCell)) {
     return;
   }

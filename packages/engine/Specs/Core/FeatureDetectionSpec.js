@@ -147,11 +147,9 @@ describe("Core/FeatureDetection", function () {
       });
   });
 
-  it("detects WebGL2 support", function () {
+  it("reports WebGL2 as disabled for a WebGPU scene", function () {
     const scene = createScene();
-    expect(FeatureDetection.supportsWebgl2(scene)).toEqual(
-      scene.context.webgl2,
-    );
+    expect(FeatureDetection.supportsWebgl2(scene)).toBeFalse();
     scene.destroyForSpecs();
   });
 });

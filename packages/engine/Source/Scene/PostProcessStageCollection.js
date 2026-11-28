@@ -11,7 +11,7 @@ import Texture from "../Renderer/Texture.js";
 import TextureMagnificationFilter from "../Renderer/TextureMagnificationFilter.js";
 import TextureMinificationFilter from "../Renderer/TextureMinificationFilter.js";
 import TextureWrap from "../Renderer/TextureWrap.js";
-import PassThrough from "../Shaders/PostProcessStages/PassThrough.js";
+import PassThrough from "../Shaders/WebGPU/PassThrough.js";
 import PostProcessStageLibrary from "./PostProcessStageLibrary.js";
 import PostProcessStageTextureCache from "./PostProcessStageTextureCache.js";
 import Tonemapper, { validateTonemapper } from "./Tonemapper.js";
@@ -848,6 +848,7 @@ PostProcessStageCollection.prototype.copy = function (context, framebuffer) {
   if (!defined(this._copyColorCommand)) {
     const that = this;
     this._copyColorCommand = context.createViewportQuadCommand(PassThrough, {
+      textureBindings: ["colorTexture"],
       uniformMap: {
         colorTexture: function () {
           return that.outputTexture;

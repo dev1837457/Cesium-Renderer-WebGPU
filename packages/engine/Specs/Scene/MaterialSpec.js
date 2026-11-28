@@ -18,7 +18,8 @@ import {
   TextureMagnificationFilter,
   TextureMinificationFilter,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import { readWebGPUScenePixels } from "../../../../Specs/webgpu.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 
 describe(
@@ -31,8 +32,8 @@ describe(
     let polylines;
     let polyline;
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
       Color.fromBytes(
         backgroundColor[0],
         backgroundColor[1],
@@ -47,7 +48,7 @@ describe(
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     beforeEach(function () {
@@ -86,34 +87,42 @@ describe(
     });
 
     function itRenders(initialColor = backgroundColor) {
-      it("renders", function () {
-        expect(scene).toRender(initialColor);
+      it("renders", async function () {
+        expect(Array.from(await readWebGPUScenePixels(scene))).toEqual(
+          initialColor,
+        );
 
         scene.primitives.removeAll();
         scene.primitives.add(polygon);
 
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual(backgroundColor);
-        });
+        expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual(
+          backgroundColor,
+        );
       });
     }
 
-    function renderMaterial(material, ignoreBackground, callback) {
-      ignoreBackground = ignoreBackground ?? false;
+    function addMaterial(material) {
       polygon.appearance.material = material;
-      if (!ignoreBackground) {
-        expect(scene).toRender(backgroundColor);
-      }
-
       scene.primitives.removeAll();
       scene.primitives.add(polygon);
+    }
 
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba).not.toEqual(backgroundColor);
-        if (defined(callback)) {
-          callback(rgba);
-        }
-      });
+    async function renderMaterial(
+      material,
+      ignoreBackground = false,
+      callback,
+    ) {
+      if (!ignoreBackground) {
+        expect(Array.from(await readWebGPUScenePixels(scene))).toEqual(
+          backgroundColor,
+        );
+      }
+      addMaterial(material);
+      const rgba = Array.from(await readWebGPUScenePixels(scene));
+      expect(rgba).not.toEqual(backgroundColor);
+      if (defined(callback)) {
+        callback(rgba);
+      }
     }
 
     function verifyMaterial(type) {
@@ -132,9 +141,27 @@ describe(
       });
     }
 
+    it("renders a Fabric material with a built-in bump map child", async function () {
+      const material = new Material({
+        fabric: {
+          materials: { heights: { type: Material.BumpMapType } },
+          components: {
+            diffuse: "vec3f(0.0, 0.75, 0.0)",
+            normal: "heights.normal",
+            specular: 0.01,
+          },
+        },
+      });
+      await renderMaterial(material, false, (rgba) => {
+        expect(rgba[1]).toBeGreaterThan(84);
+        expect(rgba[1]).toBeGreaterThan(rgba[0] + rgba[2]);
+        expect(rgba[3]).toBe(255);
+      });
+    });
+
     function verifyPolylineMaterial(type) {
       describe(`${type} built-in material`, function () {
-        it("renders", function () {
+        it("renders", async function () {
           const material = new Material({
             strict: true,
             fabric: {
@@ -143,12 +170,16 @@ describe(
           });
 
           polyline.material = material;
-          expect(scene).toRender(backgroundColor);
+          expect(Array.from(await readWebGPUScenePixels(scene))).toEqual(
+            backgroundColor,
+          );
 
           scene.primitives.removeAll();
           scene.primitives.add(polylines);
 
-          expect(scene).notToRender(backgroundColor);
+          expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual(
+            backgroundColor,
+          );
         });
       });
     }
@@ -204,13 +235,13 @@ describe(
       expect(material.isTranslucent()).toEqual(false);
     });
 
-    it("creates a new material type and builds off of it", function () {
+    it("creates a new material type and builds off of it", async function () {
       const material1 = new Material({
         strict: true,
         fabric: {
           type: "New",
           components: {
-            diffuse: "vec3(0.0, 0.0, 0.0)",
+            diffuse: "vec3f(0.0, 0.0, 0.0)",
           },
         },
       });
@@ -229,11 +260,11 @@ describe(
         },
       });
 
-      renderMaterial(material1);
-      renderMaterial(material2, true);
+      await renderMaterial(material1);
+      await renderMaterial(material2, true);
     });
 
-    it("accesses material properties after construction", function () {
+    it("accesses material properties after construction", async function () {
       const material = new Material({
         strict: true,
         fabric: {
@@ -257,10 +288,10 @@ describe(
       material.uniforms.value.x = 1.0;
       material.materials.first.uniforms.repeat.x = 2.0;
 
-      renderMaterial(material);
+      await renderMaterial(material);
     });
 
-    it("creates a material inside a material inside a material", function () {
+    it("creates a material inside a material inside a material", async function () {
       const material = new Material({
         strict: true,
         fabric: {
@@ -269,7 +300,7 @@ describe(
               materials: {
                 second: {
                   components: {
-                    diffuse: "vec3(0.0, 0.0, 0.0)",
+                    diffuse: "vec3f(0.0, 0.0, 0.0)",
                   },
                 },
               },
@@ -283,10 +314,10 @@ describe(
           },
         },
       });
-      renderMaterial(material);
+      await renderMaterial(material);
     });
 
-    it("creates a material with an image uniform", function () {
+    it("creates a material with an image uniform", async function () {
       const material = new Material({
         strict: true,
         fabric: {
@@ -296,10 +327,10 @@ describe(
           },
         },
       });
-      renderMaterial(material);
+      await renderMaterial(material);
     });
 
-    it("creates a material with an image resource uniform", function () {
+    it("creates a material with an image resource uniform", async function () {
       const material = new Material({
         strict: true,
         fabric: {
@@ -309,10 +340,10 @@ describe(
           },
         },
       });
-      renderMaterial(material);
+      await renderMaterial(material);
     });
 
-    it("creates a material with an image canvas uniform", function () {
+    it("creates a material with an image canvas uniform", async function () {
       const canvas = document.createElement("canvas");
       const context2D = canvas.getContext("2d");
       context2D.width = 1;
@@ -330,10 +361,10 @@ describe(
         },
       });
 
-      renderMaterial(material);
+      await renderMaterial(material);
     });
 
-    it("creates a material with an image offscreen canvas uniform", function () {
+    it("creates a material with an image offscreen canvas uniform", async function () {
       const canvas = new OffscreenCanvas(1, 1);
       const context2D = canvas.getContext("2d");
       context2D.fillStyle = "rgb(0,0,255)";
@@ -349,10 +380,10 @@ describe(
         },
       });
 
-      renderMaterial(material);
+      await renderMaterial(material);
     });
 
-    it("creates a material with an image bitmap", function () {
+    it("creates a material with an image bitmap", async function () {
       const canvas = new OffscreenCanvas(1, 1);
       const context2D = canvas.getContext("2d");
       context2D.fillStyle = "rgb(0,0,255)";
@@ -368,10 +399,10 @@ describe(
         },
       });
 
-      renderMaterial(material);
+      await renderMaterial(material);
     });
 
-    it("creates a material with an KTX2 compressed image uniform", function () {
+    it("creates a material with an KTX2 compressed image uniform", async function () {
       let compressedUrl;
       if (FeatureDetection.supportsBasis(scene)) {
         compressedUrl = "./Data/Images/Green4x4.ktx2";
@@ -388,10 +419,10 @@ describe(
           },
         },
       });
-      renderMaterial(material);
+      await renderMaterial(material);
     });
 
-    it("creates a material with a cube map uniform", function () {
+    it("creates a material with a cube map uniform", async function () {
       const material = new Material({
         strict: true,
         fabric: {
@@ -405,20 +436,23 @@ describe(
               negativeZ: "./Data/Images/Blue.png",
             },
           },
-          source:
-            "uniform samplerCube cubeMap;\n" +
-            "czm_material czm_getMaterial(czm_materialInput materialInput)\n" +
-            "{\n" +
-            "    czm_material material = czm_getDefaultMaterial(materialInput);\n" +
-            "    material.diffuse = czm_textureCube(cubeMap, vec3(1.0)).xyz;\n" +
-            "    return material;\n" +
-            "}\n",
+          source: `
+            fn getMaterial(
+              materialInput: FabricMaterialInput,
+              cubeMap: texture_cube<f32>,
+              cubeMapSampler: sampler,
+            ) -> FabricMaterialComponents {
+              var material = defaultFabricMaterial(materialInput);
+              material.diffuse = textureSample(cubeMap, cubeMapSampler, vec3f(1.0)).rgb;
+              return material;
+            }
+          `,
         },
       });
-      renderMaterial(material);
+      await renderMaterial(material);
     });
 
-    it("does not crash if source uniform is formatted differently", function () {
+    it("does not crash if source uniform is formatted differently", async function () {
       const material = new Material({
         strict: true,
         fabric: {
@@ -432,20 +466,23 @@ describe(
               negativeZ: "./Data/Images/Blue.png",
             },
           },
-          source:
-            "uniform   samplerCube   cubeMap  ;\r\n" +
-            "czm_material czm_getMaterial(czm_materialInput materialInput)\r\n" +
-            "{\r\n" +
-            "    czm_material material = czm_getDefaultMaterial(materialInput);\r\n" +
-            "    material.diffuse = czm_textureCube(cubeMap, vec3(1.0)).xyz;\r\n" +
-            "    return material;\r\n" +
-            "}",
+          source: `
+            fn getMaterial(
+              materialInput: FabricMaterialInput,
+              cubeMap: texture_cube<f32>,
+              cubeMapSampler: sampler,
+            ) -> FabricMaterialComponents {
+              var material = defaultFabricMaterial(materialInput);
+              material.diffuse = textureSample(cubeMap, cubeMapSampler, vec3f(1.0)).rgb;
+              return material;
+            }
+          `,
         },
       });
-      renderMaterial(material);
+      await renderMaterial(material);
     });
 
-    it("creates a material with a boolean uniform", function () {
+    it("creates a material with a boolean uniform", async function () {
       const material = new Material({
         strict: true,
         fabric: {
@@ -453,14 +490,14 @@ describe(
             value: true,
           },
           components: {
-            diffuse: "float(value) * vec3(1.0)",
+            diffuse: "select(0.0, 1.0, value) * vec3f(1.0)",
           },
         },
       });
-      renderMaterial(material);
+      await renderMaterial(material);
     });
 
-    it("create a material with a matrix uniform", function () {
+    it("create a material with a matrix uniform", async function () {
       const material1 = new Material({
         strict: true,
         fabric: {
@@ -468,12 +505,12 @@ describe(
             value: [0.5, 0.5, 0.5, 0.5],
           },
           components: {
-            diffuse: "vec3(value[0][0], value[0][1], value[1][0])",
+            diffuse: "vec3f(value[0][0], value[0][1], value[1][0])",
             alpha: "value[1][1]",
           },
         },
       });
-      renderMaterial(material1);
+      await renderMaterial(material1);
 
       const material2 = new Material({
         strict: true,
@@ -482,12 +519,12 @@ describe(
             value: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
           },
           components: {
-            diffuse: "vec3(value[0][0], value[0][1], value[1][0])",
+            diffuse: "vec3f(value[0][0], value[0][1], value[1][0])",
             alpha: "value[2][2]",
           },
         },
       });
-      renderMaterial(material2, true);
+      await renderMaterial(material2, true);
 
       const material3 = new Material({
         strict: true,
@@ -499,15 +536,15 @@ describe(
             ],
           },
           components: {
-            diffuse: "vec3(value[0][0], value[0][1], value[1][0])",
+            diffuse: "vec3f(value[0][0], value[0][1], value[1][0])",
             alpha: "value[3][3]",
           },
         },
       });
-      renderMaterial(material3, true);
+      await renderMaterial(material3, true);
     });
 
-    it("creates a material using unusual uniform and material names", function () {
+    it("creates a material using unusual uniform and material names", async function () {
       const material = new Material({
         strict: true,
         fabric: {
@@ -528,25 +565,25 @@ describe(
           },
         },
       });
-      renderMaterial(material);
+      await renderMaterial(material);
     });
 
-    it("create a material using fromType", function () {
+    it("create a material using fromType", async function () {
       const material = Material.fromType("Color");
-      renderMaterial(material);
+      await renderMaterial(material);
     });
 
-    it("create material using fromType and overide default uniforms", function () {
+    it("create material using fromType and overide default uniforms", async function () {
       const material1 = Material.fromType("Color", {
         color: new Color(0.0, 1.0, 0.0, 1.0),
       });
 
-      renderMaterial(material1, false, function (rgba) {
+      await renderMaterial(material1, false, function (rgba) {
         expect(rgba).toEqual([0, 255, 0, 255]);
       });
     });
 
-    it("create multiple materials from the same type", function () {
+    it("create multiple materials from the same type", async function () {
       const material1 = Material.fromType("Color", {
         color: new Color(0.0, 1.0, 0.0, 1.0),
       });
@@ -557,15 +594,15 @@ describe(
 
       expect(material1.shaderSource).toEqual(material2.shaderSource);
 
-      renderMaterial(material2, false, function (rgba) {
+      await renderMaterial(material2, false, function (rgba) {
         expect(rgba).toEqual([255, 0, 0, 255]);
       });
-      renderMaterial(material1, true, function (rgba) {
+      await renderMaterial(material1, true, function (rgba) {
         expect(rgba).toEqual([0, 255, 0, 255]);
       });
     });
 
-    it("create material with sub-materials of the same type", function () {
+    it("create material with sub-materials of the same type", async function () {
       const material = new Material({
         fabric: {
           materials: {
@@ -588,21 +625,21 @@ describe(
         },
       });
 
-      renderMaterial(material, false, function (rgba) {
+      await renderMaterial(material, false, function (rgba) {
         expect(rgba).toEqual([0, 255, 255, 255]);
       });
     });
 
     it("creates a material using fromTypeAsync", async function () {
       const material = await Material.fromTypeAsync("Color");
-      renderMaterial(material);
+      await renderMaterial(material);
     });
 
     it("loads a 2D texture image synchronously when awaiting fromTypeAsync", async function () {
       const imageMaterial = await Material.fromTypeAsync("Image", {
         image: "./Data/Images/Blue.png",
       });
-      renderMaterial(imageMaterial, false, function (rgba) {
+      await renderMaterial(imageMaterial, false, function (rgba) {
         expect(rgba).toEqual([0, 0, 255, 255]);
       });
     });
@@ -622,14 +659,17 @@ describe(
               negativeZ: "./Data/Images/Blue.png",
             },
           },
-          source:
-            "uniform samplerCube cubeMap;\n" +
-            "czm_material czm_getMaterial(czm_materialInput materialInput)\n" +
-            "{\n" +
-            "    czm_material material = czm_getDefaultMaterial(materialInput);\n" +
-            "    material.diffuse = czm_textureCube(cubeMap, vec3(1.0)).xyz;\n" +
-            "    return material;\n" +
-            "}\n",
+          source: `
+            fn getMaterial(
+              materialInput: FabricMaterialInput,
+              cubeMap: texture_cube<f32>,
+              cubeMapSampler: sampler,
+            ) -> FabricMaterialComponents {
+              var material = defaultFabricMaterial(materialInput);
+              material.diffuse = textureSample(cubeMap, cubeMapSampler, vec3f(1.0)).rgb;
+              return material;
+            }
+          `,
         },
       });
 
@@ -647,7 +687,7 @@ describe(
         },
       );
 
-      renderMaterial(materialFromTypeAsync);
+      await renderMaterial(materialFromTypeAsync);
     });
 
     it("loads sub-materials synchronously when awaiting fromTypeAsync", async function () {
@@ -671,13 +711,13 @@ describe(
           },
           components: {
             diffuse:
-              "clamp(greenMaterial.diffuse + blueMaterial.diffuse, 0.0, 1.0)",
+              "clamp(greenMaterial.diffuse + blueMaterial.diffuse, vec3f(0.0), vec3f(1.0))",
           },
         },
       });
 
       const materialFromTypeAsync = await Material.fromTypeAsync(material.type);
-      renderMaterial(materialFromTypeAsync, false, function (rgba) {
+      await renderMaterial(materialFromTypeAsync, false, function (rgba) {
         expect(rgba).toEqual([0, 255, 255, 255]); // Expect cyan from green + blue
       });
     });
@@ -698,117 +738,121 @@ describe(
       const purple = [127, 0, 127, 255];
 
       const ignoreBackground = true;
-      renderMaterial(materialLinear, ignoreBackground, function (rgba) {
+      await renderMaterial(materialLinear, ignoreBackground, function (rgba) {
         expect(rgba).toEqualEpsilon(purple, 1);
       });
-      renderMaterial(materialNearest, ignoreBackground, function (rgba) {
+      await renderMaterial(materialNearest, ignoreBackground, function (rgba) {
         expect(rgba).not.toEqualEpsilon(purple, 1);
       });
     });
 
-    it("handles when material image is undefined", function () {
+    it("handles when material image is undefined", async function () {
       const material = Material.fromType(Material.ImageType, {
         image: undefined,
         color: Color.RED,
       });
-      renderMaterial(material, false, function (rgba) {
+      await renderMaterial(material, false, function (rgba) {
         expect(rgba).toEqual([255, 0, 0, 255]);
       });
     });
 
-    it("handles when material image is set to default image", function () {
+    it("handles when material image is set to default image", async function () {
       const material = Material.fromType(Material.ImageType, {
         image: Material.DefaultImageId,
         color: Color.RED,
       });
-      renderMaterial(material, false, function (rgba) {
+      await renderMaterial(material, false, function (rgba) {
         expect(rgba).toEqual([255, 0, 0, 255]);
       });
     });
 
-    it("handles when material image is changed from undefined to some image", function () {
+    it("handles when material image is changed from undefined to some image", async function () {
       const material = Material.fromType(Material.ImageType, {
         image: undefined,
         color: Color.WHITE,
       });
 
-      renderMaterial(material, false, function (rgba) {
+      await renderMaterial(material, false, function (rgba) {
         expect(rgba).toEqual([255, 255, 255, 255]);
       });
 
       material.uniforms.image = "./Data/Images/Green.png";
       return pollToPromise(function () {
-        renderMaterial(material, true);
+        addMaterial(material);
+        scene.renderForSpecs();
         return material._textures["image"] !== material._defaultTexture;
-      }).then(function () {
-        renderMaterial(material, true, function (rgba) {
+      }).then(async function () {
+        await renderMaterial(material, true, function (rgba) {
           expect(rgba).toEqual([0, 255, 0, 255]);
         });
       });
     });
 
-    it("handles when material image is changed from default to some image", function () {
+    it("handles when material image is changed from default to some image", async function () {
       const material = Material.fromType(Material.ImageType, {
         image: Material.DefaultImageId,
         color: Color.WHITE,
       });
 
-      renderMaterial(material, false, function (rgba) {
+      await renderMaterial(material, false, function (rgba) {
         expect(rgba).toEqual([255, 255, 255, 255]);
       });
 
       material.uniforms.image = "./Data/Images/Green.png";
       return pollToPromise(function () {
-        renderMaterial(material, true);
+        addMaterial(material);
+        scene.renderForSpecs();
         return material._textures["image"] !== material._defaultTexture;
-      }).then(function () {
-        renderMaterial(material, true, function (rgba) {
+      }).then(async function () {
+        await renderMaterial(material, true, function (rgba) {
           expect(rgba).toEqual([0, 255, 0, 255]);
         });
       });
     });
 
-    it("handles when material image is changed from some image to undefined", function () {
+    it("handles when material image is changed from some image to undefined", async function () {
       const material = Material.fromType(Material.ImageType, {
         image: "./Data/Images/Green.png",
         color: Color.WHITE,
       });
 
       return pollToPromise(function () {
-        renderMaterial(material, true);
+        addMaterial(material);
+        scene.renderForSpecs();
         return material._textures["image"] !== material._defaultTexture;
-      }).then(function () {
-        renderMaterial(material, true, function (rgba) {
+      }).then(async function () {
+        await renderMaterial(material, true, function (rgba) {
           expect(rgba).toEqual([0, 255, 0, 255]);
         });
         material.uniforms.image = undefined;
-        renderMaterial(material, true, function (rgba) {
+        await renderMaterial(material, true, function (rgba) {
           expect(rgba).toEqual([255, 255, 255, 255]);
         });
       });
     });
 
-    it("handles when material image is changed from some image to default", function () {
+    it("handles when material image is changed from some image to default", async function () {
       const material = Material.fromType(Material.ImageType, {
         image: "./Data/Images/Green.png",
         color: Color.WHITE,
       });
 
       return pollToPromise(function () {
-        renderMaterial(material, true);
+        addMaterial(material);
+        scene.renderForSpecs();
         return material._textures["image"] !== material._defaultTexture;
-      }).then(function () {
-        renderMaterial(material, true, function (rgba) {
+      }).then(async function () {
+        await renderMaterial(material, true, function (rgba) {
           expect(rgba).toEqual([0, 255, 0, 255]);
         });
         material.uniforms.image = Material.DefaultImageId;
-        renderMaterial(material, true, function (rgba) {
+        await renderMaterial(material, true, function (rgba) {
           expect(rgba).toEqual([255, 255, 255, 255]);
         });
       });
     });
 
-    it("handles when material image is changed from some image to another", function () {
+    it("handles when material image is changed from some image to another", async function () {
       const material = Material.fromType(Material.ImageType, {
         image: "./Data/Images/Green.png",
         color: Color.WHITE,
@@ -816,26 +860,28 @@ describe(
       let greenTextureId;
 
       return pollToPromise(function () {
-        renderMaterial(material, true);
+        addMaterial(material);
+        scene.renderForSpecs();
         return material._textures["image"] !== material._defaultTexture;
-      }).then(function () {
+      }).then(async function () {
         greenTextureId = material._textures["image"].id;
-        renderMaterial(material, true, function (rgba) {
+        await renderMaterial(material, true, function (rgba) {
           expect(rgba).toEqual([0, 255, 0, 255]);
         });
         material.uniforms.image = "./Data/Images/Blue.png";
         return pollToPromise(function () {
-          renderMaterial(material, true);
+          addMaterial(material);
+          scene.renderForSpecs();
           return material._textures["image"].id !== greenTextureId;
-        }).then(function () {
-          renderMaterial(material, true, function (rgba) {
+        }).then(async function () {
+          await renderMaterial(material, true, function (rgba) {
             expect(rgba).toEqual([0, 0, 255, 255]);
           });
         });
       });
     });
 
-    it("handles when material image is changed from some image to invalid image", function () {
+    it("handles when material image is changed from some image to invalid image", async function () {
       const material = Material.fromType(Material.ImageType, {
         image: "./Data/Images/Green.png",
         color: Color.WHITE,
@@ -843,19 +889,21 @@ describe(
       let greenTextureId;
 
       return pollToPromise(function () {
-        renderMaterial(material, true);
+        addMaterial(material);
+        scene.renderForSpecs();
         return material._textures["image"] !== material._defaultTexture;
-      }).then(function () {
+      }).then(async function () {
         greenTextureId = material._textures["image"].id;
-        renderMaterial(material, true, function (rgba) {
+        await renderMaterial(material, true, function (rgba) {
           expect(rgba).toEqual([0, 255, 0, 255]);
         });
         material.uniforms.image = "i_dont_exist.png";
         return pollToPromise(function () {
-          renderMaterial(material, true);
+          addMaterial(material);
+          scene.renderForSpecs();
           return material._textures["image"].id !== greenTextureId;
-        }).then(function () {
-          renderMaterial(material, true, function (rgba) {
+        }).then(async function () {
+          await renderMaterial(material, true, function (rgba) {
             expect(rgba).toEqual([255, 255, 255, 255]);
           });
         });
@@ -868,7 +916,7 @@ describe(
           strict: true,
           fabric: {
             components: {
-              diffuse: "vec3(0.0, 0.0, 0.0)",
+              diffuse: "vec3f(0.0, 0.0, 0.0)",
             },
             source:
               "czm_material czm_getMaterial(czm_materialInput materialInput)\n{\n" +
@@ -884,7 +932,7 @@ describe(
           fabric: {
             type: "DiffuseMap",
             components: {
-              diffuse: "vec3(0.0, 0.0, 0.0)",
+              diffuse: "vec3f(0.0, 0.0, 0.0)",
             },
           },
         });
@@ -925,7 +973,7 @@ describe(
           strict: true,
           fabric: {
             components: {
-              difuse: "vec3(0.0, 0.0, 0.0)",
+              difuse: "vec3f(0.0, 0.0, 0.0)",
             },
           },
         });
@@ -962,7 +1010,7 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("throws with unused channels", function () {
+    it("throws with unused channels", async function () {
       expect(function () {
         return new Material({
           strict: true,
@@ -983,10 +1031,10 @@ describe(
           },
         },
       });
-      renderMaterial(material);
+      await renderMaterial(material);
     });
 
-    it("throws with unused uniform", function () {
+    it("throws with unused uniform", async function () {
       expect(function () {
         return new Material({
           strict: true,
@@ -1015,10 +1063,10 @@ describe(
           },
         },
       });
-      renderMaterial(material);
+      await renderMaterial(material);
     });
 
-    it("throws with unused material", function () {
+    it("throws with unused material", async function () {
       expect(function () {
         return new Material({
           strict: true,
@@ -1043,7 +1091,7 @@ describe(
           },
         },
       });
-      renderMaterial(material);
+      await renderMaterial(material);
     });
 
     it("throws with invalid type sent to fromType", function () {
@@ -1052,11 +1100,11 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("destroys material with texture", function () {
+    it("destroys material with texture", async function () {
       const material = Material.fromType(Material.DiffuseMapType);
       material.uniforms.image = "./Data/Images/Green.png";
 
-      renderMaterial(material);
+      await renderMaterial(material);
 
       return pollToPromise(function () {
         const result = material._loadedImages.length !== 0;
@@ -1068,7 +1116,7 @@ describe(
       });
     });
 
-    it("destroys sub-materials", function () {
+    it("destroys sub-materials", async function () {
       const material = new Material({
         strict: true,
         fabric: {
@@ -1091,7 +1139,7 @@ describe(
       });
       material.materials.diffuseMap.uniforms.image = "./Data/Images/Green.png";
 
-      renderMaterial(material);
+      await renderMaterial(material);
 
       return pollToPromise(function () {
         const result = material.materials.diffuseMap._loadedImages.length !== 0;
@@ -1105,9 +1153,9 @@ describe(
       });
     });
 
-    it("does not destroy default material", function () {
+    it("does not destroy default material", async function () {
       const material = Material.fromType(Material.DiffuseMapType);
-      renderMaterial(material);
+      await renderMaterial(material);
       material.destroy();
     });
 

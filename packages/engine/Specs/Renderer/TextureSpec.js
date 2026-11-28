@@ -1,7 +1,6 @@
 import { Cartesian2, Color, PixelDatatype, PixelFormat } from "@cesium/core";
 import {
   loadKTX2,
-  KTX2Transcoder,
   Resource,
   ClearCommand,
   ContextLimits,
@@ -11,41 +10,275 @@ import {
   TextureMinificationFilter,
   TextureWrap,
 } from "../../index.js";
-import createContext from "../../../../Specs/createContext.js";
-import createWebglVersionHelper from "../createWebglVersionHelper.js";
+import { createWebGPUContext } from "../../../../Specs/createContext.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUPixels,
+  withWebGPUValidation,
+} from "../../../../Specs/webgpu.js";
 
 describe(
   "Renderer/Texture",
   function () {
-    createWebglVersionHelper(createTextureSpecs);
+    describe("with WebGPU context", function () {
+      let context;
 
-    function createTextureSpecs(contextOptions) {
+      beforeAll(async function () {
+        context = await createWebGPUContext();
+      });
+
+      afterAll(function () {
+        context?.destroyForSpecs();
+      });
+
+      async function getTexturePixels(gpuContext, image, mip) {
+        const levels = Array.isArray(image) ? image : [image];
+        const first = levels[0];
+        const texture = new Texture({
+          context: gpuContext,
+          width: first.width,
+          height: first.height,
+          pixelFormat: first.internalFormat,
+          pixelDatatype: first.pixelDatatype,
+          mipLevelCount: levels.length,
+          source: {
+            arrayBufferView: first.bufferView,
+            mipLevels: levels.slice(1).map((level) => level.bufferView),
+          },
+        });
+        try {
+          return await sampleTexture(gpuContext, texture, mip);
+        } finally {
+          texture.destroy();
+        }
+      }
+
+      async function sampleTexture(gpuContext, texture, mip = 0) {
+        const command = gpuContext.createViewportQuadCommand(
+          `
+          @group(0) @binding(0) var image: texture_2d<f32>;
+          @fragment fn main() -> @location(0) vec4f {
+            return textureLoad(image, vec2i(0), ${mip});
+          }`,
+          {
+            textureBindings: ["image"],
+            uniformMap: { image: () => texture },
+          },
+        );
+        try {
+          return await readWebGPUPixels(gpuContext, () =>
+            command.execute(gpuContext),
+          );
+        } finally {
+          command.shaderProgram.destroy();
+        }
+      }
+
+      it("can create a texture from the framebuffer", async function () {
+        let texture;
+        try {
+          const canvasPixels = await readWebGPUPixels(context, () => {
+            new ClearCommand({ color: Color.RED }).execute(context);
+            texture = Texture.fromFramebuffer({ context });
+            new ClearCommand({ color: Color.WHITE }).execute(context);
+          });
+          expect(texture.width).toBe(context.drawingBufferWidth);
+          expect(texture.height).toBe(context.drawingBufferHeight);
+          expectWebGPUPixels(canvasPixels, [255, 255, 255, 255]);
+          expectWebGPUPixels(
+            await sampleTexture(context, texture),
+            [255, 0, 0, 255],
+          );
+        } finally {
+          texture?.destroy();
+        }
+      });
+
+      it("can copy from the framebuffer", async function () {
+        const blueImage = await Resource.fetchImage("./Data/Images/Blue.png");
+        const texture = new Texture({
+          context,
+          source: blueImage,
+          pixelFormat: PixelFormat.RGB,
+        });
+        try {
+          expectWebGPUPixels(
+            await sampleTexture(context, texture),
+            [0, 0, 255, 255],
+          );
+          const canvasPixels = await readWebGPUPixels(context, () => {
+            new ClearCommand({ color: Color.RED }).execute(context);
+            texture.copyFromFramebuffer();
+            new ClearCommand({ color: Color.WHITE }).execute(context);
+          });
+          expectWebGPUPixels(canvasPixels, [255, 255, 255, 255]);
+          expectWebGPUPixels(
+            await sampleTexture(context, texture),
+            [255, 0, 0, 255],
+          );
+        } finally {
+          texture.destroy();
+        }
+      });
+
+      it("can generate mipmaps", async function () {
+        const source = await Resource.fetchImage("./Data/Images/Red16x16.png");
+        const texture = new Texture({ context, source });
+        try {
+          expect(texture.sizeInBytes).toBe(16 * 16 * 4);
+          texture.generateMipmap();
+          expect(texture.sizeInBytes).toBe(
+            (16 * 16 + 8 * 8 + 4 * 4 + 2 * 2 + 1) * 4,
+          );
+          for (let level = 0; level < texture.mipLevelCount; level++) {
+            expectWebGPUPixels(
+              await sampleTexture(context, texture, level),
+              [255, 0, 0, 255],
+            );
+          }
+        } finally {
+          texture.destroy();
+        }
+      });
+
+      it("draws the expected Basis compressed texture color", async function () {
+        const image = await loadKTX2("./Data/Images/Green4x4_ETC1S.ktx2");
+        const pixels = await getTexturePixels(context, image, 0);
+        expectWebGPUPixels(pixels, [2, 255, 2, 255], 4);
+      });
+
+      it("draws the expected KTX2 uncompressed texture color", async function () {
+        const image = await loadKTX2("./Data/Images/Green4x4.ktx2");
+        const pixels = await getTexturePixels(context, image, 0);
+        expectWebGPUPixels(pixels, [0, 255, 24, 255], 2);
+      });
+
+      it("uploads the supplied KTX2 mip levels", async function () {
+        const base = "./Data/Images/";
+        const images = await Promise.all([
+          loadKTX2(`${base}Green4x4Mipmap.ktx2`),
+          loadKTX2(`${base}Green4x4Mipmap_ETC1S.ktx2`),
+        ]);
+        for (const image of images) {
+          const mip = image.length - 1;
+          expect(mip).toBeGreaterThan(0);
+          const pixels = await getTexturePixels(context, image, mip);
+          expect(pixels[1]).toBeGreaterThan(200);
+          expect(pixels[3]).toBe(255);
+        }
+      });
+
+      it("samples a float texture on a device without float32 filtering", async function () {
+        const adapter = await navigator.gpu.requestAdapter();
+        const device = await adapter.requestDevice();
+        const deviceContext = await createWebGPUContext({ device });
+        const texture = new Texture({
+          context: deviceContext,
+          width: 1,
+          height: 1,
+          pixelDatatype: PixelDatatype.FLOAT,
+          source: { arrayBufferView: new Float32Array([0.25, 0.5, 0.75, 1]) },
+        });
+        const command = deviceContext.createViewportQuadCommand(
+          `
+            @group(0) @binding(0) var image: texture_2d<f32>;
+            @group(0) @binding(1) var imageSampler: sampler;
+            @fragment fn main(@location(0) uv: vec2f) -> @location(0) vec4f {
+              return textureSample(image, imageSampler, uv);
+            }`,
+          {
+            uniformMap: { image: () => texture },
+            textureBindings: [{ texture: "image", sampler: true }],
+          },
+        );
+        try {
+          const pixels = await readWebGPUPixels(deviceContext, () =>
+            command.execute(deviceContext),
+          );
+          expectWebGPUPixels(pixels, [64, 128, 191, 255], 1);
+        } finally {
+          command.shaderProgram.destroy();
+          texture.destroy();
+          deviceContext.destroyForSpecs();
+          device.destroy();
+        }
+      });
+
+      it("draws a Basis texture on a device without compression", async function () {
+        const adapter = await navigator.gpu.requestAdapter();
+        const device = await adapter.requestDevice();
+        const deviceContext = await createWebGPUContext({ device });
+        try {
+          const image = await loadKTX2("./Data/Images/Green4x4_ETC1S.ktx2");
+          expect(image.internalFormat).toBe(PixelFormat.RGBA);
+          const pixels = await getTexturePixels(deviceContext, image, 0);
+          expectWebGPUPixels(pixels, [2, 255, 2, 255], 4);
+        } finally {
+          deviceContext.destroyForSpecs();
+          device.destroy();
+        }
+      });
+    });
+
+    describe("texture formats and uploads", function () {
       let context;
       let greenImage;
       let blueImage;
       let blueAlphaImage;
       let blueOverRedImage;
       let blueOverRedFlippedImage;
-      let red16x16Image;
 
-      let greenKTX2Image;
       let greenBasisKTX2Image;
 
-      const fs =
-        "uniform sampler2D u_texture;" +
-        "void main() { out_FragColor = texture(u_texture, vec2(0.0)); }";
-      const fsLuminanceAlpha =
-        "uniform sampler2D u_texture;" +
-        "void main() { out_FragColor = vec4(texture(u_texture, vec2(0.0)).ra, 0.0, 1.0); }";
       let texture;
-      const uniformMap = {
-        u_texture: function () {
-          return texture;
-        },
-      };
 
-      beforeAll(function () {
-        context = createContext(contextOptions);
+      async function expectSample(
+        expected,
+        {
+          gpuContext = context,
+          image = texture,
+          x = 0,
+          y = 0,
+          luminanceAlpha = false,
+          mip = 0,
+          epsilon = 0,
+        } = {},
+      ) {
+        const uv = `vec2f(${x}, ${1 - y})`;
+        const filterable =
+          image.pixelDatatype !== PixelDatatype.FLOAT ||
+          gpuContext.textureFloatLinear;
+        const command = gpuContext.createViewportQuadCommand(
+          `
+          @group(0) @binding(0) var image: texture_2d<f32>;
+          ${filterable ? "@group(0) @binding(1) var imageSampler: sampler;" : ""}
+          @fragment fn main() -> @location(0) vec4f {
+            ${
+              filterable
+                ? `let color = textureSampleLevel(image, imageSampler, ${uv}, ${mip}.0);`
+                : `let size = vec2i(textureDimensions(image, ${mip}));
+                  let texel = clamp(vec2i(${uv} * vec2f(size)), vec2i(0), size - vec2i(1));
+                  let color = textureLoad(image, texel, ${mip});`
+            }
+            return ${luminanceAlpha ? "vec4f(color.ra, 0.0, 1.0)" : "color"};
+          }`,
+          {
+            textureBindings: [{ texture: "image", sampler: filterable }],
+            uniformMap: { image: () => image },
+          },
+        );
+        try {
+          const pixels = await readWebGPUPixels(gpuContext, () =>
+            command.execute(gpuContext),
+          );
+          expectWebGPUPixels(pixels, expected, epsilon);
+        } finally {
+          command.shaderProgram.destroy();
+        }
+      }
+
+      beforeAll(async function () {
+        context = await createWebGPUContext();
         const promises = [];
         promises.push(
           Resource.fetchImage("./Data/Images/Green.png").then(function (image) {
@@ -78,24 +311,6 @@ describe(
             preferImageBitmap: true,
           }).then(function (image) {
             blueOverRedFlippedImage = image;
-          }),
-        );
-        promises.push(
-          Resource.fetchImage("./Data/Images/Red16x16.png").then(
-            function (image) {
-              red16x16Image = image;
-            },
-          ),
-        );
-
-        const resource = Resource.createIfNeeded("./Data/Images/Green4x4.ktx2");
-        const loadPromise = resource.fetchArrayBuffer();
-        promises.push(
-          loadPromise.then(function (buffer) {
-            const promise = KTX2Transcoder.transcode(buffer, {});
-            return promise.then(function (result) {
-              greenKTX2Image = result;
-            });
           }),
         );
 
@@ -139,139 +354,33 @@ describe(
         expect(texture.pixelDatatype).toEqual(PixelDatatype.UNSIGNED_BYTE);
       });
 
-      it("can create a texture from the framebuffer", function () {
-        const command = new ClearCommand({
-          color: Color.RED,
-        });
-        command.execute(context);
-
-        texture = Texture.fromFramebuffer({
-          context: context,
-        });
-
-        const expectedWidth = context.canvas.clientWidth;
-        const expectedHeight = context.canvas.clientHeight;
-        expect(texture.width).toEqual(expectedWidth);
-        expect(texture.height).toEqual(expectedHeight);
-        expect(texture.sizeInBytes).toEqual(
-          expectedWidth *
-            expectedHeight *
-            PixelFormat.componentsLength(texture.pixelFormat),
-        );
-
-        command.color = Color.WHITE;
-        command.execute(context);
-        expect(context).toReadPixels([255, 255, 255, 255]);
-
-        expect({
-          context: context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-        }).contextToRender([255, 0, 0, 255]);
-      });
-
-      it("can copy from the framebuffer", function () {
-        texture = new Texture({
-          context: context,
-          source: blueImage,
-          pixelFormat: PixelFormat.RGB,
-        });
-
-        // Render blue
-        expect({
-          context: context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-        }).contextToRender([0, 0, 255, 255]);
-
-        // Clear to red
-        const command = new ClearCommand({
-          color: Color.RED,
-        });
-        command.execute(context);
-        expect(context).toReadPixels(Color.RED.toBytes());
-
-        texture.copyFromFramebuffer();
-
-        const expectedWidth = context.canvas.clientWidth;
-        const expectedHeight = context.canvas.clientHeight;
-        expect(texture.width).toEqual(expectedWidth);
-        expect(texture.height).toEqual(expectedHeight);
-        expect(texture.sizeInBytes).toEqual(
-          expectedWidth *
-            expectedHeight *
-            PixelFormat.componentsLength(texture.pixelFormat),
-        );
-
-        // Clear to white
-        command.color = Color.WHITE;
-        command.execute(context);
-        expect(context).toReadPixels(Color.WHITE.toBytes());
-
-        // Render red
-        expect({
-          context: context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-        }).contextToRender([255, 0, 0, 255]);
-      });
-
-      it("draws the expected texture color", function () {
+      it("draws the expected texture color", async function () {
         texture = new Texture({
           context: context,
           source: blueImage,
           pixelFormat: PixelFormat.RGBA,
         });
 
-        expect({
-          context: context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-        }).contextToRender([0, 0, 255, 255]);
+        await expectSample([0, 0, 255, 255]);
       });
 
-      it("cannot flip texture when using ImageBitmap", function () {
-        const topColor = new Color(0.0, 0.0, 1.0, 1.0);
-        let bottomColor = new Color(1.0, 0.0, 0.0, 1.0);
-
-        return Resource.supportsImageBitmapOptions().then(
-          function (supportsImageBitmapOptions) {
-            if (supportsImageBitmapOptions) {
-              // When imageBitmapOptions is supported, flipY on texture upload is ignored.
-              bottomColor = topColor;
-            }
-
-            texture = new Texture({
-              context: context,
-              source: blueOverRedFlippedImage,
-              pixelFormat: PixelFormat.RGBA,
-              flipY: false,
-            });
-
-            expect({
-              context: context,
-              fragmentShader: fs,
-              uniformMap: uniformMap,
-            }).contextToRender(topColor.toBytes());
-
-            // Flip the texture.
-            texture = new Texture({
-              context: context,
-              source: blueOverRedFlippedImage,
-              pixelFormat: PixelFormat.RGBA,
-              flipY: true,
-            });
-
-            expect({
-              context: context,
-              fragmentShader: fs,
-              uniformMap: uniformMap,
-            }).contextToRender(bottomColor.toBytes());
-          },
-        );
+      it("flips an ImageBitmap upload when requested", async function () {
+        texture = new Texture({
+          context,
+          source: blueOverRedFlippedImage,
+          flipY: true,
+        });
+        await expectSample(Color.BLUE.toBytes(), { y: 0.75 });
+        texture.destroy();
+        texture = new Texture({
+          context,
+          source: blueOverRedFlippedImage,
+          flipY: false,
+        });
+        await expectSample(Color.RED.toBytes(), { y: 0.75 });
       });
 
-      it("draws the expected floating-point texture color", function () {
+      it("draws the expected floating-point texture color", async function () {
         if (!context.floatingPointTexture) {
           return;
         }
@@ -297,14 +406,10 @@ describe(
 
         expect(texture.sizeInBytes).toEqual(16);
 
-        expect({
-          context: context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-        }).contextToRender(color.toBytes());
+        await expectSample(color.toBytes());
       });
 
-      it("draws the expected floating-point texture color with linear filtering", function () {
+      it("draws the expected floating-point texture color with linear filtering", async function () {
         if (!context.floatingPointTexture) {
           return;
         }
@@ -341,30 +446,17 @@ describe(
 
         expect(texture.sizeInBytes).toEqual(32);
 
-        const fs =
-          "uniform sampler2D u_texture;" +
-          "void main() { out_FragColor = texture(u_texture, vec2(0.5, 0.0)); }";
-
         if (!context.textureFloatLinear) {
-          expect({
-            context: context,
-            fragmentShader: fs,
-            uniformMap: uniformMap,
-            epsilon: 1,
-          }).contextToRender(color1.toBytes());
+          await expectSample(color1.toBytes(), { x: 0.5, epsilon: 1 });
         } else {
           Color.multiplyByScalar(color0, 1.0 - 0.5, color0);
           Color.multiplyByScalar(color1, 0.5, color1);
           Color.add(color0, color1, color1);
-          expect({
-            context: context,
-            fragmentShader: fs,
-            uniformMap: uniformMap,
-          }).contextToRender(color1.toBytes());
+          await expectSample(color1.toBytes(), { x: 0.5, epsilon: 1 });
         }
       });
 
-      it("draws the expected half floating-point texture color", function () {
+      it("draws the expected half floating-point texture color", async function () {
         if (!context.halfFloatingPointTexture) {
           return;
         }
@@ -386,14 +478,10 @@ describe(
 
         expect(texture.sizeInBytes).toEqual(8);
 
-        expect({
-          context: context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-        }).contextToRender(color.toBytes());
+        await expectSample(color.toBytes());
       });
 
-      it("draws the expected half floating-point texture color with linear filtering", function () {
+      it("draws the expected half floating-point texture color with linear filtering", async function () {
         if (!context.halfFloatingPointTexture) {
           return;
         }
@@ -414,156 +502,64 @@ describe(
             arrayBufferView: floats,
           },
           flipY: false,
+          sampler: new Sampler({
+            minificationFilter: TextureMinificationFilter.LINEAR,
+            magnificationFilter: TextureMagnificationFilter.LINEAR,
+          }),
         });
 
         expect(texture.sizeInBytes).toEqual(16);
 
-        const fs =
-          "uniform sampler2D u_texture;" +
-          "void main() { out_FragColor = texture(u_texture, vec2(0.5, 0.0)); }";
-
         if (!context.textureHalfFloatLinear) {
-          expect({
-            context: context,
-            fragmentShader: fs,
-            uniformMap: uniformMap,
-            epsilon: 1,
-          }).contextToRender(color1.toBytes());
+          await expectSample(color1.toBytes(), { x: 0.5, epsilon: 1 });
         } else {
           Color.multiplyByScalar(color0, 1.0 - 0.5, color0);
           Color.multiplyByScalar(color1, 0.5, color1);
           Color.add(color0, color1, color1);
-          expect({
-            context: context,
-            fragmentShader: fs,
-            uniformMap: uniformMap,
-          }).contextToRender(color1.toBytes());
+          await expectSample(color1.toBytes(), { x: 0.5, epsilon: 1 });
         }
       });
 
-      it("draws the expected Basis compressed texture color", function () {
-        if (!context.supportsBasis) {
-          return;
-        }
-
-        texture = new Texture({
-          context: context,
-          pixelFormat: greenBasisKTX2Image.internalFormat,
-          source: {
-            width: greenBasisKTX2Image.width,
-            height: greenBasisKTX2Image.height,
-            arrayBufferView: greenBasisKTX2Image.bufferView,
-          },
+      it("renders with premultiplied alpha", async function () {
+        const alphaContext = await createWebGPUContext({
+          alphaMode: "premultiplied",
         });
-
-        expect(texture.sizeInBytes).toBe(8);
-
-        expect({
-          context: context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-        }).contextToRenderAndCall(function (color) {
-          return expect(color).toEqualEpsilon([2, 255, 2, 255], 2);
-        });
-      });
-
-      it("draws the expected KTX2 uncompressed texture color", function () {
-        texture = new Texture({
-          context: context,
-          pixelFormat: greenKTX2Image.internalFormat,
-          source: {
-            width: greenKTX2Image.width,
-            height: greenKTX2Image.height,
-            arrayBufferView: greenKTX2Image.bufferView,
-          },
-        });
-
-        expect(texture.sizeInBytes).toBe(48);
-
-        expect({
-          context: context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-        }).contextToRenderAndCall(function (color) {
-          return expect(color).toEqualEpsilon([0, 255, 24, 255], 2);
-        });
-      });
-
-      it("renders with premultiplied alpha", function () {
-        const alphaContextOptions = Object.assign(
-          {
-            webgl: {
-              alpha: true,
-            },
-          },
-          contextOptions,
-        );
-        const alphaContext = createContext(alphaContextOptions);
         const texture = new Texture({
           context: alphaContext,
           source: blueAlphaImage,
           pixelFormat: PixelFormat.RGBA,
           preMultiplyAlpha: true,
         });
-        const uniformMap = {
-          u_texture: function () {
-            return texture;
-          },
-        };
-
         expect(texture.preMultiplyAlpha).toEqual(true);
-        expect({
-          context: alphaContext,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
+        await expectSample([0, 0, 127, 127], {
+          gpuContext: alphaContext,
+          image: texture,
           epsilon: 1,
-        }).contextToRender([0, 0, 127, 127]);
+        });
 
         texture.destroy();
         alphaContext.destroyForSpecs();
       });
 
-      it("draws textured blue and red points", function () {
+      it("draws textured blue and red points", async function () {
         texture = new Texture({
           context: context,
           source: blueOverRedImage,
           pixelFormat: PixelFormat.RGBA,
         });
 
-        let fragmentShaderSource = "";
-        fragmentShaderSource += "uniform sampler2D u_texture;";
-        fragmentShaderSource += "uniform mediump vec2 u_txCoords;";
-        fragmentShaderSource +=
-          "void main() { out_FragColor = texture(u_texture, u_txCoords); }";
-
         let txCoords;
-        const um = {
-          u_texture: function () {
-            return texture;
-          },
-          u_txCoords: function () {
-            return txCoords;
-          },
-        };
 
         // Blue on top
         txCoords = new Cartesian2(0.5, 0.75);
-        expect({
-          context: context,
-          fragmentShader: fragmentShaderSource,
-          uniformMap: um,
-        }).contextToRender([0, 0, 255, 255]);
+        await expectSample([0, 0, 255, 255], { x: txCoords.x, y: txCoords.y });
 
         // Red on bottom
         txCoords = new Cartesian2(0.5, 0.25);
-        expect({
-          context: context,
-          fragmentShader: fragmentShaderSource,
-          uniformMap: um,
-        }).contextToRender([255, 0, 0, 255]);
+        await expectSample([255, 0, 0, 255], { x: txCoords.x, y: txCoords.y });
       });
 
-      it("draws the expected luminance texture color", function () {
+      it("draws the expected luminance texture color", async function () {
         const color = new Color(0.6, 0.6, 0.6, 1.0);
         const arrayBufferView = new Uint8Array([153]);
 
@@ -579,14 +575,10 @@ describe(
           flipY: false,
         });
 
-        expect({
-          context: context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-        }).contextToRender(color.toBytes());
+        await expectSample(color.toBytes());
       });
 
-      it("draws the expected luminance alpha texture color", function () {
+      it("draws the expected luminance alpha texture color", async function () {
         const color = new Color(0.6, 0.8, 0.0, 1.0);
         const arrayBufferView = new Uint8Array([153, 204]);
 
@@ -602,14 +594,10 @@ describe(
           flipY: false,
         });
 
-        expect({
-          context: context,
-          fragmentShader: fsLuminanceAlpha,
-          uniformMap: uniformMap,
-        }).contextToRender(color.toBytes());
+        await expectSample(color.toBytes(), { luminanceAlpha: true });
       });
 
-      it("can be created from a typed array", function () {
+      it("can be created from a typed array", async function () {
         const bytes = new Uint8Array([0, 255, 0, 255]);
 
         texture = new Texture({
@@ -627,14 +615,10 @@ describe(
         expect(texture.height).toEqual(1);
         expect(texture.sizeInBytes).toEqual(4);
 
-        expect({
-          context: context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-        }).contextToRender([0, 255, 0, 255]);
+        await expectSample([0, 255, 0, 255]);
       });
 
-      it("can copy from a typed array", function () {
+      it("can copy from a typed array", async function () {
         texture = new Texture({
           context: context,
           pixelFormat: PixelFormat.RGBA,
@@ -656,14 +640,10 @@ describe(
         expect(texture.height).toEqual(1);
         expect(texture.sizeInBytes).toEqual(4);
 
-        expect({
-          context: context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-        }).contextToRender(Color.NAVY.toBytes());
+        await expectSample(Color.NAVY.toBytes());
       });
 
-      it("can copy from a DOM element", function () {
+      it("can copy from a DOM element", async function () {
         texture = new Texture({
           context: context,
           pixelFormat: PixelFormat.RGB,
@@ -676,15 +656,10 @@ describe(
           source: blueImage,
         });
 
-        expect({
-          context: context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-          epsilon: 1,
-        }).contextToRender([0, 0, 255, 255]);
+        await expectSample([0, 0, 255, 255], { epsilon: 1 });
       });
 
-      it("can copy from a DOM element when display dimensions are 0", function () {
+      it("can copy from a DOM element when display dimensions are 0", async function () {
         blueImage.height = 0;
         blueImage.width = 0;
 
@@ -699,52 +674,25 @@ describe(
           source: blueImage,
         });
 
-        expect({
-          context: context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-          epsilon: 1,
-        }).contextToRender([0, 0, 255, 255]);
+        await expectSample([0, 0, 255, 255], { epsilon: 1 });
       });
 
-      it("can replace a subset of a texture", function () {
+      it("can replace a subset of a texture", async function () {
         texture = new Texture({
           context: context,
           source: blueOverRedImage,
           pixelFormat: PixelFormat.RGBA,
         });
 
-        let fragmentShaderSource = "";
-        fragmentShaderSource += "uniform sampler2D u_texture;";
-        fragmentShaderSource += "uniform mediump vec2 u_txCoords;";
-        fragmentShaderSource +=
-          "void main() { out_FragColor = texture(u_texture, u_txCoords); }";
-
         let txCoords;
-        const um = {
-          u_texture: function () {
-            return texture;
-          },
-          u_txCoords: function () {
-            return txCoords;
-          },
-        };
 
         // Blue on top
         txCoords = new Cartesian2(0.5, 0.75);
-        expect({
-          context: context,
-          fragmentShader: fragmentShaderSource,
-          uniformMap: um,
-        }).contextToRender([0, 0, 255, 255]);
+        await expectSample([0, 0, 255, 255], { x: txCoords.x, y: txCoords.y });
 
         // Red on bottom
         txCoords = new Cartesian2(0.5, 0.25);
-        expect({
-          context: context,
-          fragmentShader: fragmentShaderSource,
-          uniformMap: um,
-        }).contextToRender([255, 0, 0, 255]);
+        await expectSample([255, 0, 0, 255], { x: txCoords.x, y: txCoords.y });
 
         // After copy...
         texture.copyFrom({
@@ -755,41 +703,14 @@ describe(
 
         // Now green on top
         txCoords = new Cartesian2(0.5, 0.75);
-        expect({
-          context: context,
-          fragmentShader: fragmentShaderSource,
-          uniformMap: um,
-        }).contextToRender(Color.LIME.toBytes());
+        await expectSample(Color.LIME.toBytes(), {
+          x: txCoords.x,
+          y: txCoords.y,
+        });
 
         // Still red on bottom
         txCoords = new Cartesian2(0.5, 0.25);
-        expect({
-          context: context,
-          fragmentShader: fragmentShaderSource,
-          uniformMap: um,
-        }).contextToRender([255, 0, 0, 255]);
-      });
-
-      it("can generate mipmaps", function () {
-        texture = new Texture({
-          context: context,
-          source: red16x16Image,
-          pixelFormat: PixelFormat.RGBA,
-          sampler: new Sampler({
-            minificationFilter: TextureMinificationFilter.NEAREST_MIPMAP_LINEAR,
-          }),
-        });
-        texture.generateMipmap();
-        expect(texture.sizeInBytes).toEqualEpsilon(
-          (16 * 16 + 8 * 8 + 4 * 4 + 2 * 2 + 1) * 4,
-          1,
-        );
-
-        expect({
-          context: context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-        }).contextToRender([255, 0, 0, 255]);
+        await expectSample([255, 0, 0, 255], { x: txCoords.x, y: txCoords.y });
       });
 
       it("can set a sampler property", function () {
@@ -885,6 +806,7 @@ describe(
           height: height,
           pixelFormat: pixelFormat,
           pixelDatatype: pixelDatatype,
+          mipLevelCount: 1,
         });
         expect(texture.sizeInBytes).toBe(expectedSize);
         texture = texture && texture.destroy();
@@ -922,14 +844,14 @@ describe(
           16,
           PixelFormat.ALPHA,
           PixelDatatype.UNSIGNED_BYTE,
-          256,
+          256 * 4,
         );
         expectTextureByteSize(
           16,
           16,
           PixelFormat.RGB,
           PixelDatatype.UNSIGNED_BYTE,
-          256 * 3,
+          256 * 4,
         );
         expectTextureByteSize(
           16,
@@ -943,14 +865,14 @@ describe(
           16,
           PixelFormat.LUMINANCE,
           PixelDatatype.UNSIGNED_BYTE,
-          256,
+          256 * 4,
         );
         expectTextureByteSize(
           16,
           16,
           PixelFormat.LUMINANCE_ALPHA,
           PixelDatatype.UNSIGNED_BYTE,
-          256 * 2,
+          256 * 4,
         );
       });
 
@@ -1090,48 +1012,6 @@ describe(
         }).toThrowDeveloperError();
       });
 
-      it("throws when creating if pixelFormat is DEPTH_COMPONENT or DEPTH_STENCIL, and WEBGL_depth_texture is not supported", function () {
-        if (!context.depthTexture) {
-          expect(function () {
-            texture = new Texture({
-              context: context,
-              width: 1,
-              height: 1,
-              pixelFormat: PixelFormat.DEPTH_COMPONENT,
-              pixelDatatype: PixelDatatype.UNSIGNED_SHORT,
-            });
-          }).toThrowDeveloperError();
-        }
-      });
-
-      it("throws when creating if pixelDatatype is FLOAT, and OES_texture_float is not supported", function () {
-        if (!context.floatingPointTexture) {
-          expect(function () {
-            texture = new Texture({
-              context: context,
-              width: 1,
-              height: 1,
-              pixelFormat: PixelFormat.RGBA,
-              pixelDatatype: PixelDatatype.FLOAT,
-            });
-          }).toThrowDeveloperError();
-        }
-      });
-
-      it("throws when creating if pixelDatatype = HALF_FLOAT, and OES_texture_half_float is not supported", function () {
-        if (!context.halfFloatingPointTexture) {
-          expect(function () {
-            texture = new Texture({
-              context: context,
-              width: 1,
-              height: 1,
-              pixelFormat: PixelDatatype.RGBA,
-              pixelDatatype: PixelDatatype.HALF_FLOAT,
-            });
-          }).toThrowDeveloperError();
-        }
-      });
-
       it("throws when creating compressed texture and the array buffer source is undefined", function () {
         expect(function () {
           texture = new Texture({
@@ -1241,36 +1121,23 @@ describe(
         }
       });
 
-      it("throws when copying to a texture from the framebuffer with a FLOAT pixel data type", function () {
-        if (context.floatingPointTexture) {
+      [
+        ["floating-point", PixelDatatype.FLOAT],
+        ["half floating-point", PixelDatatype.HALF_FLOAT],
+      ].forEach(([name, datatype]) => {
+        it(`copies the color buffer to a ${name} texture`, async function () {
           texture = new Texture({
-            context: context,
+            context,
             width: 1,
             height: 1,
-            pixelFormat: PixelFormat.RGBA,
-            pixelDatatype: PixelDatatype.FLOAT,
+            pixelDatatype: datatype,
           });
-
-          expect(function () {
+          await readWebGPUPixels(context, () => {
+            new ClearCommand({ color: Color.LIME }).execute(context);
             texture.copyFromFramebuffer();
-          }).toThrowDeveloperError();
-        }
-      });
-
-      it("throws when copying to a texture from the framebuffer with a HALF_FLOAT pixel data type", function () {
-        if (context.halfFloatingPointTexture) {
-          texture = new Texture({
-            context: context,
-            width: 1,
-            height: 1,
-            pixelFormat: PixelFormat.RGBA,
-            pixelDatatype: PixelDatatype.HALF_FLOAT,
           });
-
-          expect(function () {
-            texture.copyFromFramebuffer();
-          }).toThrowDeveloperError();
-        }
+          await expectSample(Color.LIME.toBytes());
+        });
       });
 
       it("throws when copying from the framebuffer with a negative xOffset", function () {
@@ -1500,36 +1367,16 @@ describe(
         }
       });
 
-      describe("WebGL1", function () {
-        it("throws when generating mipmaps with a non-power of two width", function () {
-          if (context.webgl2) {
-            return;
-          }
-          texture = new Texture({
-            context: context,
-            width: 3,
-            height: 2,
-          });
-
-          expect(function () {
-            texture.generateMipmap();
-          }).toThrowDeveloperError();
+      it("generates mipmaps for non-power-of-two dimensions", async function () {
+        texture = new Texture({
+          context,
+          width: 3,
+          height: 2,
+          mipLevelCount: 2,
+          source: { arrayBufferView: new Uint8Array(24).fill(255) },
         });
-
-        it("throws when generating mipmaps with a non-power of two height", function () {
-          if (context.webgl2) {
-            return;
-          }
-          texture = new Texture({
-            context: context,
-            width: 2,
-            height: 3,
-          });
-
-          expect(function () {
-            texture.generateMipmap();
-          }).toThrowDeveloperError();
-        });
+        await withWebGPUValidation(context, () => texture.generateMipmap());
+        await expectSample(Color.WHITE.toBytes(), { mip: 1 });
       });
 
       it("throws when generating mipmaps with an invalid hint", function () {
@@ -1556,7 +1403,7 @@ describe(
           t.destroy();
         }).toThrowDeveloperError();
       });
-    }
+    });
   },
   "WebGL",
 );

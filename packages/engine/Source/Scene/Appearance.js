@@ -14,8 +14,9 @@ import CullFace from "./CullFace.js";
  * @param {boolean} [options.translucent=true] When <code>true</code>, the geometry is expected to appear translucent so {@link Appearance#renderState} has alpha blending enabled.
  * @param {boolean} [options.closed=false] When <code>true</code>, the geometry is expected to be closed so {@link Appearance#renderState} has backface culling enabled.
  * @param {Material} [options.material=Material.ColorType] The material used to determine the fragment color.
- * @param {string} [options.vertexShaderSource] Optional GLSL vertex shader source to override the default vertex shader.
- * @param {string} [options.fragmentShaderSource] Optional GLSL fragment shader source to override the default fragment shader.
+ * @param {string} [options.vertexShaderSource] Optional WGSL source defining <code>fn vertexMain(input: PrimitiveVertexInput) -> vec3f</code>.
+ * @param {object} [options.uniforms] Values used by the WGSL overrides. Read numeric values from <code>appearanceUniforms</code>.
+ * @param {string} [options.fragmentShaderSource] Optional WGSL source defining <code>fn fragmentMain(input: PrimitiveFragmentInput) -> vec4f</code>.
  * @param {object} [options.renderState] Optional render state to override the default render state.
  *
  * @see MaterialAppearance
@@ -49,11 +50,21 @@ function Appearance(options) {
    */
   this.translucent = options.translucent ?? true;
 
+  Appearance._setShaderOverrides(this, options);
   this._vertexShaderSource = options.vertexShaderSource;
   this._fragmentShaderSource = options.fragmentShaderSource;
   this._renderState = options.renderState;
   this._closed = options.closed ?? false;
 }
+
+/**
+ * @private
+ */
+Appearance._setShaderOverrides = function (appearance, options) {
+  appearance._customVertexShaderSource = options.vertexShaderSource;
+  appearance._customFragmentShaderSource = options.fragmentShaderSource;
+  appearance.uniforms = options.uniforms;
+};
 
 Object.defineProperties(Appearance.prototype, {
   /**

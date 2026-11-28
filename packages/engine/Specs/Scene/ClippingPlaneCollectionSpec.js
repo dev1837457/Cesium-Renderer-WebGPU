@@ -240,36 +240,22 @@ describe("Scene/ClippingPlaneCollection", function () {
         modelMatrix: transform,
       });
 
-      let rgba;
-      const gl = scene.frameState.context._gl;
-      spyOn(gl, "texImage2D").and.callFake(
-        function (
-          target,
-          level,
-          xoffset,
-          yoffset,
-          width,
-          height,
-          format,
-          type,
-          arrayBufferView,
-        ) {
-          rgba = arrayBufferView;
-        },
-      );
-
+      const writeTexture = spyOn(
+        scene.context.device.queue,
+        "writeTexture",
+      ).and.callThrough();
       clippingPlanes.update(scene.frameState);
+      const data = writeTexture.calls.mostRecent().args[1];
+      const rgba = data;
       expect(rgba).toBeDefined();
       expect(rgba.length).toEqual(32);
 
-      // Expect two clipping planes to use 4 pixels in the texture, so the first 16 bytes
-      for (let i = 16; i < rgba.length; i++) {
-        expect(rgba[i]).toEqual(0);
-      }
-      const pixel1 = Cartesian4.fromArray(rgba, 0);
-      const pixel2 = Cartesian4.fromArray(rgba, 4);
-      const pixel3 = Cartesian4.fromArray(rgba, 8);
-      const pixel4 = Cartesian4.fromArray(rgba, 12);
+      // WebGPU upload rows run from top to bottom. The planes occupy the bottom row.
+      expect(Array.from(rgba.subarray(0, 16))).toEqual(new Array(16).fill(0));
+      const pixel1 = Cartesian4.fromArray(rgba, 16);
+      const pixel2 = Cartesian4.fromArray(rgba, 20);
+      const pixel3 = Cartesian4.fromArray(rgba, 24);
+      const pixel4 = Cartesian4.fromArray(rgba, 28);
 
       const plane1 = decodeUint8Plane(pixel1, pixel2);
       const plane2 = decodeUint8Plane(pixel3, pixel4);
@@ -361,25 +347,10 @@ describe("Scene/ClippingPlaneCollection", function () {
 
     it("performs partial updates when only a single plane has changed and full texture updates otherwise", function () {
       const scene = createScene();
-      const gl = scene.frameState.context._gl;
-      let copyWidth;
-      let copyHeight;
-      spyOn(gl, "texSubImage2D").and.callFake(
-        function (
-          target,
-          level,
-          xoffset,
-          yoffset,
-          width,
-          height,
-          format,
-          type,
-          arrayBufferView,
-        ) {
-          copyWidth = width;
-          copyHeight = height;
-        },
-      );
+      const writeTexture = spyOn(
+        scene.context.device.queue,
+        "writeTexture",
+      ).and.callThrough();
 
       clippingPlanes = new ClippingPlaneCollection({
         planes: planes,
@@ -404,18 +375,19 @@ describe("Scene/ClippingPlaneCollection", function () {
       expect(packedTexture.isDestroyed()).toBe(false);
 
       // Addition of two planes, expect a full texture update
-      expect(gl.texSubImage2D.calls.count()).toEqual(1);
-      expect(copyWidth).toEqual(packedTexture.width);
-      expect(copyHeight).toEqual(packedTexture.height);
+      expect(writeTexture.calls.count()).toBe(2);
+      expect(writeTexture.calls.mostRecent().args[3]).toEqual([
+        packedTexture.width,
+        packedTexture.height,
+      ]);
 
       // Move target plane for partial update
       targetPlane.distance += 1.0;
       clippingPlanes.update(scene.frameState);
 
       expect(packedTexture.isDestroyed()).toBe(false);
-      expect(gl.texSubImage2D.calls.count()).toEqual(2);
-      expect(copyWidth).toEqual(2);
-      expect(copyHeight).toEqual(1);
+      expect(writeTexture.calls.count()).toBe(3);
+      expect(writeTexture.calls.mostRecent().args[3]).toEqual([2, 1]);
 
       clippingPlanes.destroy();
       scene.destroyForSpecs();
@@ -502,34 +474,23 @@ describe("Scene/ClippingPlaneCollection", function () {
         modelMatrix: transform,
       });
 
-      let rgba;
-      const gl = scene.frameState.context._gl;
-      spyOn(gl, "texImage2D").and.callFake(
-        function (
-          target,
-          level,
-          xoffset,
-          yoffset,
-          width,
-          height,
-          format,
-          type,
-          arrayBufferView,
-        ) {
-          rgba = arrayBufferView;
-        },
-      );
-
+      const writeTexture = spyOn(
+        scene.context.device.queue,
+        "writeTexture",
+      ).and.callThrough();
       clippingPlanes.update(scene.frameState);
+      const data = writeTexture.calls.mostRecent().args[1];
+      const rgba = new Float32Array(
+        data.buffer,
+        data.byteOffset,
+        data.byteLength / 4,
+      );
       expect(rgba).toBeDefined();
       expect(rgba.length).toEqual(16);
 
-      // Expect two clipping planes to use 2 pixels in the texture, so the first 8 floats.
-      for (let i = 8; i < rgba.length; i++) {
-        expect(rgba[i]).toEqual(0);
-      }
-      const plane1 = Plane.fromCartesian4(Cartesian4.fromArray(rgba, 0));
-      const plane2 = Plane.fromCartesian4(Cartesian4.fromArray(rgba, 4));
+      expect(Array.from(rgba.subarray(0, 8))).toEqual(new Array(8).fill(0));
+      const plane1 = Plane.fromCartesian4(Cartesian4.fromArray(rgba, 8));
+      const plane2 = Plane.fromCartesian4(Cartesian4.fromArray(rgba, 12));
 
       expect(
         Cartesian3.equalsEpsilon(
@@ -631,25 +592,10 @@ describe("Scene/ClippingPlaneCollection", function () {
         return;
       }
 
-      const gl = scene.frameState.context._gl;
-      let copyWidth;
-      let copyHeight;
-      spyOn(gl, "texSubImage2D").and.callFake(
-        function (
-          target,
-          level,
-          xoffset,
-          yoffset,
-          width,
-          height,
-          format,
-          type,
-          arrayBufferView,
-        ) {
-          copyWidth = width;
-          copyHeight = height;
-        },
-      );
+      const writeTexture = spyOn(
+        scene.context.device.queue,
+        "writeTexture",
+      ).and.callThrough();
 
       clippingPlanes = new ClippingPlaneCollection({
         planes: planes,
@@ -674,18 +620,19 @@ describe("Scene/ClippingPlaneCollection", function () {
       expect(packedTexture.isDestroyed()).toBe(false);
 
       // Addition of two planes, expect a full texture update
-      expect(gl.texSubImage2D.calls.count()).toEqual(1);
-      expect(copyWidth).toEqual(packedTexture.width);
-      expect(copyHeight).toEqual(packedTexture.height);
+      expect(writeTexture.calls.count()).toBe(2);
+      expect(writeTexture.calls.mostRecent().args[3]).toEqual([
+        packedTexture.width,
+        packedTexture.height,
+      ]);
 
       // Move target plane for partial update
       targetPlane.distance += 1.0;
       clippingPlanes.update(scene.frameState);
 
       expect(packedTexture.isDestroyed()).toBe(false);
-      expect(gl.texSubImage2D.calls.count()).toEqual(2);
-      expect(copyWidth).toEqual(1);
-      expect(copyHeight).toEqual(1);
+      expect(writeTexture.calls.count()).toBe(3);
+      expect(writeTexture.calls.mostRecent().args[3]).toEqual([1, 1]);
 
       clippingPlanes.destroy();
       scene.destroyForSpecs();
@@ -695,8 +642,10 @@ describe("Scene/ClippingPlaneCollection", function () {
   it("does not perform texture updates if the planes are unchanged", function () {
     const scene = createScene();
 
-    const gl = scene.frameState.context._gl;
-    spyOn(gl, "texImage2D").and.callThrough();
+    const writeTexture = spyOn(
+      scene.context.device.queue,
+      "writeTexture",
+    ).and.callThrough();
 
     clippingPlanes = new ClippingPlaneCollection({
       planes: planes,
@@ -704,13 +653,13 @@ describe("Scene/ClippingPlaneCollection", function () {
       edgeColor: Color.RED,
       modelMatrix: transform,
     });
-    expect(gl.texImage2D.calls.count()).toEqual(0);
+    expect(writeTexture).not.toHaveBeenCalled();
 
     clippingPlanes.update(scene.frameState);
-    expect(gl.texImage2D.calls.count()).toEqual(2);
+    expect(writeTexture.calls.count()).toBe(1);
 
     clippingPlanes.update(scene.frameState);
-    expect(gl.texImage2D.calls.count()).toEqual(2);
+    expect(writeTexture.calls.count()).toBe(1);
 
     clippingPlanes.destroy();
     scene.destroyForSpecs();

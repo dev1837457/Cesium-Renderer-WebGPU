@@ -1,5 +1,6 @@
 import {
   BoundingSphere,
+  Cartesian2,
   Cartesian3,
   Clock,
   DeveloperError,
@@ -18,10 +19,12 @@ import {
   Cesium3DTileVectorFeature,
   Cesium3DTileset,
   ConstantPositionProperty,
+  Context,
   Entity,
   getElement,
   Property,
   ScreenSpaceEventType,
+  SharedContext,
   IonGeocoderService,
 } from "@cesium/engine";
 import Animation from "../Animation/Animation.js";
@@ -105,8 +108,11 @@ function getCesium3DTileFeatureName(feature) {
   return "Unnamed Feature";
 }
 
-function pickEntity(viewer, e) {
-  const picked = viewer.scene.pick(e.position);
+async function pickEntity(viewer, position) {
+  const picked = await viewer.scene.pickAsync(position);
+  if (viewer.isDestroyed()) {
+    return undefined;
+  }
   if (defined(picked)) {
     const id = picked.id ?? picked.primitive.id;
     if (id instanceof Entity) {
@@ -126,7 +132,7 @@ function pickEntity(viewer, e) {
   }
 
   // No regular entity picked.  Try picking features from imagery layers.
-  return pickImageryLayerFeature(viewer, e.position);
+  return pickImageryLayerFeature(viewer, position);
 }
 
 const scratchStopTime = new JulianDate();
@@ -341,7 +347,7 @@ function enableVRUI(viewer, enabled) {
  * @property {boolean} [showRenderLoopErrors=true] If true, this widget will automatically display an HTML panel to the user containing the error, if a render loop error occurs.
  * @property {boolean} [useBrowserRecommendedResolution=true] If true, render at the browser's recommended resolution and ignore <code>window.devicePixelRatio</code>.
  * @property {boolean} [automaticallyTrackDataSourceClocks=true] If true, this widget will automatically track the clock settings of newly added DataSources, updating if the DataSource's clock changes.  Set this to false if you want to configure the clock independently.
- * @property {ContextOptions} [contextOptions] Context and WebGL creation properties passed to {@link Scene}.
+ * @property {ContextOptions} [contextOptions] WebGPU device and canvas options passed to {@link Scene}.
  * @property {SceneMode} [sceneMode=SceneMode.SCENE3D] The initial scene mode.
  * @property {MapProjection} [mapProjection=new GeographicProjection(options.ellipsoid)] The map projection to use in 2D and Columbus View modes.
  * @property {Globe|false} [globe=new Globe(options.ellipsoid)] The globe to use in the scene.  If set to <code>false</code>, no globe will be added and the sky atmosphere will be hidden by default.
@@ -358,7 +364,7 @@ function enableVRUI(viewer, enabled) {
  * @property {boolean} [requestRenderMode=false] If true, rendering a frame will only occur when needed as determined by changes within the scene. Enabling reduces the CPU/GPU usage of your application and uses less battery on mobile, but requires using {@link Scene#requestRender} to render a new frame explicitly in this mode. This will be necessary in many cases after making changes to the scene in other parts of the API. See {@link https://cesium.com/blog/2018/01/24/cesium-scene-rendering-performance/|Improving Performance with Explicit Rendering}.
  * @property {number} [maximumRenderTimeChange=0.0] If requestRenderMode is true, this value defines the maximum change in simulation time allowed before a render is requested. See {@link https://cesium.com/blog/2018/01/24/cesium-scene-rendering-performance/|Improving Performance with Explicit Rendering}.
  * @property {number} [depthPlaneEllipsoidOffset=0.0] Adjust the DepthPlane to address rendering artefacts below ellipsoid zero elevation.
- * @property {number} [msaaSamples=4] If provided, this value controls the rate of multisample antialiasing. Typical multisampling rates are 2, 4, and sometimes 8 samples per pixel. Higher sampling rates of MSAA may impact performance in exchange for improved visual quality. This value only applies to WebGL2 contexts that support multisample render targets. Set to 1 to disable MSAA.
+ * @property {number} [msaaSamples=4] The number of samples per pixel for multisample antialiasing. Use 4 for antialiasing or 1 for single-sample rendering.
  */
 
 /**
@@ -389,7 +395,7 @@ function enableVRUI(viewer, enabled) {
  * @example
  * // Initialize the viewer widget with several custom options and mixins.
  * try {
- *   const viewer = new Cesium.Viewer("cesiumContainer", {
+ *   const viewer = await Cesium.Viewer.create("cesiumContainer", {
  *     // Start in Columbus Viewer
  *     sceneMode: Cesium.SceneMode.COLUMBUS_VIEW,
  *     // Use Cesium World Terrain
@@ -928,8 +934,13 @@ Either specify options.terrainProvider instead or set options.baseLayerPicker to
   );
 
   // Subscribe to left clicks and zoom to the picked object.
-  function pickAndTrackObject(e) {
-    const entity = pickEntity(that, e);
+  let trackRequest = 0;
+  async function pickAndTrackObject(e) {
+    const request = ++trackRequest;
+    const entity = await pickEntity(that, Cartesian2.clone(e.position));
+    if (that.isDestroyed() || request !== trackRequest) {
+      return;
+    }
     if (defined(entity)) {
       //Only track the entity if it has a valid position at the current time.
       if (
@@ -944,8 +955,13 @@ Either specify options.terrainProvider instead or set options.baseLayerPicker to
     }
   }
 
-  function pickAndSelectObject(e) {
-    that.selectedEntity = pickEntity(that, e);
+  let selectionRequest = 0;
+  async function pickAndSelectObject(e) {
+    const request = ++selectionRequest;
+    const entity = await pickEntity(that, Cartesian2.clone(e.position));
+    if (!that.isDestroyed() && request === selectionRequest) {
+      that.selectedEntity = entity;
+    }
   }
 
   cesiumWidget.screenSpaceEventHandler.setInputAction(
@@ -2083,4 +2099,21 @@ Viewer.prototype.flyTo = function (target, options) {
  *
  * @see Viewer#extend
  */
+/**
+ * Creates a viewer after initializing its WebGPU device.
+ *
+ * @param {Element|string} container The container for the viewer.
+ * @param {Viewer.ConstructorOptions} [options] The options accepted by the Viewer constructor.
+ * @returns {Promise<Viewer>} The initialized viewer.
+ */
+Viewer.create = async function (container, options) {
+  if (options?.contextOptions instanceof SharedContext) {
+    return new Viewer(container, options);
+  }
+  return Context.withDevice(
+    options?.contextOptions,
+    (contextOptions) => new Viewer(container, { ...options, contextOptions }),
+  );
+};
+
 export default Viewer;

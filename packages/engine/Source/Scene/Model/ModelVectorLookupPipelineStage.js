@@ -118,16 +118,15 @@ function process(renderResources, model, frameState) {
     // The UV coordinates of the camera within the baked rectangle.
     u_vectorCameraUv: function () {
       const rectangle = model._vectorData?.rectangle ?? buildRectangle;
-      const carto = frameState.camera.positionCartographic;
+      const carto = frameState.context.uniformState.eyeCartographic;
 
       const halfWidth = rectangle.width * 0.5;
       const centerLongitude = rectangle.west + halfWidth;
       const longitudeOffset =
-        CesiumMath.negativePiToPi(carto.longitude - centerLongitude) +
-        halfWidth;
+        CesiumMath.negativePiToPi(carto.x - centerLongitude) + halfWidth;
       return Cartesian2.fromElements(
         longitudeOffset / rectangle.width,
-        (carto.latitude - rectangle.south) / rectangle.height,
+        (carto.y - rectangle.south) / rectangle.height,
         scratchCameraUv,
       );
     },

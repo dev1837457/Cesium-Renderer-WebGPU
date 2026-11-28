@@ -1,4 +1,5 @@
 import {
+  Cartesian2,
   Cartesian3,
   Cartographic,
   Color,
@@ -17,6 +18,9 @@ import {
   destroyObject,
 } from "@cesium/core";
 import {
+  BufferPolygon,
+  BufferPolygonCollection,
+  BufferPolygonMaterial,
   Cesium3DContentGroup,
   Cesium3DTilePass,
   Cesium3DTileRefine,
@@ -28,16 +32,23 @@ import {
   ClippingPolygonCollection,
   ContentMetadata,
   GroupMetadata,
+  Globe,
+  HeightReference,
   MetadataClass,
   Pass,
   PerInstanceColorAppearance,
   Primitive,
   RenderState,
+  SingleTileImageryProvider,
   StencilConstants,
 } from "../../../index.js";
 import Cesium3DTilesTester from "../../../../../Specs/Cesium3DTilesTester.js";
-import createScene from "../../../../../Specs/createScene.js";
+import createScene, {
+  createWebGPUScene,
+} from "../../../../../Specs/createScene.js";
+import { readWebGPUScenePixels } from "../../../../../Specs/webgpu.js";
 import createCanvas from "../../../../../Specs/createCanvas.js";
+import pollToPromise from "../../../../../Specs/pollToPromise.js";
 
 describe(
   "Scene/Model/Model3DTileContent",
@@ -129,10 +140,9 @@ describe(
       "./Data/Cesium3DTiles/GeoJson/MultipleFeatures/tileset.json";
 
     let scene;
+    const background = new Uint8Array([0, 0, 0, 255]);
     const centerLongitude = -1.31968;
     const centerLatitude = 0.698874;
-
-    const webglStub = !!window.webglStub;
 
     function setCamera(longitude, latitude, range) {
       // One feature is located at the center, point the camera there
@@ -140,12 +150,12 @@ describe(
       scene.camera.lookAt(center, new HeadingPitchRange(0.0, -1.57, range));
     }
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     beforeEach(function () {
@@ -158,13 +168,52 @@ describe(
     });
 
     describe("geoJSON", function () {
-      beforeEach(function () {
-        setCamera(centerLongitude, centerLatitude, 1.0);
+      const size = 65;
+      let sharedScene;
+      beforeAll(async function () {
+        sharedScene = scene;
+        scene = await createWebGPUScene({ canvas: createCanvas(size, size) });
       });
+
+      afterAll(function () {
+        scene.destroyForSpecs();
+        scene = sharedScene;
+      });
+
+      beforeEach(function () {
+        setCamera(centerLongitude, centerLatitude, 3.0);
+      });
+
+      async function findOutlinePixel() {
+        const pixels = await readWebGPUScenePixels(scene, {
+          width: size,
+          height: size,
+        });
+        const center = (size - 1) / 2;
+        let closest;
+        let closestDistance = Infinity;
+        for (let y = 0; y < size; y++) {
+          for (let x = 0; x < size; x++) {
+            const i = (y * size + x) * 4;
+            if (pixels[i] === 0 && pixels[i + 1] === 0 && pixels[i + 2] === 0) {
+              continue;
+            }
+            const distance = (x - center) ** 2 + (y - center) ** 2;
+            if (distance < closestDistance) {
+              closestDistance = distance;
+              closest = new Cartesian2(x + 0.5, size - y - 0.5);
+            }
+          }
+        }
+        return closest;
+      }
 
       async function rendersGeoJson(url) {
         const tileset = await Cesium3DTilesTester.loadTileset(scene, url);
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        tileset.show = false;
+        expect(await findOutlinePixel()).toBeUndefined();
+        tileset.show = true;
+        expect(await findOutlinePixel()).toBeDefined();
       }
 
       it("renders GeoJSON MultiPolygon", async function () {
@@ -203,26 +252,27 @@ describe(
         expectedFeatureId = expectedFeatureId ?? 0;
         const tileset = await Cesium3DTilesTester.loadTileset(scene, url);
         const content = tileset.root.content;
+        const position = await findOutlinePixel();
+        expect(position).toBeDefined();
         tileset.show = false;
-        expect(scene).toPickPrimitive(undefined);
+        expect(await scene.pickAsync(position)).toBeUndefined();
         tileset.show = true;
-        expect(scene).toPickAndCall(function (result) {
-          expect(result).toBeDefined();
-          expect(result.primitive).toBe(tileset);
-          expect(result.content).toBe(content);
-          const featureId = result.featureId;
-          expect(featureId).toBe(expectedFeatureId);
-          const feature = content.getFeature(featureId);
-          expect(feature).toBeDefined();
+        const result = await scene.pickAsync(position);
+        expect(result).toBeDefined();
+        expect(result.primitive).toBe(tileset);
+        expect(result.content).toBe(content);
+        const featureId = result.featureId;
+        expect(featureId).toBe(expectedFeatureId);
+        const feature = content.getFeature(featureId);
+        expect(feature).toBeDefined();
 
-          if (hasProperties) {
-            expect(feature.getProperty("name")).toBe("UL");
-            expect(feature.getProperty("code")).toBe(12);
-          } else {
-            expect(feature.getProperty("name")).toBeUndefined();
-            expect(feature.getProperty("code")).toBeUndefined();
-          }
-        });
+        if (hasProperties) {
+          expect(feature.getProperty("name")).toBe("UL");
+          expect(feature.getProperty("code")).toBe(12);
+        } else {
+          expect(feature.getProperty("name")).toBeUndefined();
+          expect(feature.getProperty("code")).toBeUndefined();
+        }
       }
 
       it("picks GeoJSON MultiPolygon", async function () {
@@ -268,7 +318,7 @@ describe(
           scene,
           withBatchTableUrl,
         );
-        Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+        await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
       });
 
       it("renders b3dm with a binary batch table", async function () {
@@ -277,7 +327,7 @@ describe(
           withBatchTableBinaryUrl,
         );
 
-        Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+        await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
       });
 
       it("renders b3dm content without batch table", async function () {
@@ -286,7 +336,7 @@ describe(
           withoutBatchTableUrl,
         );
 
-        Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+        await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
       });
 
       it("renders b3dm content without features", async function () {
@@ -294,7 +344,7 @@ describe(
           scene,
           noBatchIdsUrl,
         );
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
       });
 
       it("picks from b3dm", async function () {
@@ -305,17 +355,16 @@ describe(
 
         const content = tileset.root.content;
         tileset.show = false;
-        expect(scene).toPickPrimitive(undefined);
+        expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
         tileset.show = true;
-        expect(scene).toPickAndCall(function (result) {
-          expect(result).toBeDefined();
-          expect(result.primitive).toBe(tileset);
-          expect(result.content).toBe(content);
-          const featureId = result.featureId;
-          expect(featureId).toBe(0);
-          expect(content.hasProperty(featureId, "id")).toBe(false);
-          expect(content.getFeature(featureId)).toBeDefined();
-        });
+        const result = await scene.pickAsync(Cartesian2.ZERO);
+        expect(result).toBeDefined();
+        expect(result.primitive).toBe(tileset);
+        expect(result.content).toBe(content);
+        const featureId = result.featureId;
+        expect(featureId).toBe(0);
+        expect(content.hasProperty(featureId, "id")).toBe(false);
+        expect(content.getFeature(featureId)).toBeDefined();
       });
 
       it("renders with all features translucent", async function () {
@@ -323,7 +372,12 @@ describe(
           scene,
           translucentUrl,
         );
-        Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+        const color = await readWebGPUScenePixels(scene);
+        expect(color).not.toEqual(background);
+        tileset.show = false;
+        expect(await readWebGPUScenePixels(scene)).toEqual(background);
+        tileset.show = true;
+        expect(await readWebGPUScenePixels(scene)).toEqual(color);
       });
 
       it("renders with a mix of opaque and translucent features", async function () {
@@ -332,7 +386,12 @@ describe(
           translucentOpaqueMixUrl,
         );
 
-        Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+        const color = await readWebGPUScenePixels(scene);
+        expect(color).not.toEqual(background);
+        tileset.show = false;
+        expect(await readWebGPUScenePixels(scene)).toEqual(background);
+        tileset.show = true;
+        expect(await readWebGPUScenePixels(scene)).toEqual(color);
       });
 
       it("renders with textures", async function () {
@@ -340,13 +399,13 @@ describe(
           scene,
           texturedUrl,
         );
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
       });
 
       async function expectRenderWithTransform(url) {
         setCamera(centerLongitude, centerLatitude, 15.0);
         const tileset = await Cesium3DTilesTester.loadTileset(scene, url);
-        Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+        await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
 
         const newLongitude = -1.31962;
         const newLatitude = 0.698874;
@@ -367,7 +426,7 @@ describe(
 
         // Move the camera to the new location
         setCamera(newLongitude, newLatitude, 15.0);
-        Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+        await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
       }
 
       it("renders with a tile transform and box bounding volume", async function () {
@@ -389,18 +448,17 @@ describe(
         );
         const content = tileset.root.content;
         tileset.show = false;
-        expect(scene).toPickPrimitive(undefined);
+        expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
         tileset.show = true;
-        expect(scene).toPickAndCall(function (result) {
-          expect(result).toBeDefined();
-          expect(result.primitive).toBe(tileset);
-          expect(result.content).toBe(content);
-          const featureId = result.featureId;
-          expect(featureId).toBe(0);
-          expect(content.batchTable).toBeDefined();
-          expect(content.hasProperty(featureId, "id")).toBe(true);
-          expect(content.getFeature(featureId)).toBeDefined();
-        });
+        const result = await scene.pickAsync(Cartesian2.ZERO);
+        expect(result).toBeDefined();
+        expect(result.primitive).toBe(tileset);
+        expect(result.content).toBe(content);
+        const featureId = result.featureId;
+        expect(featureId).toBe(0);
+        expect(content.batchTable).toBeDefined();
+        expect(content.hasProperty(featureId, "id")).toBe(true);
+        expect(content.getFeature(featureId)).toBeDefined();
       });
 
       it("can get features and properties", async function () {
@@ -448,7 +506,7 @@ describe(
         expect(content.batchTableByteLength).toEqual(batchTexturesByteLength);
 
         // Pick the tile and expect the texture memory to increase
-        scene.pickForSpecs();
+        await scene.pickForSpecs();
         expect(content.geometryByteLength).toEqual(geometryByteLength);
         expect(content.texturesByteLength).toEqual(texturesByteLength);
         expect(content.batchTableByteLength).toEqual(
@@ -520,7 +578,7 @@ describe(
           instancedWithBatchTableUrl,
         );
 
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
       });
 
       it("renders with external gltf", async function () {
@@ -529,7 +587,7 @@ describe(
           instancedExternalGltfUrl,
         );
 
-        Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+        await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
       });
 
       it("renders without normals", async function () {
@@ -538,7 +596,7 @@ describe(
           instancedWithoutNormalsUrl,
         );
 
-        Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+        await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
       });
 
       it("renders with batch table", async function () {
@@ -547,7 +605,7 @@ describe(
           instancedWithBatchTableUrl,
         );
 
-        Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+        await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
       });
 
       it("renders without batch table", async function () {
@@ -556,7 +614,7 @@ describe(
           instancedWithoutBatchTableUrl,
         );
 
-        Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+        await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
       });
 
       it("renders with batch ids", async function () {
@@ -565,7 +623,7 @@ describe(
           instancedWithBatchIdsUrl,
         );
 
-        Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+        await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
       });
 
       it("renders with textures", async function () {
@@ -574,7 +632,7 @@ describe(
           instancedTexturedUrl,
         );
 
-        Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+        await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
       });
 
       it("gets memory usage", async function () {
@@ -614,7 +672,7 @@ describe(
         expect(content.batchTableByteLength).toEqual(batchTexturesByteLength);
 
         // Pick the tile and expect the texture memory to increase
-        scene.pickForSpecs();
+        await scene.pickForSpecs();
         expect(content.geometryByteLength).toEqual(geometryByteLength);
         expect(content.texturesByteLength).toEqual(texturesByteLength);
         expect(content.batchTableByteLength).toEqual(
@@ -630,17 +688,16 @@ describe(
 
         const content = tileset.root.content;
         tileset.show = false;
-        expect(scene).toPickPrimitive(undefined);
+        expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
         tileset.show = true;
-        expect(scene).toPickAndCall(function (result) {
-          expect(result).toBeDefined();
-          expect(result.primitive).toBe(tileset);
-          expect(result.content).toBe(content);
-          const featureId = result.featureId;
-          expect(featureId).toBe(12);
-          expect(content.hasProperty(featureId, "Height")).toBe(true);
-          expect(content.getFeature(featureId)).toBeDefined();
-        });
+        const result = await scene.pickAsync(Cartesian2.ZERO);
+        expect(result).toBeDefined();
+        expect(result.primitive).toBe(tileset);
+        expect(result.content).toBe(content);
+        const featureId = result.featureId;
+        expect(featureId).toBe(12);
+        expect(content.hasProperty(featureId, "Height")).toBe(true);
+        expect(content.getFeature(featureId)).toBeDefined();
       });
     });
 
@@ -660,7 +717,7 @@ describe(
           scene,
           pointCloudRGBAUrl,
         );
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
       });
 
       it("renders point cloud with draco encoded positions, normals, colors, and batch table properties", async function () {
@@ -668,17 +725,19 @@ describe(
           scene,
           pointCloudDracoUrl,
         );
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
         // Test that Draco-encoded batch table properties are functioning correctly
         tileset.style = new Cesium3DTileStyle({
           color: "vec4(Number(${secondaryColor}[0] < 1.0), 0.0, 0.0, 1.0)",
         });
 
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          // Produces a red color
-          expect(rgba[0]).toBeGreaterThan(rgba[1]);
-          expect(rgba[0]).toBeGreaterThan(rgba[2]);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            // Produces a red color
+            expect(rgba[0]).toBeGreaterThan(rgba[1]);
+            expect(rgba[0]).toBeGreaterThan(rgba[2]);
+          },
+        );
       });
 
       it("renders point cloud that is not defined relative to center", async function () {
@@ -686,7 +745,7 @@ describe(
           scene,
           pointCloudWGS84Url,
         );
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
       });
 
       it("renders point cloud with batch table", async function () {
@@ -695,7 +754,7 @@ describe(
           pointCloudBatchedUrl,
         );
 
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
       });
 
       it("renders point cloud with batch table that contains only JSON data", async function () {
@@ -704,7 +763,7 @@ describe(
           pointCloudBatchedJsonOnlyUrl,
         );
 
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
       });
 
       it("renders point cloud with per-point properties", async function () {
@@ -713,7 +772,7 @@ describe(
           pointCloudWithPerPointPropertiesUrl,
         );
 
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
       });
 
       it("renders with debug color", async function () {
@@ -723,13 +782,15 @@ describe(
           pointCloudRGBUrl,
         );
         let color;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          color = rgba;
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            color = rgba;
+          },
+        );
         tileset.debugColorizeTiles = true;
-        expect(renderOptions).notToRender(color);
+        await expectAsync(Promise.resolve(renderOptions)).notToRender(color);
         tileset.debugColorizeTiles = false;
-        expect(renderOptions).toRender(color);
+        await expectAsync(Promise.resolve(renderOptions)).toRender(color);
       });
 
       it("renders pnts with color style", async function () {
@@ -739,30 +800,36 @@ describe(
         );
 
         // Verify render without style
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
 
         // Solid red color
         tileset.style = new Cesium3DTileStyle({
           color: 'color("red")',
         });
-        expect(renderOptions).toRender([255, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).toRender([
+          255, 0, 0, 255,
+        ]);
 
         // Applies translucency
         tileset.style = new Cesium3DTileStyle({
           color: "rgba(255, 0, 0, 0.005)",
         });
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          // Pixel is a darker red
-          expect(rgba[0]).toBeGreaterThan(0);
-          expect(rgba[0]).toBeLessThan(255);
-          expect(rgba[1]).toBe(0);
-          expect(rgba[2]).toBe(0);
-          expect(rgba[3]).toBe(255);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            // Pixel is a darker red
+            expect(rgba[0]).toBeGreaterThan(0);
+            expect(rgba[0]).toBeLessThan(255);
+            expect(rgba[1]).toBe(0);
+            expect(rgba[2]).toBe(0);
+            expect(rgba[3]).toBe(255);
+          },
+        );
 
         // Remove style
         tileset.style = undefined;
-        expect(renderOptions).notToRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).notToRender([
+          0, 0, 0, 255,
+        ]);
       });
 
       it("renders pnts with show style", async function () {
@@ -772,23 +839,29 @@ describe(
         );
 
         // Verify render without style
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
 
         // Apply show style that hides all points
         tileset.style = new Cesium3DTileStyle({
           show: false,
         });
-        expect(renderOptions).toRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).toRender([
+          0, 0, 0, 255,
+        ]);
 
         // Apply show style that shows all points
         tileset.style = new Cesium3DTileStyle({
           show: true,
         });
-        expect(renderOptions).notToRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).notToRender([
+          0, 0, 0, 255,
+        ]);
 
         // Remove style
         tileset.style = undefined;
-        expect(renderOptions).notToRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).notToRender([
+          0, 0, 0, 255,
+        ]);
       });
 
       it("renders pnts with point size style", async function () {
@@ -798,20 +871,24 @@ describe(
         );
 
         // Verify render without style
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
 
         scene.camera.moveDown(5.0);
-        Cesium3DTilesTester.expectRenderBlank(scene, tileset);
+        await Cesium3DTilesTester.expectRenderBlank(scene, tileset);
 
         // Apply pointSize style
         tileset.style = new Cesium3DTileStyle({
           pointSize: 5.0,
         });
-        expect(renderOptions).notToRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).notToRender([
+          0, 0, 0, 255,
+        ]);
 
         // Remove style
         tileset.style = undefined;
-        expect(renderOptions).toRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).toRender([
+          0, 0, 0, 255,
+        ]);
       });
 
       it("renders pnts with style using point cloud semantics", async function () {
@@ -821,33 +898,41 @@ describe(
         );
 
         // Verify render without style
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
 
         // Apply color style with semantic
         tileset.style = new Cesium3DTileStyle({
           color: "vec4(${COLOR}[0], 0.0, 0.0, 1.0)",
         });
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba[0]).toBeGreaterThan(0);
-          expect(rgba[1]).toBe(0);
-          expect(rgba[2]).toBe(0);
-          expect(rgba[3]).toBe(255);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba[0]).toBeGreaterThan(0);
+            expect(rgba[1]).toBe(0);
+            expect(rgba[2]).toBe(0);
+            expect(rgba[3]).toBe(255);
+          },
+        );
 
         // Apply show style with semantic
         tileset.style = new Cesium3DTileStyle({
           show: "${POSITION}[0] > -50.0",
         });
-        expect(renderOptions).notToRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).notToRender([
+          0, 0, 0, 255,
+        ]);
 
         tileset.style = new Cesium3DTileStyle({
           show: "${POSITION}[0] > 50.0",
         });
-        expect(renderOptions).toRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).toRender([
+          0, 0, 0, 255,
+        ]);
 
         // Remove style
         tileset.style = undefined;
-        expect(renderOptions).notToRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).notToRender([
+          0, 0, 0, 255,
+        ]);
       });
 
       it("renders pnts with style using point cloud properties", async function () {
@@ -857,22 +942,28 @@ describe(
         );
 
         // Verify render without style
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
 
         // Apply show style with property
         tileset.style = new Cesium3DTileStyle({
           show: "${temperature} > 1.0",
         });
-        expect(renderOptions).toRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).toRender([
+          0, 0, 0, 255,
+        ]);
 
         tileset.style = new Cesium3DTileStyle({
           show: "${temperature} > 0.1",
         });
-        expect(renderOptions).notToRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).notToRender([
+          0, 0, 0, 255,
+        ]);
 
         // Remove style
         tileset.style = undefined;
-        expect(renderOptions).notToRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).notToRender([
+          0, 0, 0, 255,
+        ]);
       });
 
       it("renders pnts with style using point cloud properties (unicode)", async function () {
@@ -882,23 +973,27 @@ describe(
         );
 
         // Verify render without style
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
 
         tileset.style = new Cesium3DTileStyle({
           color: "color() * ${temperature_}",
         });
 
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          // Pixel color is some shade of gray
-          expect(rgba[0]).toBe(rgba[1]);
-          expect(rgba[0]).toBe(rgba[2]);
-          expect(rgba[0]).toBeGreaterThan(0);
-          expect(rgba[0]).toBeLessThan(255);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            // Pixel color is some shade of gray
+            expect(rgba[0]).toBe(rgba[1]);
+            expect(rgba[0]).toBe(rgba[2]);
+            expect(rgba[0]).toBeGreaterThan(0);
+            expect(rgba[0]).toBeLessThan(255);
+          },
+        );
 
         // Remove style
         tileset.style = undefined;
-        expect(renderOptions).notToRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).notToRender([
+          0, 0, 0, 255,
+        ]);
       });
 
       it("renders pnts with style and normals", async function () {
@@ -908,24 +1003,28 @@ describe(
         );
 
         // Verify render without style
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
 
         tileset.style = new Cesium3DTileStyle({
           color: 'color("red")',
           pointSize: 5.0,
         });
 
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba[0]).toBeGreaterThan(0);
-          expect(rgba[0]).toBeLessThan(255);
-          expect(rgba[1]).toBe(0);
-          expect(rgba[2]).toBe(0);
-          expect(rgba[3]).toBe(255);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba[0]).toBeGreaterThan(0);
+            expect(rgba[0]).toBeLessThan(255);
+            expect(rgba[1]).toBe(0);
+            expect(rgba[2]).toBe(0);
+            expect(rgba[3]).toBe(255);
+          },
+        );
 
         // Remove style
         tileset.style = undefined;
-        expect(renderOptions).notToRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).notToRender([
+          0, 0, 0, 255,
+        ]);
       });
 
       it("throws if style references the NORMAL semantic for pnts without normals", async function () {
@@ -935,7 +1034,7 @@ describe(
         );
 
         // Verify render without style
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
 
         tileset.style = new Cesium3DTileStyle({
           color: "${NORMAL}[0] > 0.5",
@@ -953,40 +1052,36 @@ describe(
         );
         const content = tileset.root.content;
         tileset.show = false;
-        expect(scene).toPickPrimitive(undefined);
+        await expectAsync(Promise.resolve(scene)).toPickPrimitive(undefined);
         tileset.show = true;
-        expect(scene).toPickAndCall(function (result) {
-          expect(result).toBeDefined();
-          expect(result.primitive).toBe(tileset);
-          expect(result.content).toBe(content);
-        });
+        await expectAsync(Promise.resolve(scene)).toPickAndCall(
+          function (result) {
+            expect(result).toBeDefined();
+            expect(result.primitive).toBe(tileset);
+            expect(result.content).toBe(content);
+          },
+        );
       });
 
       it("picks based on batchId", async function () {
-        await Cesium3DTilesTester.loadTileset(scene, pointCloudBatchedUrl);
+        const tileset = await Cesium3DTilesTester.loadTileset(
+          scene,
+          pointCloudBatchedUrl,
+        );
+        await Cesium3DTilesTester.waitForTileContentReady(scene, tileset.root);
 
-        // Get the original color
-        let color;
-        expect(scene).toRenderAndCall(function (rgba) {
-          color = rgba;
-        });
+        const color = await readWebGPUScenePixels(scene);
+        expect(color).not.toEqual(background);
 
-        // Change the color of the picked feature to yellow
-        expect(scene).toPickAndCall(function (first) {
-          expect(first).toBeDefined();
+        const first = await scene.pickAsync(Cartesian2.ZERO);
+        expect(first).toBeDefined();
+        first.color = Color.clone(Color.YELLOW, first.color);
+        expect(await readWebGPUScenePixels(scene)).not.toEqual(color);
 
-          first.color = Color.clone(Color.YELLOW, first.color);
-
-          // Expect the pixel color to be some shade of yellow
-          expect(scene).notToRender(color);
-
-          // Turn show off. Expect a different feature to get picked.
-          first.show = false;
-          expect(scene).toPickAndCall(function (second) {
-            expect(second).toBeDefined();
-            expect(second).not.toBe(first);
-          });
-        });
+        first.show = false;
+        const second = await scene.pickAsync(Cartesian2.ZERO);
+        expect(second).toBeDefined();
+        expect(second).not.toBe(first);
       });
 
       it("point cloud without batch table works", async function () {
@@ -1028,11 +1123,6 @@ describe(
       });
 
       it("Supports back face culling when there are per-point normals", async function () {
-        // Since this test relies on picking, it will not work properly with webglStub
-        if (webglStub) {
-          return;
-        }
-
         const tileset = await Cesium3DTilesTester.loadTileset(
           scene,
           pointCloudBatchedUrl,
@@ -1045,16 +1135,20 @@ describe(
         // Set culling to true
         tileset.pointCloudShading.backFaceCulling = true;
 
-        expect(scene).toDrillPickAndCall(function (pickedObjects) {
-          pickedCountCulling = pickedObjects.length;
-        });
+        await expectAsync(Promise.resolve(scene)).toDrillPickAndCall(
+          function (pickedObjects) {
+            pickedCountCulling = pickedObjects.length;
+          },
+        );
 
         // Set culling to false
         tileset.pointCloudShading.backFaceCulling = false;
 
-        expect(scene).toDrillPickAndCall(function (pickedObjects) {
-          pickedCount = pickedObjects.length;
-        });
+        await expectAsync(Promise.resolve(scene)).toDrillPickAndCall(
+          function (pickedObjects) {
+            pickedCount = pickedObjects.length;
+          },
+        );
 
         expect(pickedCount).toBeGreaterThan(pickedCountCulling);
       });
@@ -1073,9 +1167,9 @@ describe(
         // 1000 points
         const expectedGeometryMemory = [
           1000 * 12, // 3 floats (xyz)
-          1000 * 15, // 3 floats (xyz), 3 bytes (rgb)
-          1000 * 27, // 3 floats (xyz), 3 bytes (rgb), 3 floats (normal)
-          1000 * 11, // 3 shorts (quantized xyz), 3 bytes (rgb), 2 bytes (oct-encoded normal)
+          1000 * 16, // 3 floats (xyz), packed RGBA
+          1000 * 28, // 3 floats (xyz), packed RGBA, 3 floats (normal)
+          1000 * 28, // Dequantized xyz, packed RGBA, decoded normal
         ];
 
         const tilesets = await Promise.all(promises);
@@ -1097,17 +1191,16 @@ describe(
 
         const content = tileset.root.content;
         tileset.show = false;
-        expect(scene).toPickPrimitive(undefined);
+        expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
         tileset.show = true;
-        expect(scene).toPickAndCall(function (result) {
-          expect(result).toBeDefined();
-          expect(result.primitive).toBe(tileset);
-          expect(result.content).toBe(content);
-          const featureId = result.featureId;
-          expect(featureId).toBe(12);
-          expect(content.hasProperty(featureId, "Height")).toBe(true);
-          expect(content.getFeature(featureId)).toBeDefined();
-        });
+        const result = await scene.pickAsync(Cartesian2.ZERO);
+        expect(result).toBeDefined();
+        expect(result.primitive).toBe(tileset);
+        expect(result.content).toBe(content);
+        const featureId = result.featureId;
+        expect(featureId).toBe(12);
+        expect(content.hasProperty(featureId, "Height")).toBe(true);
+        expect(content.getFeature(featureId)).toBeDefined();
       });
 
       it("gets memory usage for batch point cloud", async function () {
@@ -1118,9 +1211,8 @@ describe(
 
         const content = tileset.root.content;
 
-        // Point cloud consists of positions, colors, normals, and batchIds
-        // 3 floats (xyz), 3 floats (normal), 1 byte (batchId)
-        const pointCloudGeometryMemory = 1000 * 25;
+        // 3 floats (xyz), 3 floats (normal), 1 uint32 (feature ID)
+        const pointCloudGeometryMemory = 1000 * 28;
 
         // 2 properties each with 8 features each
         // dimensions: VEC3 of FLOAT
@@ -1146,7 +1238,7 @@ describe(
         );
 
         // Pick the tile and expect the texture memory to increase
-        scene.pickForSpecs();
+        await scene.pickForSpecs();
         expect(content.geometryByteLength).toEqual(pointCloudGeometryMemory);
         expect(content.texturesByteLength).toEqual(0);
         expect(content.batchTableByteLength).toEqual(
@@ -1181,51 +1273,60 @@ describe(
 
         tileset.pointCloudShading.eyeDomeLighting = false;
         tileset.root.refine = Cesium3DTileRefine.REPLACE;
-        postLoadCallback(scene, tileset);
-        scene.destroyForSpecs();
+        try {
+          await postLoadCallback(scene, tileset);
+        } finally {
+          scene.destroyForSpecs();
+        }
       }
 
       it("attenuates points based on geometric error", async function () {
-        await attenuationTest(function (scene, tileset) {
+        await attenuationTest(async function (scene, tileset) {
           tileset.pointCloudShading.attenuation = true;
           tileset.pointCloudShading.geometricErrorScale = 1.0;
           tileset.pointCloudShading.maximumAttenuation = undefined;
           tileset.pointCloudShading.baseResolution = undefined;
           tileset.maximumScreenSpaceError = 16;
-          expect(scene).toRenderPixelCountAndCall(function (pixelCount) {
-            expect(pixelCount).toBeGreaterThan(noAttenuationPixelCount);
-          });
+          await expectAsync(Promise.resolve(scene)).toRenderPixelCountAndCall(
+            function (pixelCount) {
+              expect(pixelCount).toBeGreaterThan(noAttenuationPixelCount);
+            },
+          );
         });
       });
 
       it("modulates attenuation using the tileset screen space error", async function () {
-        await attenuationTest(function (scene, tileset) {
+        await attenuationTest(async function (scene, tileset) {
           tileset.pointCloudShading.attenuation = true;
           tileset.pointCloudShading.geometricErrorScale = 1.0;
           tileset.pointCloudShading.maximumAttenuation = undefined;
           tileset.pointCloudShading.baseResolution = undefined;
           tileset.maximumScreenSpaceError = 1;
-          expect(scene).toRenderPixelCountAndCall(function (pixelCount) {
-            expect(pixelCount).toEqual(noAttenuationPixelCount);
-          });
+          await expectAsync(Promise.resolve(scene)).toRenderPixelCountAndCall(
+            function (pixelCount) {
+              expect(pixelCount).toEqual(noAttenuationPixelCount);
+            },
+          );
         });
       });
 
       it("modulates attenuation using the maximumAttenuation parameter", async function () {
-        await attenuationTest(function (scene, tileset) {
+        await attenuationTest(async function (scene, tileset) {
           tileset.pointCloudShading.attenuation = true;
           tileset.pointCloudShading.geometricErrorScale = 1.0;
           tileset.pointCloudShading.maximumAttenuation = 1;
           tileset.pointCloudShading.baseResolution = undefined;
           tileset.maximumScreenSpaceError = 16;
-          expect(scene).toRenderPixelCountAndCall(function (pixelCount) {
-            expect(pixelCount).toEqual(noAttenuationPixelCount);
-          });
+          await expectAsync(Promise.resolve(scene)).toRenderPixelCountAndCall(
+            function (pixelCount) {
+              expect(pixelCount).toEqual(noAttenuationPixelCount);
+            },
+          );
         });
       });
 
       it("modulates attenuation using the baseResolution parameter", async function () {
-        await attenuationTest(function (scene, tileset) {
+        await attenuationTest(async function (scene, tileset) {
           // pointCloudNoColorUrl is a single tile with GeometricError = 0,
           // which results in default baseResolution being computed
           tileset.pointCloudShading.attenuation = true;
@@ -1233,43 +1334,143 @@ describe(
           tileset.pointCloudShading.maximumAttenuation = undefined;
           tileset.pointCloudShading.baseResolution = 0.2;
           tileset.maximumScreenSpaceError = 16;
-          expect(scene).toRenderPixelCountAndCall(function (pixelCount) {
-            expect(pixelCount).toEqual(noAttenuationPixelCount);
-          });
+          await expectAsync(Promise.resolve(scene)).toRenderPixelCountAndCall(
+            function (pixelCount) {
+              expect(pixelCount).toEqual(noAttenuationPixelCount);
+            },
+          );
         });
       });
 
       it("modulates attenuation using the geometricErrorScale parameter", async function () {
-        await attenuationTest(function (scene, tileset) {
+        await attenuationTest(async function (scene, tileset) {
           tileset.pointCloudShading.attenuation = true;
           tileset.pointCloudShading.geometricErrorScale = 0.2;
           tileset.pointCloudShading.maximumAttenuation = undefined;
           tileset.pointCloudShading.baseResolution = 1.0;
           tileset.maximumScreenSpaceError = 1;
-          expect(scene).toRenderPixelCountAndCall(function (pixelCount) {
-            expect(pixelCount).toEqual(noAttenuationPixelCount);
-          });
+          await expectAsync(Promise.resolve(scene)).toRenderPixelCountAndCall(
+            function (pixelCount) {
+              expect(pixelCount).toEqual(noAttenuationPixelCount);
+            },
+          );
         });
       });
 
       it("attenuates points based on geometric error in 2D", async function () {
-        await attenuationTest(function (scene, tileset) {
+        await attenuationTest(async function (scene, tileset) {
           scene.morphTo2D(0);
           tileset.pointCloudShading.attenuation = true;
           tileset.pointCloudShading.geometricErrorScale = 1.0;
           tileset.pointCloudShading.maximumAttenuation = undefined;
           tileset.pointCloudShading.baseResolution = undefined;
           tileset.maximumScreenSpaceError = 16;
-          expect(scene).toRenderPixelCountAndCall(function (pixelCount) {
-            expect(pixelCount).toBeGreaterThan(noAttenuationPixelCount);
-          });
+          await expectAsync(Promise.resolve(scene)).toRenderPixelCountAndCall(
+            function (pixelCount) {
+              expect(pixelCount).toBeGreaterThan(noAttenuationPixelCount);
+            },
+          );
         });
       });
     });
 
     describe("glTF", function () {
+      async function loadDrapingTileset() {
+        scene.camera.setView({
+          destination: Cartesian3.fromDegrees(0.0, 0.0, 600000.0),
+          orientation: {
+            heading: 0.0,
+            pitch: -CesiumMath.PI_OVER_TWO,
+            roll: 0.0,
+          },
+          endTransform: Matrix4.IDENTITY,
+        });
+        const tileset = await Cesium3DTilesTester.loadTileset(
+          scene,
+          "./Data/Cesium3DTiles/WebGPU/tileset.json",
+          {
+            scene,
+            maximumScreenSpaceError: 0.01,
+            dynamicScreenSpaceError: false,
+          },
+        );
+        await pollToPromise(() => {
+          scene.renderForSpecs();
+          return tileset.root.contentReady;
+        });
+        return tileset;
+      }
+
+      it("renders imagery draped on a tile", async function () {
+        const tileset = await loadDrapingTileset();
+        const original = await readWebGPUScenePixels(scene);
+        const image = document.createElement("canvas");
+        image.width = 2;
+        image.height = 2;
+        const context = image.getContext("2d");
+        context.fillStyle = "#00ff00";
+        context.fillRect(0, 0, image.width, image.height);
+        const provider = await SingleTileImageryProvider.fromUrl(
+          image.toDataURL(),
+        );
+        const layer = tileset.imageryLayers.addImageryProvider(provider);
+        await pollToPromise(() => {
+          scene.renderForSpecs();
+          return scene.frameState.commandList.some(
+            (command) => command.uniformMap?.u_imageryTextures?.().length > 0,
+          );
+        });
+
+        expect(await readWebGPUScenePixels(scene)).toEqual(
+          new Uint8Array([0, 255, 0, 255]),
+        );
+        layer.alpha = 0.0;
+        expect(await readWebGPUScenePixels(scene)).toEqual(original);
+      });
+
+      it("renders and picks a polygon draped on a tile", async function () {
+        const tileset = await loadDrapingTileset();
+        const original = await readWebGPUScenePixels(scene);
+        expect(original).not.toEqual(background);
+
+        scene.globe = new Globe();
+        scene.globe.show = false;
+        const polygons = scene.primitives.add(
+          new BufferPolygonCollection({
+            allowPicking: true,
+            heightReference: HeightReference.CLAMP_TO_3D_TILE,
+          }),
+        );
+        polygons.add(
+          {
+            positions: Cartesian3.packArray(
+              Cartesian3.fromDegreesArray([
+                -0.4, -0.4, 0.4, -0.4, 0.4, 0.4, -0.4, 0.4,
+              ]),
+              new Float64Array(12),
+            ),
+            triangles: new Uint16Array([0, 1, 2, 0, 2, 3]),
+            material: new BufferPolygonMaterial({ color: Color.BLUE }),
+          },
+          new BufferPolygon(),
+        );
+        await pollToPromise(() => {
+          scene.renderForSpecs();
+          return tileset.root.content._model.hasDrapedVectors();
+        });
+
+        const draped = await readWebGPUScenePixels(scene);
+        expect(draped).toEqual(new Uint8Array([0, 0, 255, 255]));
+        expect(await scene.pickAsync(Cartesian2.ZERO)).toEqual(
+          jasmine.objectContaining({ collection: polygons, index: 0 }),
+        );
+      });
       beforeEach(function () {
         setCamera(centerLongitude, centerLatitude, 100.0);
+      });
+
+      afterEach(function () {
+        scene.globe = undefined;
       });
 
       it("becomes ready with glb", async function () {
@@ -1295,7 +1496,7 @@ describe(
           scene,
           glbContentUrl,
         );
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
       });
 
       it("renders glTF content", async function () {
@@ -1304,7 +1505,7 @@ describe(
           buildingsMetadataUrl,
         );
 
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
       });
 
       it("throws when calling getFeature without a feature table", async function () {
@@ -1343,19 +1544,18 @@ describe(
         );
         const content = tileset.root.content;
         tileset.show = false;
-        expect(scene).toPickPrimitive(undefined);
+        expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
         tileset.show = true;
-        expect(scene).toPickAndCall(function (result) {
-          expect(result).toBeDefined();
-          expect(result.primitive).toBe(tileset);
-          expect(result.content).toBe(content);
-          expect(result.featureId).toBeUndefined();
-          expect(content.hasProperty(0, "id")).toBe(false);
+        const result = await scene.pickAsync(Cartesian2.ZERO);
+        expect(result).toBeDefined();
+        expect(result.primitive).toBe(tileset);
+        expect(result.content).toBe(content);
+        expect(result.featureId).toBeUndefined();
+        expect(content.hasProperty(0, "id")).toBe(false);
 
-          expect(function () {
-            return content.getFeature(0);
-          }).toThrowDeveloperError();
-        });
+        expect(function () {
+          return content.getFeature(0);
+        }).toThrowDeveloperError();
       });
 
       it("picks from glTF feature table", async function () {
@@ -1366,18 +1566,17 @@ describe(
 
         const content = tileset.root.content;
         tileset.show = false;
-        expect(scene).toPickPrimitive(undefined);
+        expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
         tileset.show = true;
-        expect(scene).toPickAndCall(function (result) {
-          expect(result).toBeDefined();
-          expect(result.primitive).toBe(tileset);
-          expect(result.content).toBe(content);
-          const featureId = result.featureId;
-          expect(featureId).toBe(0);
-          expect(content.batchTable).toBeDefined();
-          expect(content.hasProperty(featureId, "id")).toBe(true);
-          expect(content.getFeature(featureId)).toBeDefined();
-        });
+        const result = await scene.pickAsync(Cartesian2.ZERO);
+        expect(result).toBeDefined();
+        expect(result.primitive).toBe(tileset);
+        expect(result.content).toBe(content);
+        const featureId = result.featureId;
+        expect(featureId).toBe(0);
+        expect(content.batchTable).toBeDefined();
+        expect(content.hasProperty(featureId, "id")).toBe(true);
+        expect(content.getFeature(featureId)).toBeDefined();
       });
 
       it("destroys glTF content", async function () {
@@ -1407,7 +1606,7 @@ describe(
         //
         // When tileset.preloadWhenHidden is true, the model has loaded by
         // this point. It will only render when tileset.show = true
-        Cesium3DTilesTester.expectRender(scene, tileset);
+        await Cesium3DTilesTester.expectRender(scene, tileset);
       });
 
       it("does not render when tileset starts hidden and tileset.preloadWhenHidden is false", async function () {
@@ -1428,7 +1627,7 @@ describe(
         // When tileset.preloadWhenHidden is false, the model has not loaded
         // by this point. Regardless of tileset.show, the tile should not be
         // rendered.
-        Cesium3DTilesTester.expectRenderBlank(scene, tileset);
+        await Cesium3DTilesTester.expectRenderBlank(scene, tileset);
       });
     });
 
@@ -1540,20 +1739,22 @@ describe(
           withBatchTableUrl,
         );
         let color;
-        expect(scene).toRenderAndCall(function (rgba) {
-          color = rgba;
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            color = rgba;
+          },
+        );
 
         const clipPlane = new ClippingPlane(Cartesian3.UNIT_Z, -10.0);
         tileset.clippingPlanes = new ClippingPlaneCollection({
           planes: [clipPlane],
         });
 
-        expect(scene).notToRender(color);
+        await expectAsync(Promise.resolve(scene)).notToRender(color);
 
         clipPlane.distance = 5.0;
 
-        expect(scene).toRender(color);
+        await expectAsync(Promise.resolve(scene)).toRender(color);
       });
 
       it("clipping planes apply edge styling", async function () {
@@ -1562,9 +1763,11 @@ describe(
           withBatchTableUrl,
         );
         let color;
-        expect(scene).toRenderAndCall(function (rgba) {
-          color = rgba;
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            color = rgba;
+          },
+        );
 
         const clipPlane = new ClippingPlane(Cartesian3.UNIT_Z, -10.0);
         tileset.clippingPlanes = new ClippingPlaneCollection({
@@ -1576,7 +1779,7 @@ describe(
           edgeColor: Color.RED,
         });
 
-        expect(scene).notToRender(color);
+        await expectAsync(Promise.resolve(scene)).notToRender(color);
       });
 
       it("clipping planes union regions (Uint8)", async function () {
@@ -1590,9 +1793,11 @@ describe(
           withBatchTableUrl,
         );
         let color;
-        expect(scene).toRenderAndCall(function (rgba) {
-          color = rgba;
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            color = rgba;
+          },
+        );
 
         tileset.clippingPlanes = new ClippingPlaneCollection({
           planes: [
@@ -1605,11 +1810,11 @@ describe(
           unionClippingRegions: true,
         });
 
-        expect(scene).notToRender(color);
+        await expectAsync(Promise.resolve(scene)).notToRender(color);
 
         tileset.clippingPlanes.unionClippingRegions = false;
 
-        expect(scene).toRender(color);
+        await expectAsync(Promise.resolve(scene)).toRender(color);
       });
 
       it("clipping planes union regions (Float)", async function () {
@@ -1622,9 +1827,11 @@ describe(
           withBatchTableUrl,
         );
         let color;
-        expect(scene).toRenderAndCall(function (rgba) {
-          color = rgba;
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            color = rgba;
+          },
+        );
 
         tileset.clippingPlanes = new ClippingPlaneCollection({
           planes: [
@@ -1637,11 +1844,11 @@ describe(
           unionClippingRegions: true,
         });
 
-        expect(scene).notToRender(color);
+        await expectAsync(Promise.resolve(scene)).notToRender(color);
 
         tileset.clippingPlanes.unionClippingRegions = false;
 
-        expect(scene).toRender(color);
+        await expectAsync(Promise.resolve(scene)).toRender(color);
       });
     });
 
@@ -1663,29 +1870,27 @@ describe(
       });
 
       it("clipping planes selectively disable rendering", async function () {
-        if (!scene.context.webgl2) {
-          return;
-        }
-
         const tileset = await Cesium3DTilesTester.loadTileset(
           scene,
           withBatchTableUrl,
         );
         let color;
-        expect(scene).toRenderAndCall(function (rgba) {
-          color = rgba;
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            color = rgba;
+          },
+        );
 
         const collection = new ClippingPolygonCollection({
           polygons: [polygon],
         });
         tileset.clippingPolygons = collection;
 
-        expect(scene).notToRender(color);
+        await expectAsync(Promise.resolve(scene)).notToRender(color);
 
         collection.inverse = true;
 
-        expect(scene).toRender(color);
+        await expectAsync(Promise.resolve(scene)).toRender(color);
       });
     });
 
@@ -1830,10 +2035,10 @@ describe(
 
         globePrimitive.show = false;
         tilesetPrimitive.show = true;
-        Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+        await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
         globePrimitive.show = true;
         tilesetPrimitive.show = false;
-        Cesium3DTilesTester.expectRenderBlank(scene, tileset);
+        await Cesium3DTilesTester.expectRenderBlank(scene, tileset);
         globePrimitive.show = true;
         tilesetPrimitive.show = true;
       });
@@ -1850,10 +2055,10 @@ describe(
 
         globePrimitive.show = false;
         tilesetPrimitive.show = true;
-        Cesium3DTilesTester.expectRenderBlank(scene, tileset);
+        await Cesium3DTilesTester.expectRenderBlank(scene, tileset);
         globePrimitive.show = true;
         tilesetPrimitive.show = false;
-        Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+        await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
         globePrimitive.show = true;
         tilesetPrimitive.show = true;
       });
@@ -1870,10 +2075,10 @@ describe(
 
         globePrimitive.show = false;
         tilesetPrimitive.show = true;
-        Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+        await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
         globePrimitive.show = true;
         tilesetPrimitive.show = false;
-        Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+        await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
         globePrimitive.show = true;
         tilesetPrimitive.show = true;
       });

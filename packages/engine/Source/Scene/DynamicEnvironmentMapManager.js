@@ -21,16 +21,13 @@ import CubeMap from "../Renderer/CubeMap.js";
 import Framebuffer from "../Renderer/Framebuffer.js";
 import Texture from "../Renderer/Texture.js";
 import Sampler from "../Renderer/Sampler.js";
-import ShaderProgram from "../Renderer/ShaderProgram.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import TextureMinificationFilter from "../Renderer/TextureMinificationFilter.js";
-import Atmosphere from "./Atmosphere.js";
 import DynamicAtmosphereLightingType from "./DynamicAtmosphereLightingType.js";
-import AtmosphereCommon from "../Shaders/AtmosphereCommon.js";
-import ComputeIrradianceFS from "../Shaders/ComputeIrradianceFS.js";
-import ComputeRadianceMapFS from "../Shaders/ComputeRadianceMapFS.js";
-import ConvolveSpecularMapFS from "../Shaders/ConvolveSpecularMapFS.js";
-import ConvolveSpecularMapVS from "../Shaders/ConvolveSpecularMapVS.js";
+import atmosphereCommon from "../Shaders/WebGPU/AtmosphereCommon.js";
+import environmentSampling from "../Shaders/WebGPU/EnvironmentSampling.js";
+import computeRadianceMap from "../Shaders/WebGPU/ComputeRadianceMap.js";
+import convolveSpecularMap from "../Shaders/WebGPU/ConvolveSpecularMap.js";
+import computeIrradiance from "../Shaders/WebGPU/ComputeIrradiance.js";
 
 /**
  * @typedef {object} DynamicEnvironmentMapManager.ConstructorOptions
@@ -78,6 +75,7 @@ function DynamicEnvironmentMapManager(options) {
   this._irradianceCommandDirty = false;
   this._irradianceTextureDirty = false;
   this._sphericalHarmonicCoefficientsDirty = false;
+  this._coefficientReadback = undefined;
 
   this._shouldRegenerateShaders = false;
   this._shouldReset = false;
@@ -100,11 +98,6 @@ function DynamicEnvironmentMapManager(options) {
   this._radianceMapComputeCommands = new Array(6);
   this._convolutionComputeCommands = new Array(arrayLength);
   this._irradianceComputeCommand = undefined;
-
-  this._radianceMapFS = undefined;
-  this._irradianceMapFS = undefined;
-  this._convolveSP = undefined;
-  this._va = undefined;
 
   this._radianceMapTextures = new Array(6);
   this._specularMapTextures = new Array(arrayLength);
@@ -400,6 +393,8 @@ DynamicEnvironmentMapManager.setOwner = function (
  * @private
  */
 DynamicEnvironmentMapManager.prototype.reset = function () {
+  this._coefficientReadback = undefined;
+
   let length = this._radianceMapComputeCommands.length;
   for (let i = 0; i < length; ++i) {
     if (defined(this._radianceMapComputeCommands[i])) {
@@ -479,9 +474,62 @@ function atmosphereNeedsUpdate(manager, frameState) {
 
 const scratchCartesian = new Cartesian3();
 const scratchCartographic = new Cartographic();
-const scratchMatrix = new Matrix4();
-const scratchAdjustments = new Cartesian4();
-const scratchColor = new Color();
+const radianceSource = `${atmosphereCommon}\n${environmentSampling}\n${computeRadianceMap}`;
+const convolutionSource = `${environmentSampling}\n${convolveSpecularMap}`;
+const irradianceSource = `${environmentSampling}\n${computeIrradiance}`;
+const scratchTemeToFixed = new Matrix4();
+
+function bindRadiance(uniforms, context) {
+  const state = context.uniformState;
+  const values = new Float32Array(80);
+  Matrix4.pack(uniforms.u_enuToFixedFrame(), values, 0);
+  Matrix4.pack(
+    Matrix4.fromRotationTranslation(
+      state.temeToPseudoFixedMatrix,
+      Cartesian3.ZERO,
+      scratchTemeToFixed,
+    ),
+    values,
+    16,
+  );
+  Cartesian3.pack(uniforms.u_faceDirection(), values, 32);
+  values[35] = uniforms.u_ellipsoidHeight();
+  Cartesian3.pack(uniforms.u_positionWC(), values, 36);
+  Cartesian3.pack(uniforms.u_radiiAndDynamicAtmosphereColor(), values, 40);
+  Cartesian4.pack(uniforms.u_brightnessSaturationGammaIntensity(), values, 44);
+  Color.pack(uniforms.u_groundColor(), values, 48);
+  Color.pack(state.backgroundColor, values, 52);
+  Cartesian3.pack(state.atmosphereRayleighCoefficient, values, 56);
+  values[59] = state.atmosphereRayleighScaleHeight;
+  Cartesian3.pack(state.atmosphereMieCoefficient, values, 60);
+  values[63] = state.atmosphereMieScaleHeight;
+  values[64] = state.atmosphereMieAnisotropy;
+  values[65] = state.atmosphereLightIntensity;
+  values[67] = state.frameState.highDynamicRange ? state.gamma : 1.0;
+  Cartesian3.pack(state.atmosphereHsbShift, values, 68);
+  Cartesian3.pack(state.sunDirectionWC, values, 72);
+  Cartesian3.pack(state.lightDirectionWC, values, 76);
+  return values;
+}
+
+function getEnvironmentPrograms(context) {
+  // These passes use the same shaders for every model and cubemap face.
+  return (context.cache.dynamicEnvironmentPrograms ??= {
+    radiance: context.createViewportQuadCommand(radianceSource, {
+      textureBindings: [{ texture: "u_environmentMap", sampler: true }],
+      uniformBinding: bindRadiance,
+      bindingKey: "environmentRadiance",
+    }).shaderProgram,
+    convolution: context.createViewportQuadCommand(convolutionSource, {
+      textureBindings: [{ texture: "u_radianceMap", sampler: true }],
+      uniformBinding: (uniforms) => uniforms.u_faceAndRoughness(),
+      bindingKey: "environmentConvolution",
+    }).shaderProgram,
+    irradiance: context.createViewportQuadCommand(irradianceSource, {
+      textureBindings: [{ texture: "u_radianceMap", sampler: true }],
+    }).shaderProgram,
+  });
+}
 
 /**
  * Renders the highest resolution specular map by creating compute commands for each cube face
@@ -504,19 +552,8 @@ function updateRadianceMap(manager, frameState) {
   }
 
   if (manager._radianceCommandsDirty) {
-    let fs = manager._radianceMapFS;
-    if (!defined(fs)) {
-      fs = new ShaderSource({
-        sources: [AtmosphereCommon, ComputeRadianceMapFS],
-      });
-      manager._radianceMapFS = fs;
-    }
-
-    if (Atmosphere.requiresColorCorrect(frameState.atmosphere)) {
-      fs.defines.push("ATMOSPHERE_COLOR_CORRECT");
-    }
-
-    const position = manager._position;
+    const { radiance } = getEnvironmentPrograms(context);
+    const position = Cartesian3.clone(manager._position);
     const radiiAndDynamicAtmosphereColor =
       manager._radiiAndDynamicAtmosphereColor;
 
@@ -524,7 +561,6 @@ function updateRadianceMap(manager, frameState) {
     const enuToFixedFrame = FixedFrameTransforms.eastNorthUpToFixedFrame(
       position,
       ellipsoid,
-      scratchMatrix,
     );
     const cartographic = ellipsoid.cartesianToCartographic(
       position,
@@ -532,20 +568,13 @@ function updateRadianceMap(manager, frameState) {
     );
     const ellipsoidHeight = defined(cartographic) ? cartographic.height : 0.0;
 
-    const adjustments = scratchAdjustments;
-
-    adjustments.x = manager.brightness;
-    adjustments.y = manager.saturation;
-    adjustments.z = manager.gamma;
-    adjustments.w = manager.atmosphereScatteringIntensity;
-
-    if (
-      manager.brightness !== 1.0 ||
-      manager.saturation !== 1.0 ||
-      manager.gamma !== 1.0
-    ) {
-      fs.defines.push("ENVIRONMENT_COLOR_CORRECT");
-    }
+    const adjustments = new Cartesian4(
+      manager.brightness,
+      manager.saturation,
+      manager.gamma,
+      manager.atmosphereScatteringIntensity,
+    );
+    const groundColor = manager.groundColor.withAlpha(manager.groundAlbedo);
 
     let i = 0;
     for (const face of CubeMap.faceNames()) {
@@ -566,9 +595,12 @@ function updateRadianceMap(manager, frameState) {
 
       const index = i;
       const command = new ComputeCommand({
-        fragmentShaderSource: fs,
+        shaderProgram: radiance,
+        persists: true,
         outputTexture: texture,
         uniformMap: {
+          u_environmentMap: () =>
+            context.uniformState.environmentMap ?? context.defaultCubeMap,
           u_radiiAndDynamicAtmosphereColor: () =>
             radiiAndDynamicAtmosphereColor,
           u_enuToFixedFrame: () => enuToFixedFrame,
@@ -576,12 +608,7 @@ function updateRadianceMap(manager, frameState) {
           u_positionWC: () => position,
           u_ellipsoidHeight: () => ellipsoidHeight,
           u_brightnessSaturationGammaIntensity: () => adjustments,
-          u_groundColor: () => {
-            return manager.groundColor.withAlpha(
-              manager.groundAlbedo,
-              scratchColor,
-            );
-          },
+          u_groundColor: () => groundColor,
         },
         owner: manager,
       });
@@ -594,16 +621,9 @@ function updateRadianceMap(manager, frameState) {
         const commands = manager._radianceMapComputeCommands;
         commands[index] = undefined;
 
-        const framebuffer = new Framebuffer({
-          context: context,
-          colorTextures: [manager._radianceMapTextures[index]],
-        });
-
-        // Copy the output texture into the corresponding cubemap face
-        framebuffer._bind();
-        manager._radianceCubeMap[face].copyFromFramebuffer();
-        framebuffer._unBind();
-        framebuffer.destroy();
+        manager._radianceCubeMap.copyFace(frameState, texture, face);
+        context.destroyAfterFrame(texture);
+        manager._radianceMapTextures[index] = undefined;
 
         DynamicEnvironmentMapManager._activeComputeCommandCount--;
 
@@ -636,6 +656,7 @@ function updateSpecularMaps(manager, frameState) {
   let width = textureDimensions.x / 2;
   let height = textureDimensions.y / 2;
   const context = frameState.context;
+  const { convolution } = getEnvironmentPrograms(context);
 
   let facesCopied = 0;
   const checkComplete = () => {
@@ -650,12 +671,6 @@ function updateSpecularMaps(manager, frameState) {
         });
 
         manager._shouldRegenerateShaders = true;
-
-        // Cleanup shared resources
-        manager._va.destroy();
-        manager._va = undefined;
-        manager._convolveSP.destroy();
-        manager._convolveSP = undefined;
       }
     }
   };
@@ -674,7 +689,7 @@ function updateSpecularMaps(manager, frameState) {
     facesCopied++;
     DynamicEnvironmentMapManager._activeComputeCommandCount--;
 
-    texture.destroy();
+    context.destroyAfterFrame(texture);
     manager._specularMapTextures[index] = undefined;
 
     checkComplete();
@@ -695,39 +710,21 @@ function updateSpecularMaps(manager, frameState) {
         pixelFormat: PixelFormat.RGBA,
       }));
 
-      let vertexArray = manager._va;
-      if (!defined(vertexArray)) {
-        vertexArray = CubeMap.createVertexArray(context, face);
-        manager._va = vertexArray;
-      }
-
-      let shaderProgram = manager._convolveSP;
-      if (!defined(shaderProgram)) {
-        shaderProgram = ShaderProgram.fromCache({
-          context: context,
-          vertexShaderSource: ConvolveSpecularMapVS,
-          fragmentShaderSource: ConvolveSpecularMapFS,
-          attributeLocations: {
-            positions: 0,
-          },
-        });
-        manager._convolveSP = shaderProgram;
-      }
-
+      const direction = CubeMap.getDirection(face, new Cartesian3());
+      const parameters = new Float32Array([
+        direction.x,
+        direction.y,
+        direction.z,
+        level / (mipmapLevels - 1),
+      ]);
       const command = new ComputeCommand({
-        shaderProgram: shaderProgram,
-        vertexArray: vertexArray,
-        outputTexture: texture,
-        // Persist so we can use a shared shader progam and vertex array across all commands
-        // Shared resources are instead destroyed in postExecute
+        shaderProgram: convolution,
         persists: true,
+        outputTexture: texture,
         owner: manager,
         uniformMap: {
-          u_roughness: () => level / (mipmapLevels - 1),
-          u_radianceTexture: () => radianceCubeMap ?? context.defaultTexture,
-          u_faceDirection: () => {
-            return CubeMap.getDirection(face, scratchCartesian);
-          },
+          u_radianceMap: () => radianceCubeMap,
+          u_faceAndRoughness: () => parameters,
         },
       });
       command.postExecute = getPostExecute(
@@ -774,16 +771,9 @@ function updateIrradianceResources(manager, frameState) {
   });
   manager._irradianceMapTexture = texture;
 
-  let fs = manager._irradianceMapFS;
-  if (!defined(fs)) {
-    fs = new ShaderSource({
-      sources: [ComputeIrradianceFS],
-    });
-    manager._irradianceMapFS = fs;
-  }
-
   const command = new ComputeCommand({
-    fragmentShaderSource: fs,
+    shaderProgram: getEnvironmentPrograms(context).irradiance,
+    persists: true,
     outputTexture: texture,
     owner: manager,
     uniformMap: {
@@ -799,7 +789,6 @@ function updateIrradianceResources(manager, frameState) {
     manager._irradianceTextureDirty = false;
     manager._irradianceComputeCommand = undefined;
     manager._sphericalHarmonicCoefficientsDirty = true;
-    manager._irradianceMapFS = undefined;
 
     DynamicEnvironmentMapManager._activeComputeCommandCount--;
   };
@@ -809,45 +798,56 @@ function updateIrradianceResources(manager, frameState) {
   manager._irradianceTextureDirty = true;
 }
 
-/**
- * Copies coefficients from the output texture using readPixels.
- * @param {DynamicEnvironmentMapManager} manager this manager
- * @param {FrameState} frameState the current frameState
- * @private
- */
-function updateSphericalHarmonicCoefficients(manager, frameState) {
-  const context = frameState.context;
-
-  if (!defined(manager._irradianceMapTexture)) {
-    // Operation was canceled
+function readSphericalHarmonics(manager, frameState) {
+  const texture = manager._irradianceMapTexture;
+  if (texture === undefined) {
     return;
   }
+  const readback = {};
+  manager._coefficientReadback = readback;
 
-  const framebuffer = new Framebuffer({
-    context: context,
-    colorTextures: [manager._irradianceMapTexture],
-    destroyAttachments: false,
+  // Reading submits an encoder. Start after the scene has submitted its frame.
+  frameState.afterRender.push(() => {
+    if (manager.isDestroyed() || manager._coefficientReadback !== readback) {
+      return false;
+    }
+    const framebuffer = new Framebuffer({
+      colorTextures: [texture],
+      destroyAttachments: false,
+    });
+    frameState.context
+      .readPixels({ framebuffer })
+      .then(
+        (data) => {
+          readback.data = data;
+        },
+        (error) => {
+          readback.error = error;
+        },
+      )
+      .finally(() => {
+        framebuffer.destroy();
+        if (
+          !manager.isDestroyed() &&
+          manager._coefficientReadback === readback
+        ) {
+          frameState.afterRender.push(() => true);
+        }
+      });
+    return false;
   });
+}
 
-  const dimensions = irradianceTextureDimensions;
-  const data = context.readPixels({
-    x: 0,
-    y: 0,
-    width: dimensions.x,
-    height: dimensions.y,
-    framebuffer: framebuffer,
-  });
-
+function updateSphericalHarmonicCoefficients(manager, data) {
   for (let i = 0; i < 9; ++i) {
-    manager._sphericalHarmonicCoefficients[i] = Cartesian3.unpack(data, i * 4);
-    Cartesian3.multiplyByScalar(
-      manager._sphericalHarmonicCoefficients[i],
+    const coefficient = Cartesian3.unpack(data, i * 4);
+    manager._sphericalHarmonicCoefficients[i] = Cartesian3.multiplyByScalar(
+      coefficient,
       manager.atmosphereScatteringIntensity,
-      manager._sphericalHarmonicCoefficients[i],
+      coefficient,
     );
   }
 
-  framebuffer.destroy();
   manager._irradianceMapTexture.destroy();
   manager._irradianceMapTexture = undefined;
   manager._shouldRegenerateShaders = true;
@@ -919,11 +919,21 @@ DynamicEnvironmentMapManager.prototype.update = function (frameState) {
   }
 
   if (this._sphericalHarmonicCoefficientsDirty) {
-    updateSphericalHarmonicCoefficients(this, frameState);
+    readSphericalHarmonics(this, frameState);
     this._sphericalHarmonicCoefficientsDirty = false;
     return;
   }
 
+  const readback = this._coefficientReadback;
+  if (readback?.error !== undefined) {
+    this._coefficientReadback = undefined;
+    throw readback.error;
+  }
+  if (readback?.data !== undefined) {
+    this._coefficientReadback = undefined;
+    updateSphericalHarmonicCoefficients(this, readback.data);
+    return;
+  }
   this._shouldRegenerateShaders = false;
 };
 
@@ -988,14 +998,6 @@ DynamicEnvironmentMapManager.prototype.destroy = function () {
     this._irradianceMapTexture &&
     !this._irradianceMapTexture.isDestroyed() &&
     this._irradianceMapTexture.destroy();
-
-  if (defined(this._va)) {
-    this._va.destroy();
-  }
-
-  if (defined(this._convolveSP)) {
-    this._convolveSP.destroy();
-  }
 
   return destroyObject(this);
 };

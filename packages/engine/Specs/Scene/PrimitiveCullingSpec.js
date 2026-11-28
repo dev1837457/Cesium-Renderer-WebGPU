@@ -63,53 +63,53 @@ describe(
       primitive = primitive && primitive.destroy();
     });
 
-    function testCull(primitive) {
+    async function testCull(primitive) {
       scene.camera.setView({
         destination: rectangle,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
       scene.primitives.add(primitive);
 
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
 
       if (scene.mode !== SceneMode.SCENE2D) {
         // move the camera through the rectangle so that is behind the view frustum
         scene.camera.moveForward(100000000.0);
-        expect(scene).toRender([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
       }
     }
 
-    function testCullIn3D(primitive) {
+    async function testCullIn3D(primitive) {
       scene.mode = SceneMode.SCENE3D;
-      testCull(primitive);
+      await testCull(primitive);
     }
 
-    function testCullInColumbusView(primitive) {
+    async function testCullInColumbusView(primitive) {
       scene.mode = SceneMode.COLUMBUS_VIEW;
-      testCull(primitive);
+      await testCull(primitive);
     }
 
-    function testCullIn2D(primitive) {
+    async function testCullIn2D(primitive) {
       scene.mode = SceneMode.SCENE2D;
-      testCull(primitive);
+      await testCull(primitive);
     }
 
-    function testOcclusionCull(primitive) {
+    async function testOcclusionCull(primitive) {
       scene.mode = SceneMode.SCENE3D;
       scene.camera.setView({
         destination: rectangle,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
       scene.primitives.add(primitive);
 
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
 
       // create the globe; it should occlude the primitive
       scene.globe = new Globe();
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.globe = undefined;
     }
@@ -133,24 +133,24 @@ describe(
       return primitive;
     }
 
-    it("frustum culls polygon in 3D", function () {
+    it("frustum culls polygon in 3D", async function () {
       primitive = createPrimitive();
-      testCullIn3D(primitive);
+      await testCullIn3D(primitive);
     });
 
-    it("frustum culls polygon in Columbus view", function () {
+    it("frustum culls polygon in Columbus view", async function () {
       primitive = createPrimitive();
-      testCullInColumbusView(primitive);
+      await testCullInColumbusView(primitive);
     });
 
-    it("frustum culls polygon in 2D", function () {
+    it("frustum culls polygon in 2D", async function () {
       primitive = createPrimitive();
-      testCullIn2D(primitive);
+      await testCullIn2D(primitive);
     });
 
-    it("polygon occlusion", function () {
+    it("polygon occlusion", async function () {
       primitive = createPrimitive(-1000000.0);
-      testOcclusionCull(primitive);
+      await testOcclusionCull(primitive);
     });
 
     function allLabelsReady(labels) {
@@ -175,21 +175,21 @@ describe(
       return labels;
     }
 
-    function testLabelsCull(labels, occulude) {
+    async function testLabelsCull(labels, occulude) {
       scene.camera.setView({
         destination: rectangle,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
       scene.primitives.add(labels);
 
-      return allLabelsReady(labels).then(function () {
-        expect(scene).notToRender([0, 0, 0, 255]);
+      return allLabelsReady(labels).then(async function () {
+        await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
 
         if (occulude) {
           // create the globe; it should occlude the primitive
           scene.globe = new Globe();
-          expect(scene).toRender([0, 0, 0, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
           scene.globe = undefined;
           return;
         }
@@ -197,33 +197,33 @@ describe(
         if (scene.mode !== SceneMode.SCENE2D) {
           // move the camera through the rectangle so that is behind the view frustum
           scene.camera.moveForward(100000000.0);
-          expect(scene).toRender([0, 0, 0, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
         }
       });
     }
 
-    it("frustum culls labels in 3D", function () {
+    it("frustum culls labels in 3D", async function () {
       primitive = createLabels();
       scene.mode = SceneMode.SCENE3D;
-      return testLabelsCull(primitive);
+      return await testLabelsCull(primitive);
     });
 
-    it("frustum culls labels in Columbus view", function () {
+    it("frustum culls labels in Columbus view", async function () {
       primitive = createLabels();
       scene.mode = SceneMode.COLUMBUS_VIEW;
-      return testLabelsCull(primitive);
+      return await testLabelsCull(primitive);
     });
 
-    it("frustum culls labels in 2D", function () {
+    it("frustum culls labels in 2D", async function () {
       primitive = createLabels();
       scene.mode = SceneMode.SCENE2D;
-      return testLabelsCull(primitive);
+      return await testLabelsCull(primitive);
     });
 
-    it("label occlusion", function () {
+    it("label occlusion", async function () {
       primitive = createLabels(-1000000.0);
       scene.mode = SceneMode.SCENE3D;
-      return testLabelsCull(primitive, true);
+      return await testLabelsCull(primitive, true);
     });
 
     function createBillboard(height) {
@@ -236,24 +236,24 @@ describe(
       return billboards;
     }
 
-    function testBillboardsCull(billboards, occulude) {
+    async function testBillboardsCull(billboards, occulude) {
       scene.camera.setView({
         destination: rectangle,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
       scene.primitives.add(billboards);
 
       return pollToPromise(function () {
         scene.renderForSpecs();
         return billboards.get(0).ready;
-      }).then(function () {
-        expect(scene).notToRender([0, 0, 0, 255]);
+      }).then(async function () {
+        await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
 
         if (occulude) {
           // create the globe; it should occlude the primitive
           scene.globe = new Globe();
-          expect(scene).toRender([0, 0, 0, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
           scene.globe = undefined;
           return;
         }
@@ -261,33 +261,33 @@ describe(
         if (scene.mode !== SceneMode.SCENE2D) {
           // move the camera through the rectangle so that is behind the view frustum
           scene.camera.moveForward(100000000.0);
-          expect(scene).toRender([0, 0, 0, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
         }
       });
     }
 
-    it("frustum culls billboards in 3D", function () {
+    it("frustum culls billboards in 3D", async function () {
       primitive = createBillboard();
       scene.mode = SceneMode.SCENE3D;
-      return testBillboardsCull(primitive);
+      return await testBillboardsCull(primitive);
     });
 
-    it("frustum culls billboards in Columbus view", function () {
+    it("frustum culls billboards in Columbus view", async function () {
       primitive = createBillboard();
       scene.mode = SceneMode.COLUMBUS_VIEW;
-      return testBillboardsCull(primitive);
+      return await testBillboardsCull(primitive);
     });
 
-    it("frustum culls billboards in 2D", function () {
+    it("frustum culls billboards in 2D", async function () {
       primitive = createBillboard();
       scene.mode = SceneMode.SCENE2D;
-      return testBillboardsCull(primitive);
+      return await testBillboardsCull(primitive);
     });
 
-    it("billboard occlusion", function () {
+    it("billboard occlusion", async function () {
       primitive = createBillboard(-1000000.0);
       scene.mode = SceneMode.SCENE3D;
-      return testBillboardsCull(primitive, true);
+      return await testBillboardsCull(primitive, true);
     });
 
     function createPolylines(height) {
@@ -310,24 +310,24 @@ describe(
       return polylines;
     }
 
-    it("frustum culls polylines in 3D", function () {
+    it("frustum culls polylines in 3D", async function () {
       primitive = createPolylines();
-      testCullIn3D(primitive);
+      await testCullIn3D(primitive);
     });
 
-    it("frustum culls polylines in Columbus view", function () {
+    it("frustum culls polylines in Columbus view", async function () {
       primitive = createPolylines();
-      testCullInColumbusView(primitive);
+      await testCullInColumbusView(primitive);
     });
 
-    it("frustum culls polylines in 2D", function () {
+    it("frustum culls polylines in 2D", async function () {
       primitive = createPolylines();
-      testCullIn2D(primitive);
+      await testCullIn2D(primitive);
     });
 
-    it("polyline occlusion", function () {
+    it("polyline occlusion", async function () {
       primitive = createPolylines(-1000000.0);
-      testOcclusionCull(primitive);
+      await testOcclusionCull(primitive);
     });
   },
   "WebGL",

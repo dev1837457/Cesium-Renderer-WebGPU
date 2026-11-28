@@ -59,10 +59,6 @@ describe("Scene/Model/ImageryPipelineStage", function () {
     // met without a GL context: The "mappedPositions" cannot be
     // computed without fetching the primitive POSITION data from
     // the GPU
-    if (!scene.context.webgl2) {
-      return;
-    }
-
     // Part of a "regression test" test against https://github.com/CesiumGS/cesium/issues/12742
     const tileset = await loadTilesetWithImagery(scene);
 

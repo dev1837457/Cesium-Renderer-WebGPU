@@ -21,19 +21,12 @@ describe(
     const gltfLoaders = [];
 
     let scene;
-    let sceneWithWebgl2;
     beforeAll(function () {
-      scene = createScene({
-        contextOptions: {
-          sceneWithWebgl1: true,
-        },
-      });
-      sceneWithWebgl2 = createScene();
+      scene = createScene();
     });
 
     afterAll(function () {
       scene.destroyForSpecs();
-      sceneWithWebgl2.destroyForSpecs();
     });
 
     function cleanup(resourcesArray) {
@@ -86,66 +79,50 @@ describe(
     }
 
     it("adds define to shader", function () {
-      return loadGltf(boxTexturedBinary, sceneWithWebgl2).then(
-        function (gltfLoader) {
-          const components = gltfLoader.components;
-          const node = components.nodes[1];
-          const primitive = node.primitives[0];
-          const frameState = sceneWithWebgl2.frameState;
+      return loadGltf(boxTexturedBinary, scene).then(function (gltfLoader) {
+        const components = gltfLoader.components;
+        const node = components.nodes[1];
+        const primitive = node.primitives[0];
+        const frameState = scene.frameState;
 
-          const renderResources = mockRenderResources(primitive);
-          const shaderBuilder = renderResources.shaderBuilder;
+        const renderResources = mockRenderResources(primitive);
+        const shaderBuilder = renderResources.shaderBuilder;
 
-          WireframePipelineStage.process(
-            renderResources,
-            primitive,
-            frameState,
-          );
+        WireframePipelineStage.process(renderResources, primitive, frameState);
 
-          ShaderBuilderTester.expectHasFragmentDefines(shaderBuilder, [
-            "HAS_WIREFRAME",
-          ]);
-        },
-      );
+        ShaderBuilderTester.expectHasFragmentDefines(shaderBuilder, [
+          "HAS_WIREFRAME",
+        ]);
+      });
     });
 
-    it("Creates wireframe indices from buffer (WebGL 2)", function () {
-      if (!sceneWithWebgl2.context.webgl2) {
-        return;
-      }
+    it("creates wireframe indices from a buffer", function () {
+      return loadGltf(boxTexturedBinary, scene).then(function (gltfLoader) {
+        const components = gltfLoader.components;
+        const node = components.nodes[1];
+        const primitive = node.primitives[0];
+        const frameState = scene.frameState;
 
-      return loadGltf(boxTexturedBinary, sceneWithWebgl2).then(
-        function (gltfLoader) {
-          const components = gltfLoader.components;
-          const node = components.nodes[1];
-          const primitive = node.primitives[0];
-          const frameState = sceneWithWebgl2.frameState;
+        const renderResources = mockRenderResources(primitive);
 
-          const renderResources = mockRenderResources(primitive);
+        expect(renderResources.count).toBe(36);
+        expect(renderResources.primitiveType).toBe(PrimitiveType.TRIANGLES);
 
-          expect(renderResources.count).toBe(36);
-          expect(renderResources.primitiveType).toBe(PrimitiveType.TRIANGLES);
+        WireframePipelineStage.process(renderResources, primitive, frameState);
 
-          WireframePipelineStage.process(
-            renderResources,
-            primitive,
-            frameState,
-          );
-
-          const wireframeIndexBuffer = renderResources.wireframeIndexBuffer;
-          const model = renderResources.model;
-          expect(wireframeIndexBuffer).toBeDefined();
-          expect(model._pipelineResources).toEqual([wireframeIndexBuffer]);
-          expect(model.statistics.geometryByteLength).toBe(
-            wireframeIndexBuffer.sizeInBytes,
-          );
-          expect(renderResources.primitiveType).toBe(PrimitiveType.LINES);
-          expect(renderResources.count).toBe(72);
-        },
-      );
+        const wireframeIndexBuffer = renderResources.wireframeIndexBuffer;
+        const model = renderResources.model;
+        expect(wireframeIndexBuffer).toBeDefined();
+        expect(model._pipelineResources).toEqual([wireframeIndexBuffer]);
+        expect(model.statistics.geometryByteLength).toBe(
+          wireframeIndexBuffer.sizeInBytes,
+        );
+        expect(renderResources.primitiveType).toBe(PrimitiveType.LINES);
+        expect(renderResources.count).toBe(72);
+      });
     });
 
-    it("Creates wireframe indices from typedArray (WebGL 1)", function () {
+    it("creates wireframe indices from a typed array", function () {
       const options = {
         loadIndicesForWireframe: true,
       };

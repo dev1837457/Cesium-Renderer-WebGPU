@@ -13,8 +13,11 @@ import {
 import knockout from "../ThirdParty/knockout.js";
 
 function getPickTileset(viewModel) {
-  return function (e) {
-    const pick = viewModel._scene.pick(e.position);
+  return async function (e) {
+    const pick = await viewModel._scene.pick(e.position);
+    if (viewModel.isDestroyed()) {
+      return;
+    }
     if (defined(pick) && pick.primitive instanceof Cesium3DTileset) {
       viewModel.tileset = pick.primitive;
     }
@@ -24,8 +27,11 @@ function getPickTileset(viewModel) {
 
 function selectTilesetOnHover(viewModel, value) {
   if (value) {
-    viewModel._eventHandler.setInputAction(function (e) {
-      const pick = viewModel._scene.pick(e.endPosition);
+    viewModel._eventHandler.setInputAction(async function (e) {
+      const pick = await viewModel._scene.pick(e.endPosition);
+      if (viewModel.isDestroyed()) {
+        return;
+      }
       if (defined(pick) && pick.primitive instanceof Cesium3DTileset) {
         viewModel.tileset = pick.primitive;
       }
@@ -395,8 +401,12 @@ function Cesium3DTilesInspectorViewModel(scene, performanceContainer) {
     set: function (value) {
       picking(value);
       if (value) {
-        that._eventHandler.setInputAction(function (e) {
-          const picked = scene.pick(e.endPosition);
+        that._eventHandler.setInputAction(async function (e) {
+          const endPosition = { x: e.endPosition.x, y: e.endPosition.y };
+          const picked = await scene.pick(endPosition);
+          if (that.isDestroyed()) {
+            return;
+          }
           if (picked instanceof Cesium3DTileFeature) {
             // Picked a feature
             that.feature = picked;
@@ -420,7 +430,7 @@ function Cesium3DTilesInspectorViewModel(scene, performanceContainer) {
           ) {
             let position;
             if (scene.pickPositionSupported) {
-              position = scene.pickPosition(e.endPosition);
+              position = await scene.pickPosition(endPosition);
               if (defined(position)) {
                 that._tileset.debugPickPosition = position;
               }

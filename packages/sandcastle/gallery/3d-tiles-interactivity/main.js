@@ -57,15 +57,17 @@ try {
 
 const handler = new Cesium.ScreenSpaceEventHandler(viewer.canvas);
 
-handler.setInputAction(function (movement) {
-  const feature = scene.pick(movement.position);
+handler.setInputAction(async function (movement) {
+  const feature = /** @type {Cesium.Cesium3DTileFeature | undefined} */ (
+    await scene.pick(movement.position)
+  );
   if (!Cesium.defined(feature)) {
     return;
   }
 
   const action = viewModel.rightClickAction;
   if (action === "annotate") {
-    annotate(movement, feature);
+    await annotate(movement);
   } else if (action === "properties") {
     printProperties(movement, feature);
   } else if (action === "zoom") {
@@ -73,8 +75,10 @@ handler.setInputAction(function (movement) {
   }
 }, Cesium.ScreenSpaceEventType.RIGHT_CLICK);
 
-handler.setInputAction(function (movement) {
-  const feature = scene.pick(movement.position);
+handler.setInputAction(async function (movement) {
+  const feature = /** @type {Cesium.Cesium3DTileFeature | undefined} */ (
+    await scene.pick(movement.position)
+  );
   if (!Cesium.defined(feature)) {
     return;
   }
@@ -85,9 +89,9 @@ handler.setInputAction(function (movement) {
   }
 }, Cesium.ScreenSpaceEventType.MIDDLE_CLICK);
 
-function annotate(movement, feature) {
+async function annotate(movement) {
   if (scene.pickPositionSupported) {
-    const cartesian = scene.pickPosition(movement.position);
+    const cartesian = await scene.pickPosition(movement.position);
     if (Cesium.defined(cartesian)) {
       const cartographic = Cesium.Cartographic.fromCartesian(cartesian);
       const height = `${cartographic.height.toFixed(2)} m`;

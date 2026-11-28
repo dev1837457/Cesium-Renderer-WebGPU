@@ -1,155 +1,124 @@
 import { RuntimeError, WebGLConstants } from "@cesium/core";
 import { Sync } from "../../index.js";
-import createContext from "../../../../Specs/createContext.js";
-import createWebglVersionHelper from "../createWebglVersionHelper.js";
+import { createWebGPUContext } from "../../../../Specs/createContext.js";
 
 describe(
   "Renderer/Sync",
   function () {
-    createWebglVersionHelper(createBufferSpecs);
+    let context;
+    let sync;
 
-    function createBufferSpecs(contextOptions) {
-      let context;
-      let sync;
+    beforeAll(async function () {
+      context = await createWebGPUContext();
+    });
 
-      beforeAll(function () {
-        context = createContext(contextOptions);
+    afterAll(function () {
+      context.destroyForSpecs();
+    });
+
+    afterEach(function () {
+      sync = sync && sync.destroy();
+    });
+
+    it(`throws when creating a sync with no context`, function () {
+      expect(function () {
+        sync = Sync.create({});
+      }).toThrowDeveloperError();
+    });
+
+    it("creates", function () {
+      sync = Sync.create({
+        context: context,
       });
+      expect(sync).toBeDefined();
+    });
 
-      afterAll(function () {
-        context.destroyForSpecs();
+    it("destroys", function () {
+      const sync = Sync.create({
+        context: context,
       });
+      expect(sync.isDestroyed()).toEqual(false);
+      sync.destroy();
+      expect(sync.isDestroyed()).toEqual(true);
+    });
 
-      afterEach(function () {
-        sync = sync && sync.destroy();
+    it("throws when fails to destroy", function () {
+      const sync = Sync.create({
+        context: context,
       });
+      sync.destroy();
 
-      it(`throws when creating a sync with no context`, function () {
-        if (!context.webgl2) {
-          return;
-        }
-        expect(function () {
-          sync = Sync.create({});
-        }).toThrowDeveloperError();
-      });
-
-      it("creates", function () {
-        if (!context.webgl2) {
-          return;
-        }
-        sync = Sync.create({
-          context: context,
-        });
-        expect(sync).toBeDefined();
-      });
-
-      it("destroys", function () {
-        if (!context.webgl2) {
-          return;
-        }
-        const sync = Sync.create({
-          context: context,
-        });
-        expect(sync.isDestroyed()).toEqual(false);
+      expect(function () {
         sync.destroy();
-        expect(sync.isDestroyed()).toEqual(true);
-      });
+      }).toThrowDeveloperError();
+    });
 
-      it("throws when fails to destroy", function () {
-        if (!context.webgl2) {
-          return;
+    it(`returns status unsignaled after create`, function () {
+      sync = Sync.create({
+        context: context,
+      });
+      const status = sync.getStatus();
+      expect(status).toEqual(WebGLConstants.UNSIGNALED);
+    });
+
+    it("resolves after submitted GPU work completes", async function () {
+      context.beginFrame();
+      context.endFrame();
+      sync = Sync.create({ context });
+
+      await sync.waitForSignal();
+      expect(sync.getStatus()).toEqual(WebGLConstants.SIGNALED);
+    });
+
+    it(`waitForSignal to resolve`, async function () {
+      let i = 0;
+      spyOn(Sync.prototype, "getStatus").and.callFake(function () {
+        if (i++ < 3) {
+          return WebGLConstants.UNSIGNALED;
         }
-        const sync = Sync.create({
-          context: context,
-        });
-        sync.destroy();
-
-        expect(function () {
-          sync.destroy();
-        }).toThrowDeveloperError();
+        return WebGLConstants.SIGNALED;
       });
+      sync = Sync.create({
+        context: context,
+      });
+      await expectAsync(
+        sync.waitForSignal(function (next) {
+          queueMicrotask(next);
+        }),
+      ).toBeResolved();
+    });
 
-      it(`throws without WebGL 2`, function () {
-        if (context.webgl2) {
-          return;
+    it(`waitForSignal throws on timeout`, async function () {
+      spyOn(Sync.prototype, "getStatus").and.callFake(function () {
+        return WebGLConstants.UNSIGNALED; // simulate never being signaled
+      });
+      sync = Sync.create({
+        context: context,
+      });
+      await expectAsync(
+        sync.waitForSignal(function (next) {
+          queueMicrotask(next);
+        }),
+      ).toBeRejectedWithError(RuntimeError, "Wait for signal timeout");
+    });
+
+    it(`waitForSignal throws on custom timeout`, async function () {
+      let i = 0;
+      spyOn(Sync.prototype, "getStatus").and.callFake(function () {
+        if (i++ < 6) {
+          return WebGLConstants.UNSIGNALED;
         }
-        expect(function () {
-          sync = Sync.create({
-            context: context,
-          });
-        }).toThrowDeveloperError();
+        return WebGLConstants.SIGNALED;
       });
-
-      it(`returns status unsignaled after create`, function () {
-        if (!context.webgl2) {
-          return;
-        }
-        sync = Sync.create({
-          context: context,
-        });
-        const status = sync.getStatus();
-        expect(status).toEqual(WebGLConstants.UNSIGNALED);
+      sync = Sync.create({
+        context: context,
       });
-
-      it(`waitForSignal to resolve`, async function () {
-        if (!context.webgl2) {
-          return;
-        }
-        let i = 0;
-        spyOn(Sync.prototype, "getStatus").and.callFake(function () {
-          if (i++ < 3) {
-            return WebGLConstants.UNSIGNALED;
-          }
-          return WebGLConstants.SIGNALED;
-        });
-        sync = Sync.create({
-          context: context,
-        });
-        await expectAsync(
-          sync.waitForSignal(function (next) {
-            setTimeout(next, 100);
-          }),
-        ).toBeResolved();
-      });
-
-      it(`waitForSignal throws on timeout`, async function () {
-        if (!context.webgl2) {
-          return;
-        }
-        spyOn(Sync.prototype, "getStatus").and.callFake(function () {
-          return WebGLConstants.UNSIGNALED; // simulate never being signaled
-        });
-        sync = Sync.create({
-          context: context,
-        });
-        await expectAsync(
-          sync.waitForSignal(function (next) {
-            setTimeout(next, 100);
-          }),
-        ).toBeRejectedWithError(RuntimeError, "Wait for signal timeout");
-      });
-
-      it(`waitForSignal throws on custom timeout`, async function () {
-        if (!context.webgl2) {
-          return;
-        }
-        let i = 0;
-        spyOn(Sync.prototype, "getStatus").and.callFake(function () {
-          if (i++ < 6) {
-            return WebGLConstants.UNSIGNALED;
-          }
-          return WebGLConstants.SIGNALED;
-        });
-        sync = Sync.create({
-          context: context,
-        });
-        await expectAsync(
-          sync.waitForSignal(function (next) {
-            setTimeout(next, 100);
-          }, 5),
-        ).toBeRejectedWithError(RuntimeError, "Wait for signal timeout");
-      });
-    }
+      await expectAsync(
+        sync.waitForSignal(function (next) {
+          queueMicrotask(next);
+        }, 5),
+      ).toBeRejectedWithError(RuntimeError, "Wait for signal timeout");
+    });
   },
   "WebGL",
 );

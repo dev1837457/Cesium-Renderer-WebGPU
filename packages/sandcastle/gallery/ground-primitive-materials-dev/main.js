@@ -1,7 +1,7 @@
 import * as Cesium from "cesium";
 import Sandcastle from "Sandcastle";
 
-const viewer = new Cesium.Viewer("cesiumContainer", {
+const viewer = await Cesium.Viewer.create("cesiumContainer", {
   terrain: Cesium.Terrain.fromWorldTerrain({
     requestWaterMask: true,
     requestVertexNormals: true,
@@ -90,17 +90,26 @@ function applyCompositeMaterial(primitive, scene) {
           },
         },
       },
-      source:
-        "czm_material czm_getMaterial(czm_materialInput materialInput) {" +
-        "czm_material material = czm_getDefaultMaterial(materialInput);" +
-        "float heightValue = texture(heightField, materialInput.st).r;" +
-        "material.diffuse = mix(vec3(0.2, 0.6, 0.2), vec3(1.0, 0.5, 0.2), heightValue);" +
-        "material.alpha = (1.0 - texture(image, materialInput.st).r) * 0.7;" +
-        "material.normal = bumpMap.normal;" +
-        "material.specular = step(0.1, heightValue);" + // Specular mountain tops
-        "material.shininess = 8.0;" + // Sharpen highlight
-        "return material;" +
-        "}",
+      source: `
+        fn getMaterial(
+          input: FabricMaterialInput,
+          image: texture_2d<f32>,
+          imageSampler: sampler,
+          heightField: texture_2d<f32>,
+          heightFieldSampler: sampler,
+          bumpMap: FabricMaterialComponents,
+        ) -> FabricMaterialComponents {
+          var material = defaultFabricMaterial(input);
+          let uv = fabricTextureUv(input.st);
+          let height = textureSample(heightField, heightFieldSampler, uv).r;
+          material.diffuse = mix(vec3f(0.2, 0.6, 0.2), vec3f(1.0, 0.5, 0.2), height);
+          material.alpha = (1.0 - textureSample(image, imageSampler, uv).r) * 0.7;
+          material.normal = bumpMap.normal;
+          material.specular = step(0.1, height);
+          material.shininess = 8.0;
+          return material;
+        }
+      `,
     },
   });
 }

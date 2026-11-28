@@ -116,10 +116,10 @@ function buildColorShader(name, minimumValue, maximumValue) {
   }
 
   return new CustomShader({
-    fragmentShaderText: `void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+    fragmentShaderText: `fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
 {
-    material.diffuse = fsInput.metadata.${name}.rgb;
-    material.alpha = fsInput.metadata.${name}.a;
+    (*material).diffuse = fsInput.metadata.${name}.rgb;
+    (*material).alpha = fsInput.metadata.${name}.a;
 }`,
   });
 }
@@ -179,17 +179,19 @@ function buildColorMapShader(name, minimumValue, maximumValue) {
         value: maximumValue[0],
       },
     },
-    fragmentShaderText: `void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+    fragmentShaderText: `fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
   {
-      float value = fsInput.metadata.${name};
-      vec3 voxelNormal = fsInput.attributes.normalEC;
-      float diffuse = max(0.0, dot(voxelNormal, czm_lightDirectionEC));
-      float lighting = 0.5 + 0.5 * diffuse;
+      let value = fsInput.metadata.${name};
+      let voxelNormal = fsInput.attributes.normalEC;
+      let diffuse = max(0.0, dot(voxelNormal, uniforms.lightDirection.xyz));
+      let lighting = 0.5 + 0.5 * diffuse;
 
-      if (value >= u_minimumValue && value <= u_maximumValue) {
-        float lerp = (value - u_minimumValue) / (u_maximumValue - u_minimumValue);
-        material.diffuse = texture(u_colorMap, vec2(lerp, 0.5)).rgb * lighting;
-        material.alpha = 1.0;
+      let minimum = customUniforms.u_minimumValue;
+      let maximum = customUniforms.u_maximumValue;
+      if (value >= minimum && value <= maximum) {
+        let fraction = (value - minimum) / (maximum - minimum);
+        (*material).diffuse = textureSampleLevel(u_colorMap, u_colorMapSampler, vec2f(fraction, 0.5), 0.0).rgb * lighting;
+        (*material).alpha = 1.0;
       }
   }`,
   });

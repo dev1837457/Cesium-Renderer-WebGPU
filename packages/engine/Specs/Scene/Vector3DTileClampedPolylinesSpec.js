@@ -102,13 +102,15 @@ describe(
       );
       return Cesium3DTilesTester.loadTileset(scene, vectorPolylines, {
         classificationType: ClassificationType.TERRAIN,
-      }).then(function (tileset) {
+      }).then(async function (tileset) {
         scene.primitives.add(depthRectanglePrimitive);
 
         tileset.show = false;
-        expect(scene).toRender([0, 0, 255, 255]);
+        await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
         tileset.show = true;
-        expect(scene).toRender([255, 255, 255, 255]);
+        await expectAsync(Promise.resolve(scene)).toRender([
+          255, 255, 255, 255,
+        ]);
       });
     });
 
@@ -119,13 +121,15 @@ describe(
       );
       return Cesium3DTilesTester.loadTileset(scene, vectorPolylines, {
         classificationType: ClassificationType.TERRAIN,
-      }).then(function (tileset) {
+      }).then(async function (tileset) {
         scene.primitives.add(depthRectanglePrimitive);
 
         tileset.show = false;
-        expect(scene).toPickPrimitive(depthRectanglePrimitive._primitive);
+        await expectAsync(Promise.resolve(scene)).toPickPrimitive(
+          depthRectanglePrimitive._primitive,
+        );
         tileset.show = true;
-        expect(scene).toPickPrimitive(tileset);
+        await expectAsync(Promise.resolve(scene)).toPickPrimitive(tileset);
       });
     });
 

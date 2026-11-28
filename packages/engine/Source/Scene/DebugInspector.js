@@ -1,150 +1,144 @@
-import { Color, defined } from "@cesium/core";
+import { Color } from "@cesium/core";
+import Buffer from "../Renderer/Buffer.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
-import ShaderProgram from "../Renderer/ShaderProgram.js";
 
-/**
- * @private
- */
-function DebugInspector() {
-  this._cachedShowFrustumsShaders = {};
-}
-
-function getAttributeLocations(shaderProgram) {
-  const attributeLocations = {};
-  const attributes = shaderProgram.vertexAttributes;
-  for (const a in attributes) {
-    if (attributes.hasOwnProperty(a)) {
-      attributeLocations[a] = attributes[a].index;
-    }
+function getDebugProgram(program, context) {
+  const { fragmentShaderSource: source, fragmentShaderEntryPoint: entry } =
+    program;
+  if (source === undefined) {
+    return program;
   }
 
-  return attributeLocations;
-}
+  const signature = new RegExp(
+    `@fragment\\s+fn\\s+${entry}\\s*\\(([\\s\\S]*?)\\)\\s*->\\s*([^{}]+)\\{`,
+  );
+  const match = signature.exec(source);
+  if (match === null) {
+    return program;
+  }
 
-function createDebugShowFrustumsShaderProgram(scene, shaderProgram) {
-  const context = scene.context;
-  const sp = shaderProgram;
-  const fs = sp.fragmentShaderSource.clone();
+  const [, parameters, output] = match;
+  const removeAttributes = (text) =>
+    text.replace(/@\w+\([^)]*\)\s*/g, "").trim();
+  const plainParameters = removeAttributes(parameters);
+  const returnType = removeAttributes(output);
+  const args = Array.from(
+    plainParameters.matchAll(/(\w+)\s*:/g),
+    ([, name]) => name,
+  ).join(", ");
 
-  const targets = [];
-  fs.sources = fs.sources.map(function (source) {
-    source = ShaderSource.replaceMain(source, "czm_Debug_main");
-    const re = /out_FragData_(\d+)/g;
-    let match;
-    while ((match = re.exec(source)) !== null) {
-      if (targets.indexOf(match[1]) === -1) {
-        targets.push(match[1]);
-      }
-    }
-    return source;
-  });
-  const length = targets.length;
-
-  let newMain = "";
-  newMain += "uniform vec3 debugShowCommandsColor;\n";
-  newMain += "uniform vec3 debugShowFrustumsColor;\n";
-  newMain += "void main() \n" + "{ \n" + "    czm_Debug_main(); \n";
-
-  // set debugShowCommandsColor to Color(1.0, 1.0, 1.0, 1.0) to stop rendering scene.debugShowCommands
-  // set debugShowFrustumsColor to Color(1.0, 1.0, 1.0, 1.0) to stop rendering scene.debugShowFrustums
-  let i;
-  if (length > 0) {
-    for (i = 0; i < length; ++i) {
-      newMain += `    out_FragData_${targets[i]}.rgb *= debugShowCommandsColor;\n`;
-      newMain += `    out_FragData_${targets[i]}.rgb *= debugShowFrustumsColor;\n`;
-    }
+  let tintOutput;
+  if (/^vec4(?:f|<f32>)$/.test(returnType) && output.includes("@location")) {
+    tintOutput = "result = vec4f(result.rgb * debugTint.rgb, result.a);";
   } else {
-    newMain += "    out_FragColor.rgb *= debugShowCommandsColor;\n";
-    newMain += "    out_FragColor.rgb *= debugShowFrustumsColor;\n";
+    const structure = new RegExp(`struct\\s+${returnType}\\s*\\{([^}]+)\\}`);
+    const members = structure.exec(source)?.[1];
+    tintOutput = Array.from(
+      members?.matchAll(/@location\(\d+\)\s+(\w+)\s*:\s*vec4(?:f|<f32>)/g) ??
+        [],
+      ([, name]) => name,
+    )
+      .filter(
+        (name) =>
+          returnType !== "TranslucencyOutput" || name === "accumulation",
+      )
+      .map(
+        (name) =>
+          `result.${name} = vec4f(result.${name}.rgb * debugTint.rgb, result.${name}.a);`,
+      )
+      .join("\n");
+    if (tintOutput.length === 0) {
+      return program;
+    }
   }
-  newMain += "}";
 
-  fs.sources.push(newMain);
+  const layouts = program._options.bindGroupLayouts;
+  const sources = `${program.vertexShaderSource}\n${source}`;
+  const usedGroups = Array.from(
+    sources.matchAll(/@group\s*\(\s*(\d+)\s*\)/g),
+    ([, index]) => Number(index),
+  );
+  const group = layouts?.length ?? Math.max(-1, ...usedGroups) + 1;
+  if (group >= context.device.limits.maxBindGroups) {
+    return program;
+  }
 
-  const attributeLocations = getAttributeLocations(sp);
-
-  return ShaderProgram.fromCache({
-    context: context,
-    vertexShaderSource: sp.vertexShaderSource,
-    fragmentShaderSource: fs,
-    attributeLocations: attributeLocations,
-  });
+  const originalEntry = match[0];
+  const helper = `fn debugFragment(${plainParameters}) -> ${returnType} {`;
+  const debugSource = `${source.replace(signature, () => helper)}
+    @group(${group}) @binding(0) var<uniform> debugTint: vec4f;
+    ${originalEntry}
+      var result = debugFragment(${args});
+      ${tintOutput}
+      return result;
+    }
+  `;
+  const options = {
+    fragmentShaderSource: debugSource,
+    getBindGroups(pipeline, command, context) {
+      const bindGroups =
+        program.getBindGroups?.(pipeline, command, context) ?? [];
+      const buffer = Buffer.createUniformBuffer({
+        context,
+        typedArray: command.uniformMap.debugTint(),
+      });
+      context.destroyAfterFrame(buffer);
+      bindGroups[group] = context.device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(group),
+        entries: [{ binding: 0, resource: { buffer: buffer._getBuffer() } }],
+      });
+      return bindGroups;
+    },
+  };
+  if (layouts !== undefined) {
+    const tintLayout = context.device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: {} },
+      ],
+    });
+    options.bindGroupLayouts = [...layouts, tintLayout];
+  }
+  return program.getDerivedProgram("debugTint", options);
 }
 
-const scratchFrustumColor = new Color();
-function createDebugShowFrustumsUniformMap(scene, command) {
-  // setup uniform for the shader
-  let debugUniformMap;
-  if (!defined(command.uniformMap)) {
-    debugUniformMap = {};
-  } else {
-    debugUniformMap = command.uniformMap;
-  }
+/** @private */
+function DebugInspector() {}
 
-  if (
-    defined(debugUniformMap.debugShowCommandsColor) ||
-    defined(debugUniformMap.debugShowFrustumsColor)
-  ) {
-    return debugUniformMap;
-  }
+const scratchCommand = new DrawCommand();
+const scratchTint = new Float32Array(4);
 
-  debugUniformMap.debugShowCommandsColor = function () {
-    if (!scene.debugShowCommands) {
-      return Color.WHITE;
-    }
-
-    if (!defined(command._debugColor)) {
-      command._debugColor = Color.fromRandom();
-    }
-
-    return command._debugColor;
-  };
-
-  debugUniformMap.debugShowFrustumsColor = function () {
-    if (!scene.debugShowFrustums) {
-      return Color.WHITE;
-    }
-
-    // Support up to three frustums.  If a command overlaps all
-    // three, it's code is not changed.
-    scratchFrustumColor.red =
-      command.debugOverlappingFrustums & (1 << 0) ? 1.0 : 0.0;
-    scratchFrustumColor.green =
-      command.debugOverlappingFrustums & (1 << 1) ? 1.0 : 0.0;
-    scratchFrustumColor.blue =
-      command.debugOverlappingFrustums & (1 << 2) ? 1.0 : 0.0;
-    scratchFrustumColor.alpha = 1.0;
-    return scratchFrustumColor;
-  };
-
-  return debugUniformMap;
-}
-
-const scratchShowFrustumCommand = new DrawCommand();
 DebugInspector.prototype.executeDebugShowFrustumsCommand = function (
   scene,
   command,
   passState,
 ) {
-  // create debug command
-  const shaderProgramId = command.shaderProgram.id;
-  let debugShaderProgram = this._cachedShowFrustumsShaders[shaderProgramId];
-  if (!defined(debugShaderProgram)) {
-    debugShaderProgram = createDebugShowFrustumsShaderProgram(
-      scene,
-      command.shaderProgram,
-    );
-
-    this._cachedShowFrustumsShaders[shaderProgramId] = debugShaderProgram;
+  const debugProgram =
+    command.shaderProgram._derivedPrograms?.get("debugTint") ??
+    getDebugProgram(command.shaderProgram, scene.context);
+  if (debugProgram === command.shaderProgram) {
+    command.execute(scene.context, passState);
+    return;
   }
 
-  const debugCommand = DrawCommand.shallowClone(
-    command,
-    scratchShowFrustumCommand,
-  );
-  debugCommand.shaderProgram = debugShaderProgram;
-  debugCommand.uniformMap = createDebugShowFrustumsUniformMap(scene, command);
+  let color = Color.WHITE;
+  if (scene.debugShowCommands) {
+    command._debugColor ??= Color.fromRandom();
+    color = command._debugColor;
+  }
+  Color.pack(color, scratchTint);
+  if (scene.debugShowFrustums) {
+    const overlaps = command.debugOverlappingFrustums;
+    scratchTint[0] *= overlaps & 1 ? 1.0 : 0.0;
+    scratchTint[1] *= overlaps & 2 ? 1.0 : 0.0;
+    scratchTint[2] *= overlaps & 4 ? 1.0 : 0.0;
+  }
+  const debugCommand = DrawCommand.shallowClone(command, scratchCommand);
+  debugCommand.shaderProgram = debugProgram;
+  debugCommand.uniformMap = {
+    ...command.uniformMap,
+    debugTint: () => scratchTint,
+  };
   debugCommand.execute(scene.context, passState);
 };
+
 export default DebugInspector;

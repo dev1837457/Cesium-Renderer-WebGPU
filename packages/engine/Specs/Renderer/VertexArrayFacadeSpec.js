@@ -1,14 +1,14 @@
 import { ComponentDatatype } from "@cesium/core";
 import { BufferUsage, VertexArrayFacade } from "../../index.js";
-import createContext from "../../../../Specs/createContext.js";
+import { createWebGPUContext } from "../../../../Specs/createContext.js";
 
 describe(
   "Renderer/VertexArrayFacade",
   function () {
     let context;
 
-    beforeAll(function () {
-      context = createContext();
+    beforeAll(async function () {
+      context = await createWebGPUContext();
     });
 
     afterAll(function () {

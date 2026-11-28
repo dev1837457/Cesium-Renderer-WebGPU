@@ -18,8 +18,8 @@ const defaultFragmentShaderSource = PerInstanceFlatColorAppearanceFS;
  *
  * @param {object} [options] Object with the following properties:
  * @param {boolean} [options.translucent=true] When <code>true</code>, the geometry is expected to appear translucent so {@link PolylineColorAppearance#renderState} has alpha blending enabled.
- * @param {string} [options.vertexShaderSource] Optional GLSL vertex shader source to override the default vertex shader.
- * @param {string} [options.fragmentShaderSource] Optional GLSL fragment shader source to override the default fragment shader.
+ * @param {string} [options.vertexShaderSource] Optional WGSL source defining <code>fn vertexMain(input: PrimitiveVertexInput) -> vec3f</code>.
+ * @param {string} [options.fragmentShaderSource] Optional WGSL source defining <code>fn fragmentMain(input: PrimitiveFragmentInput) -> vec4f</code>.
  * @param {object} [options.renderState] Optional render state to override the default render state.
  *
  * @example
@@ -70,6 +70,7 @@ function PolylineColorAppearance(options) {
    */
   this.translucent = translucent;
 
+  Appearance._setShaderOverrides(this, options);
   this._vertexShaderSource =
     options.vertexShaderSource ?? defaultVertexShaderSource;
   this._fragmentShaderSource =

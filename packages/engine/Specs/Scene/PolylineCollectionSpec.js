@@ -1,5 +1,6 @@
 import {
   BoundingSphere,
+  Cartesian2,
   Cartesian3,
   Cartesian4,
   Color,
@@ -16,7 +17,11 @@ import {
   PolylineCollection,
   SceneMode,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUScenePixels,
+} from "../../../../Specs/webgpu.js";
 
 describe(
   "Scene/PolylineCollection",
@@ -24,13 +29,13 @@ describe(
     let scene;
     let polylines;
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
       scene.primitives.destroyPrimitives = false;
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     beforeEach(function () {
@@ -40,7 +45,7 @@ describe(
     });
 
     afterEach(function () {
-      scene.primitives.removeAll();
+      scene?.primitives.removeAll();
       if (!polylines.isDestroyed()) {
         polylines.removeAll();
         polylines.destroy();
@@ -434,14 +439,59 @@ describe(
       expect(polylines.contains(new Cartesian3())).toEqual(false);
     });
 
-    it("does not render when constructed", function () {
-      expect(scene).toRender([0, 0, 0, 255]);
+    it("does not render when constructed", async function () {
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("renders polylines. one polyline with no positions", function () {
+    it("renders and picks polylines with custom Fabric uniforms", async function () {
+      const fabric = {
+        type: "PolylineFabricSpec",
+        uniforms: { tint: Color.RED.clone() },
+        components: { diffuse: "tint.rgb", alpha: "tint.a" },
+      };
+      const positions = [
+        new Cartesian3(0.0, -1000000.0, 0.0),
+        new Cartesian3(0.0, 1000000.0, 0.0),
+      ];
+      polylines.add({
+        show: false,
+        positions,
+        material: new Material({ fabric }),
+      });
+      const material = new Material({ fabric });
+      material.uniforms.tint = Color.LIME.clone();
+      const line = polylines.add({ positions, width: 4, material });
+      scene.primitives.add(polylines);
+
+      const { canvas } = scene;
+      const { width, height } = canvas;
+      canvas.width = canvas.height = 65;
+      try {
+        const center = new Cartesian2(32, 32);
+        const pixel = { x: center.x, y: center.y, width: 1, height: 1 };
+        scene.camera.viewBoundingSphere(BoundingSphere.fromPoints(positions));
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene, pixel),
+          [0, 255, 0, 255],
+        );
+        expect((await scene.pickAsync(center))?.primitive).toBe(line);
+
+        material.uniforms.tint = Color.TRANSPARENT.clone();
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene, pixel),
+          [0, 0, 0, 255],
+        );
+        expect(await scene.pickAsync(center)).toBeUndefined();
+      } finally {
+        canvas.width = width;
+        canvas.height = height;
+      }
+    });
+
+    it("renders polylines. one polyline with no positions", async function () {
       const positions = [];
       for (let i = 0; i < 100; ++i) {
         positions.push({
@@ -464,13 +514,15 @@ describe(
         positions: positions,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("does not crash if polyline has one position", function () {
+    it("does not crash if polyline has one position", async function () {
       polylines.add({
         positions: [
           {
@@ -481,13 +533,13 @@ describe(
         ],
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("renders polylines with duplicate positions at construction", function () {
+    it("renders polylines with duplicate positions at construction", async function () {
       polylines.add({
         positions: [
           new Cartesian3(0.0, -1000000.0, 0.0),
@@ -497,13 +549,15 @@ describe(
         ],
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("renders polylines with duplicate positions after setting positions", function () {
+    it("renders polylines with duplicate positions after setting positions", async function () {
       const p = polylines.add();
       p.positions = [
         new Cartesian3(0.0, -1000000.0, 0.0),
@@ -512,13 +566,15 @@ describe(
         new Cartesian3(0.0, 2000000.0, 0.0),
       ];
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("does not render polyline if show is false", function () {
+    it("does not render polyline if show is false", async function () {
       const p = polylines.add();
       p.positions = [
         new Cartesian3(0.0, -1000000.0, 0.0),
@@ -527,10 +583,12 @@ describe(
       ];
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       polylines.show = false;
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
     it("A polyline that used to cross the IDL but now does not, triggers vertex creation (This code used to crash)", function () {
@@ -579,7 +637,7 @@ describe(
       scene.render();
     });
 
-    it("renders 64K vertices of same polyline", function () {
+    it("renders 64K vertices of same polyline", async function () {
       const positions = [];
       for (let i = 0; i < CesiumMath.SIXTY_FOUR_KILOBYTES / 2; ++i) {
         positions.push({
@@ -597,13 +655,15 @@ describe(
       polylines.add({
         positions: positions,
       });
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("creates two vertex arrays and renders", function () {
+    it("creates two vertex arrays and renders", async function () {
       const positions = [];
       for (let i = 0; i < CesiumMath.SIXTY_FOUR_KILOBYTES / 2; ++i) {
         positions.push({
@@ -621,22 +681,26 @@ describe(
       const p1 = polylines.add({
         positions: positions,
       });
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       p1.show = false;
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       polylines.add({
         positions: positions,
       });
 
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("renders more than 64K vertices of same polyline", function () {
+    it("renders more than 64K vertices of same polyline", async function () {
       const positions = [];
       for (let i = 0; i < CesiumMath.SIXTY_FOUR_KILOBYTES; ++i) {
         positions.push({
@@ -664,13 +728,15 @@ describe(
       polylines.add({
         positions: positions,
       });
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("renders a polyline with no positions", function () {
+    it("renders a polyline with no positions", async function () {
       const positions = [];
       for (let i = 0; i < 100; ++i) {
         positions.push({
@@ -688,23 +754,27 @@ describe(
       polylines.add({
         positions: positions,
       });
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       polylines.add({
         positions: [],
       });
 
-      scene.primitives.removeAll();
-      expect(scene).toRender([0, 0, 0, 255]);
+      scene?.primitives.removeAll();
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("renders an updated polyline with no positions using set positions", function () {
+    it("renders an updated polyline with no positions using set positions", async function () {
       const positions = [];
       for (let i = 0; i < 100; ++i) {
         positions.push({
@@ -722,27 +792,35 @@ describe(
       polylines.add({
         positions: positions,
       });
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       const p2 = polylines.add({
         positions: [],
       });
 
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       //recreates vertex array because buffer usage changed
       p2.positions = [];
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       //should call PolylineCollection.writePositionsUpdate
       p2.positions = [];
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("renders an updated polyline with no positions using show", function () {
+    it("renders an updated polyline with no positions using show", async function () {
       const positions = [];
       for (let i = 0; i < 100; ++i) {
         positions.push({
@@ -760,26 +838,34 @@ describe(
       polylines.add({
         positions: positions,
       });
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       const p2 = polylines.add({
         positions: [],
       });
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       //recreates vertex array because buffer usage changed
       p2.show = false;
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       //should call PolylineCollection.writeMiscUpdate
       p2.show = true;
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("renders an updated polyline with no positions using material", function () {
+    it("renders an updated polyline with no positions using material", async function () {
       const positions = [];
       for (let i = 0; i < 100; ++i) {
         positions.push({
@@ -797,24 +883,30 @@ describe(
       polylines.add({
         positions: positions,
       });
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       const p2 = polylines.add({
         positions: [],
       });
 
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       //recreates vertex array because buffer usage changed
       p2.material = Material.fromType(Material.PolylineOutlineType);
 
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("changes buffer usage after 100 iterations of not changing", function () {
+    it("changes buffer usage after 100 iterations of not changing", async function () {
       const positions = [];
       for (let i = 0; i < 100; ++i) {
         positions.push({
@@ -832,20 +924,24 @@ describe(
       const p = polylines.add({
         positions: positions,
       });
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       // changes buffer usage, recreates vertex arrays
       p.positions = positions;
       for (let j = 0; j < 101; ++j) {
         scene.render();
       }
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("renders more than 64K vertices of different polylines", function () {
+    it("renders more than 64K vertices of different polylines", async function () {
       const positions = [];
       for (let i = 0; i < CesiumMath.SIXTY_FOUR_KILOBYTES; ++i) {
         positions.push({
@@ -878,13 +974,15 @@ describe(
         ],
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("renders bounding volume with debugShowBoundingVolume", function () {
+    it("renders bounding volume with debugShowBoundingVolume", async function () {
       polylines.debugShowBoundingVolume = true;
       const material = Material.fromType("Color");
       material.uniforms.color = new Color(1.0, 1.0, 1.0, 0.0);
@@ -905,13 +1003,15 @@ describe(
       });
       const bounds = BoundingSphere.fromPoints(p.positions);
       scene.camera.viewBoundingSphere(bounds);
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("does not render", function () {
+    it("does not render", async function () {
       const p = polylines.add({
         positions: [
           {
@@ -927,16 +1027,18 @@ describe(
         ],
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
       p.show = false;
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("modifies and removes a polyline, then renders", function () {
+    it("modifies and removes a polyline, then renders", async function () {
       const p = polylines.add({
         positions: [
           {
@@ -952,17 +1054,19 @@ describe(
         ],
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       polylines.remove(p);
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("renders a green polyline", function () {
+    it("renders a green polyline", async function () {
       polylines.add({
         positions: [
           {
@@ -978,13 +1082,15 @@ describe(
         ],
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("adds and renders a polyline", function () {
+    it("adds and renders a polyline", async function () {
       polylines.add({
         positions: [
           {
@@ -1000,10 +1106,12 @@ describe(
         ],
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       polylines.add({
         positions: [
@@ -1020,10 +1128,12 @@ describe(
         ],
       });
 
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("removes and renders a polyline", function () {
+    it("removes and renders a polyline", async function () {
       polylines.add({
         positions: [
           {
@@ -1053,17 +1163,21 @@ describe(
         ],
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       polylines.remove(bluePolyline);
 
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("removes all polylines and renders", function () {
+    it("removes all polylines and renders", async function () {
       polylines.add({
         positions: [
           {
@@ -1079,17 +1193,19 @@ describe(
         ],
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       polylines.removeAll();
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("removes all polylines, adds a polyline, and renders", function () {
+    it("removes all polylines, adds a polyline, and renders", async function () {
       polylines.add({
         positions: [
           {
@@ -1105,14 +1221,16 @@ describe(
         ],
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       polylines.removeAll();
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       polylines.add({
         positions: [
@@ -1129,10 +1247,12 @@ describe(
         ],
       });
 
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("renders using polyline positions property", function () {
+    it("renders using polyline positions property", async function () {
       const p = polylines.add({
         positions: [
           {
@@ -1148,10 +1268,12 @@ describe(
         ],
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       p.positions = [
         {
@@ -1165,7 +1287,7 @@ describe(
           z: -2000000.0,
         },
       ]; // Behind viewer
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       p.positions = [
         {
@@ -1179,10 +1301,12 @@ describe(
           z: 0.0,
         },
       ]; // Back in front of viewer
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("renders and updates one polyline from many polylines using show property", function () {
+    it("renders and updates one polyline from many polylines using show property", async function () {
       const positions = [
         {
           x: 0.0,
@@ -1226,19 +1350,23 @@ describe(
         width: 2,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       p.show = false;
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       p.show = true;
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("renders using polyline show property", function () {
+    it("renders using polyline show property", async function () {
       const p = polylines.add({
         positions: [
           {
@@ -1255,19 +1383,23 @@ describe(
         show: true,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       p.show = false;
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       p.show = true;
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("renders four polylines with different widths", function () {
+    it("renders four polylines with different widths", async function () {
       const positions = [];
       for (let i = 0; i < 200; ++i) {
         positions.push(
@@ -1310,13 +1442,15 @@ describe(
         ],
         width: 7,
       });
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("renders three polylines with different widths and updates one", function () {
+    it("renders three polylines with different widths and updates one", async function () {
       const positions = [];
       for (let i = 0; i < 200; ++i) {
         positions.push(
@@ -1355,19 +1489,25 @@ describe(
         ],
         width: 7,
       });
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       p2.material = Material.fromType(Material.PolylineOutlineType);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       p2.material = Material.fromType(Material.ColorType);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("does not render with width 0.0", function () {
+    it("does not render with width 0.0", async function () {
       const line = polylines.add({
         positions: [
           {
@@ -1384,16 +1524,18 @@ describe(
         width: 7,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       line.width = 0.0;
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("renders with a distance display condition", function () {
+    it("renders with a distance display condition", async function () {
       const near = 100.0;
       const far = 10000.0;
 
@@ -1429,7 +1571,7 @@ describe(
           radius + near - 10.0,
         ),
       );
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.camera.lookAt(
         center,
@@ -1439,7 +1581,9 @@ describe(
           radius + near + 1.0,
         ),
       );
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       scene.camera.lookAt(
         center,
@@ -1449,10 +1593,10 @@ describe(
           radius + far + 10.0,
         ),
       );
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("renders with a distance display condition after creation", function () {
+    it("renders with a distance display condition after creation", async function () {
       const near = 100.0;
       const far = 10000.0;
 
@@ -1489,7 +1633,7 @@ describe(
           radius + near - 10.0,
         ),
       );
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.camera.lookAt(
         center,
@@ -1499,7 +1643,9 @@ describe(
           radius + near + 1.0,
         ),
       );
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       scene.camera.lookAt(
         center,
@@ -1509,10 +1655,10 @@ describe(
           radius + far + 10.0,
         ),
       );
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("changes polyline position size recreates vertex arrays", function () {
+    it("changes polyline position size recreates vertex arrays", async function () {
       const positions = [];
       for (let i = 0; i < 20; ++i) {
         positions.push(
@@ -1532,13 +1678,17 @@ describe(
         positions: positions,
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       p.positions = positions;
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       positions.push({
         x: 0.0,
@@ -1547,10 +1697,12 @@ describe(
       });
 
       p.positions = positions;
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("changes polyline width property", function () {
+    it("changes polyline width property", async function () {
       const p1 = polylines.add({
         positions: [
           {
@@ -1579,22 +1731,30 @@ describe(
           },
         ],
       });
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(polylines);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       p1.width = 2;
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       p2.width = 2;
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       p1.width = 1;
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
-    it("renders with model matrix", function () {
+    it("renders with model matrix", async function () {
       polylines.add({
         positions: [
           {
@@ -1610,14 +1770,16 @@ describe(
         ],
       });
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       scene.primitives.add(polylines);
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       polylines.modelMatrix = Matrix4.fromUniformScale(
         1000000.0,
         polylines.modelMatrix,
       );
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     });
 
     it("does not recreate vertex arrays when only the model matrix changes in 3D", function () {
@@ -1759,7 +1921,7 @@ describe(
       expect(polylines._vertexArrays[0].va).not.toBe(vertexArray);
     });
 
-    it("is picked", function () {
+    it("is picked", async function () {
       const p = polylines.add({
         positions: [
           {
@@ -1777,13 +1939,13 @@ describe(
       });
 
       scene.primitives.add(polylines);
-      expect(scene).toPickAndCall(function (result) {
+      await scene.pickForSpecs().then(function (result) {
         expect(result.primitive).toEqual(p);
         expect(result.id).toEqual("id");
       });
     });
 
-    it("can change pick id", function () {
+    it("can change pick id", async function () {
       const p = polylines.add({
         positions: [
           {
@@ -1801,20 +1963,20 @@ describe(
       });
 
       scene.primitives.add(polylines);
-      expect(scene).toPickAndCall(function (result) {
+      await scene.pickForSpecs().then(function (result) {
         expect(result.primitive).toEqual(p);
         expect(result.id).toEqual("id");
       });
 
       p.id = "id2";
 
-      expect(scene).toPickAndCall(function (result) {
+      await scene.pickForSpecs().then(function (result) {
         expect(result.primitive).toEqual(p);
         expect(result.id).toEqual("id2");
       });
     });
 
-    it("is not picked (show === false)", function () {
+    it("is not picked (show === false)", async function () {
       polylines.add({
         positions: [
           {
@@ -1832,10 +1994,10 @@ describe(
       });
       scene.primitives.add(polylines);
 
-      expect(scene).notToPick();
+      expect(await scene.pickForSpecs()).toBeUndefined();
     });
 
-    it("is not picked (alpha === 0.0)", function () {
+    it("is not picked (alpha === 0.0)", async function () {
       const p = polylines.add({
         positions: [
           {
@@ -1853,7 +2015,7 @@ describe(
       p.material.uniforms.color.alpha = 0.0;
       scene.primitives.add(polylines);
 
-      expect(scene).notToPick();
+      expect(await scene.pickForSpecs()).toBeUndefined();
     });
 
     it("does not equal undefined", function () {

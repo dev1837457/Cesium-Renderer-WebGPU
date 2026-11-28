@@ -32,7 +32,6 @@ import {
   Pass,
   RenderState,
   ShaderProgram,
-  ShaderSource,
   Texture,
   SceneMode,
   Camera,
@@ -47,6 +46,7 @@ import {
   SceneTransforms,
   ScreenSpaceCameraController,
   SunLight,
+  SkyAtmosphere,
   TweenCollection,
   Sun,
   Terrain,
@@ -54,12 +54,13 @@ import {
   PerInstanceColorAppearance,
   HeightReference,
   SharedContext,
-  Sync,
 } from "../../index.js";
 import createCanvas from "../../../../Specs/createCanvas.js";
-import createScene from "../../../../Specs/createScene.js";
+import createScene, {
+  createWebGPUScene,
+} from "../../../../Specs/createScene.js";
+import { readWebGPUScenePixels } from "../../../../Specs/webgpu.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
-import render from "../../../../Specs/render.js";
 import { Model } from "@cesium/engine";
 
 // The size of the property texture
@@ -624,7 +625,7 @@ function fitCameraToUnitSquare(camera) {
  * @param {string} propertyName The property name
  * @param {number} x The x-coordinate in the texture
  * @param {number} y The y-coordinate in the texture
- * @returns The metadata value
+ * @returns {Promise<*>} The metadata value.
  */
 function pickMetadataAt(scene, schemaId, className, propertyName, x, y) {
   const screenX = Math.floor(x * canvasScaling + canvasScaling / 2);
@@ -642,33 +643,28 @@ function pickMetadataAt(scene, schemaId, className, propertyName, x, y) {
 describe(
   "Scene/Scene",
   function () {
-    // It's not easily possible to mock the most detailed pick functions
-    // so don't run those tests when using the WebGL stub
-    const webglStub = !!window.webglStub;
-
     let scene;
 
     beforeAll(function () {
       return GroundPrimitive.initializeTerrainHeights();
     });
 
-    beforeEach(function () {
-      scene = createScene();
+    beforeEach(async function () {
+      scene = await createWebGPUScene();
     });
 
     afterEach(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
+      scene = undefined;
     });
 
     function getSimpleShaderProgram() {
       return ShaderProgram.fromCache({
         context: scene.context,
-        vertexShaderSource: new ShaderSource({
-          sources: ["void main() { gl_Position = vec4(1.0); }"],
-        }),
-        fragmentShaderSource: new ShaderSource({
-          sources: ["void main() { out_FragColor = vec4(1.0); }"],
-        }),
+        vertexShaderSource:
+          "@vertex fn main() -> @builtin(position) vec4f { return vec4f(1.0); }",
+        fragmentShaderSource:
+          "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
       });
     }
 
@@ -705,62 +701,46 @@ describe(
         expect(scene.tweens).toBeInstanceOf(TweenCollection);
         expect(scene.msaaSamples).toEqual(4);
 
-        const contextAttributes = scene.context._gl.getContextAttributes();
-        // Do not check depth and antialias since they are requests not requirements
-        expect(contextAttributes.alpha).toEqual(false);
-        expect(contextAttributes.stencil).toEqual(true);
-        expect(contextAttributes.premultipliedAlpha).toEqual(true);
-        expect(contextAttributes.preserveDrawingBuffer).toEqual(false);
+        expect(scene.context.device).toBeDefined();
+        expect(scene.context._alphaMode).toBe("opaque");
+        expect(scene.context.stencilBuffer).toBe(true);
         expect(scene._depthPlane._ellipsoidOffset).toEqual(0);
         scene.destroyForSpecs();
       });
 
-      it("respects default log depth buffer override", () => {
+      it("respects default log depth buffer override", async function () {
         const previous = Scene.defaultLogDepthBuffer;
-
-        Scene.defaultLogDepthBuffer = false;
-        const newScene = createScene();
-        expect(newScene._logDepthBuffer).toEqual(false);
-
-        Scene.defaultLogDepthBuffer = previous;
+        let newScene;
+        try {
+          Scene.defaultLogDepthBuffer = false;
+          newScene = await createWebGPUScene();
+          expect(newScene.logarithmicDepthBuffer).toBe(false);
+          newScene.logarithmicDepthBuffer = true;
+          expect(newScene.logarithmicDepthBuffer).toBe(true);
+        } finally {
+          newScene?.destroyForSpecs();
+          Scene.defaultLogDepthBuffer = previous;
+        }
       });
 
-      it("sets options", function () {
-        const webglOptions = {
-          alpha: true,
-          depth: false,
-          stencil: true,
-          antialias: false,
-          premultipliedAlpha: false,
-          preserveDrawingBuffer: true,
-        };
+      it("sets options", async function () {
         const mapProjection = new WebMercatorProjection();
-
-        const s = createScene({
+        const s = await createWebGPUScene({
           contextOptions: {
-            webgl: webglOptions,
+            alphaMode: "premultiplied",
+            device: scene.context.device,
           },
-          mapProjection: mapProjection,
+          mapProjection,
           depthPlaneEllipsoidOffset: Number.POSITIVE_INFINITY,
         });
-
-        const contextAttributes = s.context._gl.getContextAttributes();
-        expect(contextAttributes.alpha).toEqual(webglOptions.alpha);
-        expect(contextAttributes.depth).toEqual(webglOptions.depth);
-        expect(contextAttributes.stencil).toEqual(webglOptions.stencil);
-        expect(contextAttributes.antialias).toEqual(webglOptions.antialias);
-        expect(contextAttributes.premultipliedAlpha).toEqual(
-          webglOptions.premultipliedAlpha,
-        );
-        expect(contextAttributes.preserveDrawingBuffer).toEqual(
-          webglOptions.preserveDrawingBuffer,
-        );
-        expect(s.mapProjection).toEqual(mapProjection);
-        expect(s._depthPlane._ellipsoidOffset).toEqual(
-          Number.POSITIVE_INFINITY,
-        );
-
-        s.destroyForSpecs();
+        try {
+          expect(s.context.device).toBe(scene.context.device);
+          expect(s.context._alphaMode).toBe("premultiplied");
+          expect(s.mapProjection).toEqual(mapProjection);
+          expect(s._depthPlane._ellipsoidOffset).toBe(Number.POSITIVE_INFINITY);
+        } finally {
+          s.destroyForSpecs();
+        }
       });
 
       it("throws without options", function () {
@@ -775,67 +755,51 @@ describe(
         }).toThrowDeveloperError();
       });
 
-      it("draws background color", function () {
-        expect(scene).toRender([0, 0, 0, 255]);
+      it("draws background color", async function () {
+        await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
         scene.backgroundColor = Color.BLUE;
-        expect(scene).toRender([0, 0, 255, 255]);
+        await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
       });
 
       describe("with shared context", () => {
-        // All of these tests require a real WebGL context. Skip them if WebGL is being stubbed.
-        const webglStub = !!window.webglStub;
-
-        it("accepts a SharedContext in place of ContextOptions", function () {
-          if (webglStub) {
-            return;
-          }
-
-          const sharedContext = new SharedContext();
-          const s = new Scene({
-            canvas: createCanvas(5, 5),
-            contextOptions: sharedContext,
+        it("accepts a SharedContext in place of ContextOptions", async function () {
+          const sharedContext = await SharedContext.create({
+            device: scene.context.device,
           });
-
-          expect(s._context._gl).toBe(sharedContext._context._gl);
-          s.destroy();
+          const s = await createWebGPUScene({ contextOptions: sharedContext });
+          expect(s.context.device).toBe(scene.context.device);
+          s.destroyForSpecs();
         });
 
-        it("draws background color with SharedContext", function () {
-          if (webglStub) {
-            return;
+        it("draws background color with SharedContext", async function () {
+          const sharedContext = await SharedContext.create({
+            device: scene.context.device,
+          });
+          const s1 = await createWebGPUScene({ contextOptions: sharedContext });
+          const s2 = await createWebGPUScene({ contextOptions: sharedContext });
+          try {
+            await expectAsync(Promise.resolve(s1)).toRender([0, 0, 0, 255]);
+            await expectAsync(Promise.resolve(s2)).toRender([0, 0, 0, 255]);
+
+            s1.backgroundColor = Color.BLUE;
+            s2.backgroundColor = Color.RED;
+            await expectAsync(Promise.resolve(s1)).toRender([0, 0, 255, 255]);
+            await expectAsync(Promise.resolve(s2)).toRender([255, 0, 0, 255]);
+          } finally {
+            s1.destroyForSpecs();
+            s2.destroyForSpecs();
           }
-
-          const sharedContext = new SharedContext();
-          const s1 = new Scene({
-            canvas: createCanvas(1, 1),
-            contextOptions: sharedContext,
-          });
-          const s2 = new Scene({
-            canvas: createCanvas(1, 1),
-            contextOptions: sharedContext,
-          });
-
-          expect(s1).toRender([0, 0, 0, 255]);
-          expect(s2).toRender([0, 0, 0, 255]);
-
-          s1.backgroundColor = Color.BLUE;
-          s2.backgroundColor = Color.RED;
-          expect(s1).toRender([0, 0, 255, 255]);
-          expect(s2).toRender([255, 0, 0, 255]);
         });
 
-        it("reference-counts primitives IFF using a SharedContext", function () {
-          if (webglStub) {
-            return;
-          }
-
+        it("reference-counts primitives IFF using a SharedContext", async function () {
           expect(scene.primitives._countReferences).toBe(false);
-          const s = new Scene({
-            canvas: createCanvas(5, 5),
-            contextOptions: new SharedContext(),
+          const sharedContext = await SharedContext.create({
+            device: scene.context.device,
           });
+          const s = await createWebGPUScene({ contextOptions: sharedContext });
           expect(s.primitives._countReferences).toBe(true);
+          s.destroyForSpecs();
         });
       });
     });
@@ -931,7 +895,7 @@ describe(
       scene.logarithmicDepthBuffer = originalLogDepth;
     });
 
-    it("debugShowBoundingVolume draws a bounding sphere", function () {
+    it("debugShowBoundingVolume draws a bounding sphere", async function () {
       const originalLogDepth = scene.logarithmicDepthBuffer;
       scene.logarithmicDepthBuffer = false;
 
@@ -954,43 +918,28 @@ describe(
       scene.primitives.add(new CommandMockPrimitive(c));
       scene.depthTestAgainstTerrain = true;
 
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).not.toEqual(0); // Red bounding sphere
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).not.toEqual(0); // Red bounding sphere
+        },
+      );
 
       scene.logarithmicDepthBuffer = originalLogDepth;
     });
 
-    it("debugShowCommands tints commands", function () {
-      const originalLogDepth = scene.logarithmicDepthBuffer;
-      scene.logarithmicDepthBuffer = false;
-
-      const c = new DrawCommand({
-        shaderProgram: getSimpleShaderProgram(),
-        renderState: new RenderState(),
-        pass: Pass.OPAQUE,
-      });
-      c.execute = function () {};
-
-      const originalShallowClone = DrawCommand.shallowClone;
-      spyOn(DrawCommand, "shallowClone").and.callFake(
-        function (command, result) {
-          result = originalShallowClone(command, result);
-          result.execute = function () {
-            result.uniformMap.debugShowCommandsColor();
-          };
-          return result;
-        },
-      );
-
-      scene.primitives.add(new CommandMockPrimitive(c));
+    it("debugShowCommands tints commands", async function () {
+      const rectangle = Rectangle.fromDegrees(-100.0, 30.0, -90.0, 40.0);
+      scene.primitives.add(createRectangle(rectangle, 1000.0));
+      scene.camera.setView({ destination: rectangle });
+      const original = await readWebGPUScenePixels(scene);
 
       scene.debugShowCommands = true;
-      scene.renderForSpecs();
-      expect(c._debugColor).toBeDefined();
-      scene.debugShowCommands = false;
+      const tinted = await readWebGPUScenePixels(scene);
+      expect(tinted).not.toEqual(original);
+      expect(tinted[3]).toEqual(original[3]);
 
-      scene.logarithmicDepthBuffer = originalLogDepth;
+      scene.debugShowCommands = false;
+      expect(await readWebGPUScenePixels(scene)).toEqual(original);
     });
 
     it("debugShowFramesPerSecond", function () {
@@ -1000,7 +949,7 @@ describe(
       scene.debugShowFramesPerSecond = false;
     });
 
-    it("opaque/translucent render order (1)", function () {
+    it("opaque/translucent render order (1)", async function () {
       const rectangle = Rectangle.fromDegrees(-100.0, 30.0, -90.0, 40.0);
 
       const rectanglePrimitive1 = createRectangle(rectangle);
@@ -1024,21 +973,25 @@ describe(
       primitives.add(rectanglePrimitive2);
 
       scene.camera.setView({ destination: rectangle });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).not.toEqual(0);
-        expect(rgba[1]).not.toEqual(0);
-        expect(rgba[2]).toEqual(0);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).not.toEqual(0);
+          expect(rgba[1]).not.toEqual(0);
+          expect(rgba[2]).toEqual(0);
+        },
+      );
 
       primitives.raiseToTop(rectanglePrimitive1);
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).not.toEqual(0);
-        expect(rgba[1]).not.toEqual(0);
-        expect(rgba[2]).toEqual(0);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).not.toEqual(0);
+          expect(rgba[1]).not.toEqual(0);
+          expect(rgba[2]).toEqual(0);
+        },
+      );
     });
 
-    it("opaque/translucent render order (2)", function () {
+    it("opaque/translucent render order (2)", async function () {
       const rectangle = Rectangle.fromDegrees(-100.0, 30.0, -90.0, 40.0);
 
       const rectanglePrimitive1 = createRectangle(rectangle, 1000.0);
@@ -1062,21 +1015,25 @@ describe(
       primitives.add(rectanglePrimitive2);
 
       scene.camera.setView({ destination: rectangle });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).not.toEqual(0);
-        expect(rgba[1]).toEqual(0);
-        expect(rgba[2]).toEqual(0);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).not.toEqual(0);
+          expect(rgba[1]).toEqual(0);
+          expect(rgba[2]).toEqual(0);
+        },
+      );
 
       primitives.raiseToTop(rectanglePrimitive1);
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).not.toEqual(0);
-        expect(rgba[1]).toEqual(0);
-        expect(rgba[2]).toEqual(0);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).not.toEqual(0);
+          expect(rgba[1]).toEqual(0);
+          expect(rgba[2]).toEqual(0);
+        },
+      );
     });
 
-    it("renders with OIT and without FXAA", function () {
+    it("renders with OIT and without FXAA", async function () {
       const rectangle = Rectangle.fromDegrees(-100.0, 30.0, -90.0, 40.0);
 
       const rectanglePrimitive = createRectangle(rectangle, 1000.0);
@@ -1092,14 +1049,16 @@ describe(
 
       scene.camera.setView({ destination: rectangle });
       scene.postProcessStages.fxaa.enabled = false;
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).not.toEqual(0);
-        expect(rgba[1]).toEqual(0);
-        expect(rgba[2]).toEqual(0);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).not.toEqual(0);
+          expect(rgba[1]).toEqual(0);
+          expect(rgba[2]).toEqual(0);
+        },
+      );
     });
 
-    it("renders with forced FXAA", function () {
+    it("renders with forced FXAA", async function () {
       const context = scene.context;
 
       // Workaround for Firefox on Mac, which does not support RGBA + depth texture
@@ -1155,11 +1114,13 @@ describe(
 
       scene.camera.setView({ destination: rectangle });
 
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).not.toEqual(0);
-        expect(rgba[1]).toEqual(0);
-        expect(rgba[2]).toEqual(0);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).not.toEqual(0);
+          expect(rgba[1]).toEqual(0);
+          expect(rgba[2]).toEqual(0);
+        },
+      );
     });
 
     it("setting a globe", function () {
@@ -1275,14 +1236,26 @@ describe(
       let s;
 
       beforeEach(function () {
-        s = createScene();
+        s = createScene({ ellipsoid: Ellipsoid.UNIT_SPHERE });
+        s.camera.frustum.near = 0.001;
+        s.camera.frustum.far = 4.0;
       });
 
       afterEach(function () {
         s.destroyForSpecs();
       });
 
-      it("renders a globe", function () {
+      async function expectGlobe() {
+        await pollToPromise(() => {
+          s.renderForSpecs();
+          return (
+            s.globe.tilesLoaded && s.globe._surface._tilesToRender.length > 0
+          );
+        });
+        await expectAsync(Promise.resolve(s)).notToRender([0, 0, 0, 255]);
+      }
+
+      it("renders a globe", async function () {
         s.globe = new Globe(Ellipsoid.UNIT_SPHERE);
         s.camera.position = new Cartesian3(1.02, 0.0, 0.0);
         s.camera.up = Cartesian3.clone(Cartesian3.UNIT_Z);
@@ -1291,33 +1264,22 @@ describe(
           new Cartesian3(),
         );
 
-        return expect(s).toRenderAndCall(function () {
-          render(s.frameState, s.globe);
-          const pixel = s._context.readPixels();
-          const blankPixel = [0, 0, 0, 0];
-          expect(pixel).not.toEqual(blankPixel);
-        });
+        await expectGlobe();
       });
 
-      it("renders sky atmosphere without a globe", function () {
-        s.globe = new Globe(Ellipsoid.UNIT_SPHERE);
-        s.globe.show = false;
-        s.camera.position = new Cartesian3(1.02, 0.0, 0.0);
-        s.camera.up = Cartesian3.clone(Cartesian3.UNIT_Z);
-        s.camera.direction = Cartesian3.negate(
-          Cartesian3.normalize(s.camera.position, new Cartesian3()),
-          new Cartesian3(),
-        );
-
-        return expect(s).toRenderAndCall(function () {
-          render(s.frameState, s.globe);
-          const pixel = s._context.readPixels();
-          const blankPixel = [0, 0, 0, 0];
-          expect(pixel).not.toEqual(blankPixel);
-        });
+      it("renders sky atmosphere without a globe", async function () {
+        s.destroyForSpecs();
+        s = createScene();
+        s.skyAtmosphere = new SkyAtmosphere();
+        s.camera.position = Cartesian3.fromDegrees(0.0, 0.0, 10000.0);
+        s.camera.up = Cartesian3.clone(Cartesian3.UNIT_X);
+        s.camera.direction = Cartesian3.clone(Cartesian3.UNIT_Y);
+        s.camera.frustum.near = 1.0;
+        s.camera.frustum.far = 1.0e8;
+        await expectAsync(Promise.resolve(s)).notToRender([0, 0, 0, 255]);
       });
 
-      it("renders a globe with an ElevationContour", function () {
+      it("renders a globe with an ElevationContour", async function () {
         s.globe = new Globe(Ellipsoid.UNIT_SPHERE);
         s.globe.material = Material.fromType("ElevationContour");
         s.camera.position = new Cartesian3(1.02, 0.0, 0.0);
@@ -1327,15 +1289,10 @@ describe(
           new Cartesian3(),
         );
 
-        return expect(s).toRenderAndCall(function () {
-          render(s.frameState, s.globe);
-          const pixel = s._context.readPixels();
-          const blankPixel = [0, 0, 0, 0];
-          expect(pixel).not.toEqual(blankPixel);
-        });
+        await expectGlobe();
       });
 
-      it("renders a globe with a SlopeRamp", function () {
+      it("renders a globe with a SlopeRamp", async function () {
         s.globe = new Globe(Ellipsoid.UNIT_SPHERE);
         s.globe.material = Material.fromType("SlopeRamp");
         s.camera.position = new Cartesian3(1.02, 0.0, 0.0);
@@ -1345,15 +1302,10 @@ describe(
           new Cartesian3(),
         );
 
-        return expect(s).toRenderAndCall(function () {
-          render(s.frameState, s.globe);
-          const pixel = s._context.readPixels();
-          const blankPixel = [0, 0, 0, 0];
-          expect(pixel).not.toEqual(blankPixel);
-        });
+        await expectGlobe();
       });
 
-      it("renders a globe with AspectRamp", function () {
+      it("renders a globe with AspectRamp", async function () {
         s.globe = new Globe(Ellipsoid.UNIT_SPHERE);
         s.globe.material = Material.fromType("AspectRamp");
         s.camera.position = new Cartesian3(1.02, 0.0, 0.0);
@@ -1362,15 +1314,10 @@ describe(
           Cartesian3.normalize(s.camera.position, new Cartesian3()),
           new Cartesian3(),
         );
-        return expect(s).toRenderAndCall(function () {
-          render(s.frameState, s.globe);
-          const pixel = s._context.readPixels();
-          const blankPixel = [0, 0, 0, 0];
-          expect(pixel).not.toEqual(blankPixel);
-        });
+        await expectGlobe();
       });
 
-      it("renders a globe with a ElevationRamp", function () {
+      it("renders a globe with a ElevationRamp", async function () {
         s.globe = new Globe(Ellipsoid.UNIT_SPHERE);
         s.globe.material = Material.fromType("ElevationRamp");
         s.camera.position = new Cartesian3(1.02, 0.0, 0.0);
@@ -1380,15 +1327,10 @@ describe(
           new Cartesian3(),
         );
 
-        return expect(s).toRenderAndCall(function () {
-          render(s.frameState, s.globe);
-          const pixel = s._context.readPixels();
-          const blankPixel = [0, 0, 0, 0];
-          expect(pixel).not.toEqual(blankPixel);
-        });
+        await expectGlobe();
       });
 
-      it("renders a globe with an ElevationBand", function () {
+      it("renders a globe with an ElevationBand", async function () {
         s.globe = new Globe(Ellipsoid.UNIT_SPHERE);
         s.globe.material = Material.fromType("ElevationBand");
         s.camera.position = new Cartesian3(1.02, 0.0, 0.0);
@@ -1398,74 +1340,45 @@ describe(
           new Cartesian3(),
         );
 
-        return expect(s).toRenderAndCall(function () {
-          render(s.frameState, s.globe);
-          const pixel = s._context.readPixels();
-          const blankPixel = [0, 0, 0, 0];
-          expect(pixel).not.toEqual(blankPixel);
-        });
+        await expectGlobe();
       });
     });
 
-    it("renders with multipass OIT if MRT is available", function () {
-      if (!scene.context.drawBuffers || !defined(scene._oit)) {
-        return;
-      }
-      scene._oit._translucentMRTSupport = false;
-      scene._oit._translucentMultipassSupport = true;
-
+    function addTranslucentRectangle(target) {
       const rectangle = Rectangle.fromDegrees(-100.0, 30.0, -90.0, 40.0);
-
-      const rectanglePrimitive = createRectangle(rectangle, 1000.0);
-      rectanglePrimitive.appearance.material.uniforms.color = new Color(
-        1.0,
-        0.0,
-        0.0,
-        0.5,
+      const primitive = target.primitives.add(
+        createRectangle(rectangle, 1000.0),
       );
+      primitive.appearance.material.uniforms.color = new Color(1, 0, 0, 0.5);
+      target.camera.setView({ destination: rectangle });
+    }
 
-      const primitives = scene.primitives;
-      primitives.add(rectanglePrimitive);
-
-      scene.camera.setView({ destination: rectangle });
-
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).not.toEqual(0);
-        expect(rgba[1]).toEqual(0);
-        expect(rgba[2]).toEqual(0);
-      });
+    it("renders with order-independent translucency using multiple render targets", async function () {
+      addTranslucentRectangle(scene);
+      const pixels = await readWebGPUScenePixels(scene);
+      expect(scene.environmentState.useOIT).toBeTrue();
+      expect(pixels[0]).toEqualEpsilon(128, 1);
+      expect(pixels[1]).toBe(0);
+      expect(pixels[2]).toBe(0);
     });
 
-    it("renders with alpha blending if floating point textures are available", function () {
-      if (!scene.context.floatingPointTexture || !defined(scene._oit)) {
-        return;
+    it("renders with alpha blending when order-independent translucency is disabled", async function () {
+      const blendedScene = await createWebGPUScene({
+        orderIndependentTranslucency: false,
+        contextOptions: { device: scene.context.device },
+      });
+      try {
+        addTranslucentRectangle(blendedScene);
+        const pixels = await readWebGPUScenePixels(blendedScene);
+        expect(pixels[0]).toEqualEpsilon(128, 1);
+        expect(pixels[1]).toBe(0);
+        expect(pixels[2]).toBe(0);
+      } finally {
+        blendedScene.destroyForSpecs();
       }
-      scene._oit._translucentMRTSupport = false;
-      scene._oit._translucentMultipassSupport = false;
-
-      const rectangle = Rectangle.fromDegrees(-100.0, 30.0, -90.0, 40.0);
-
-      const rectanglePrimitive = createRectangle(rectangle, 1000.0);
-      rectanglePrimitive.appearance.material.uniforms.color = new Color(
-        1.0,
-        0.0,
-        0.0,
-        0.5,
-      );
-
-      const primitives = scene.primitives;
-      primitives.add(rectanglePrimitive);
-
-      scene.camera.setView({ destination: rectangle });
-
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).not.toEqual(0);
-        expect(rgba[1]).toEqual(0);
-        expect(rgba[2]).toEqual(0);
-      });
     });
 
-    it("renders map twice when in 2D", function () {
+    it("renders map twice when in 2D", async function () {
       scene.morphTo2D(0.0);
 
       const rectangle = Rectangle.fromDegrees(-180.0, -90.0, 180.0, 90.0);
@@ -1490,14 +1403,16 @@ describe(
         convert: false,
       });
 
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).not.toEqual(0);
-        expect(rgba[1]).toEqual(0);
-        expect(rgba[2]).toEqual(0);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).not.toEqual(0);
+          expect(rgba[1]).toEqual(0);
+          expect(rgba[2]).toEqual(0);
+        },
+      );
     });
 
-    it("renders map when the camera is on the IDL in 2D", function () {
+    it("renders map when the camera is on the IDL in 2D", async function () {
       const s = createScene({
         canvas: createCanvas(5, 5),
       });
@@ -1525,7 +1440,7 @@ describe(
         convert: false,
       });
 
-      expect(s).toRenderAndCall(function (rgba) {
+      await expectAsync(Promise.resolve(s)).toRenderAndCall(function (rgba) {
         expect(rgba[0]).not.toEqual(0);
         expect(rgba[1]).toEqual(0);
         expect(rgba[2]).toEqual(0);
@@ -1534,7 +1449,7 @@ describe(
       s.destroyForSpecs();
     });
 
-    it("renders with HDR when available", function () {
+    it("renders with HDR when available", async function () {
       if (!scene.highDynamicRangeSupported) {
         return;
       }
@@ -1556,15 +1471,17 @@ describe(
 
       scene.camera.setView({ destination: rectangle });
 
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(0);
-        expect(rgba[0]).toBeLessThanOrEqual(255);
-        expect(rgba[1]).toEqualEpsilon(223, 1);
-        expect(rgba[2]).toEqualEpsilon(223, 1);
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeGreaterThan(0);
+          expect(rgba[0]).toBeLessThanOrEqual(255);
+          expect(rgba[1]).toEqualEpsilon(223, 1);
+          expect(rgba[2]).toEqualEpsilon(223, 1);
+        },
+      );
     });
 
-    it("copies the globe depth", function () {
+    it("copies the globe depth", async function () {
       if (!scene.context.depthTexture) {
         return;
       }
@@ -1585,143 +1502,71 @@ describe(
 
       const uniformState = scene.context.uniformState;
 
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(uniformState.globeDepthTexture).toBeDefined();
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(uniformState.globeDepthTexture).toBeDefined();
+        },
+      );
     });
 
     it("pick", async function () {
-      if (webglStub) {
-        return;
-      }
-      const rectangle = Rectangle.fromDegrees(-1.0, -1.0, 1.0, 1.0);
-      const rectanglePrimitive = createRectangle(rectangle);
-      const primitives = scene.primitives;
-      primitives.add(rectanglePrimitive);
-
-      scene.camera.setView({ destination: rectangle });
-
-      const windowPosition = new Cartesian2(0, 0);
-      const result = scene.pick(windowPosition);
-
-      expect(result).toBeDefined();
-      expect(result.primitive).toEqual(rectanglePrimitive);
+      const primitive = addPickableRectangle();
+      const result = await scene.pick(new Cartesian2(0.5, 0.5), 1, 1);
+      expect(result?.primitive).toBe(primitive);
     });
 
-    it("pickAsync", async function () {
-      if (webglStub) {
-        return;
-      }
+    function addPickableRectangle() {
       const rectangle = Rectangle.fromDegrees(-1.0, -1.0, 1.0, 1.0);
-      const rectanglePrimitive = createRectangle(rectangle);
-      const primitives = scene.primitives;
-      primitives.add(rectanglePrimitive);
-
+      const primitive = scene.primitives.add(createRectangle(rectangle));
       scene.camera.setView({ destination: rectangle });
+      return primitive;
+    }
 
-      const windowPosition = new Cartesian2(0, 0);
+    it("pickAsync", async function () {
+      const primitive = addPickableRectangle();
+      const position = new Cartesian2(0.5, 0.5);
+      const result = await scene.pickAsync(position, 1, 1);
 
-      let result;
-      let ready = false;
-      let threw = false;
-      scene
-        .pickAsync(windowPosition)
-        .then((result0) => {
-          result = result0;
-          ready = true;
-        })
-        .catch((_error) => {
-          threw = true;
-        });
-
-      await pollToPromise(function () {
-        scene.renderForSpecs();
-        return ready || threw;
-      });
-
-      expect(scene.context.webgl2).toBeTrue();
-      expect(threw).toBeFalse();
-      expect(ready).toBeTrue();
       expect(result).toBeDefined();
-      expect(result.primitive).toEqual(rectanglePrimitive);
+      expect(result?.primitive).toBe(primitive);
     });
 
     it("pickAsync can reject", async function () {
-      if (webglStub) {
-        return;
-      }
-      spyOn(Sync.prototype, "getStatus").and.callFake(function () {
-        return WebGLConstants.UNSIGNALED; // simulate never being signaled
-      });
-      const rectangle = Rectangle.fromDegrees(-1.0, -1.0, 1.0, 1.0);
-      const rectanglePrimitive = createRectangle(rectangle);
-      const primitives = scene.primitives;
-      primitives.add(rectanglePrimitive);
+      addPickableRectangle();
+      const readbackFailure = new RuntimeError("GPU readback failed");
+      spyOn(scene.context, "readPixels").and.rejectWith(readbackFailure);
 
-      scene.camera.setView({ destination: rectangle });
-
-      const windowPosition = new Cartesian2(0, 0);
-
-      let ready = false;
-      let threw = false;
-      scene
-        .pickAsync(windowPosition)
-        .then((_result0) => {
-          ready = true;
-        })
-        .catch((_error) => {
-          threw = true;
-        });
-
-      await pollToPromise(function () {
-        scene.renderForSpecs();
-        return ready || threw;
-      });
-
-      expect(scene.context.webgl2).toBeTrue();
-      expect(threw).toBeTrue();
-      expect(ready).toBeFalse();
+      await expectAsync(
+        scene.pickAsync(new Cartesian2(0.5, 0.5), 1, 1),
+      ).toBeRejectedWith(readbackFailure);
+      scene.renderForSpecs();
     });
 
-    it("pickPosition", function () {
-      if (!scene.pickPositionSupported) {
-        return;
-      }
-
+    it("pickPosition", async function () {
       const rectangle = Rectangle.fromDegrees(-0.0001, -0.0001, 0.0001, 0.0001);
       scene.camera.setView({ destination: rectangle });
+      const windowPosition = new Cartesian2(0.5, 0.5);
 
-      const canvas = scene.canvas;
-      const windowPosition = new Cartesian2(
-        canvas.clientWidth / 2,
-        canvas.clientHeight / 2,
+      scene.renderForSpecs();
+      expect(await scene.pickPosition(windowPosition)).toBeUndefined();
+
+      const rectanglePrimitive = createRectangle(rectangle);
+      rectanglePrimitive.appearance.material.uniforms.color = new Color(
+        1,
+        0,
+        0,
+        1,
       );
-
-      expect(scene).toRenderAndCall(function () {
-        const position = scene.pickPosition(windowPosition);
-        expect(position).not.toBeDefined();
-
-        const rectanglePrimitive = createRectangle(rectangle);
-        rectanglePrimitive.appearance.material.uniforms.color = new Color(
-          1.0,
-          0.0,
-          0.0,
-          1.0,
-        );
-
-        const primitives = scene.primitives;
-        primitives.add(rectanglePrimitive);
-      });
-
-      expect(scene).toRenderAndCall(function () {
-        const position = scene.pickPosition(windowPosition);
-        expect(position.x).toBeGreaterThan(Ellipsoid.WGS84.minimumRadius);
-        expect(position.y).toEqualEpsilon(0.0, CesiumMath.EPSILON5);
-        expect(position.z).toEqualEpsilon(0.0, CesiumMath.EPSILON5);
-      });
+      scene.primitives.add(rectanglePrimitive);
+      scene.renderForSpecs();
+      const position = await scene.pickPosition(windowPosition);
+      expect(position).toBeDefined();
+      expect(position?.x).toBeGreaterThan(Ellipsoid.WGS84.minimumRadius);
+      expect(position?.y).toEqualEpsilon(0, CesiumMath.EPSILON5);
+      expect(position?.z).toEqualEpsilon(0, CesiumMath.EPSILON5);
     });
 
-    it("pickPosition in CV", function () {
+    it("pickPosition in CV", async function () {
       if (!scene.pickPositionSupported) {
         return;
       }
@@ -1737,31 +1582,28 @@ describe(
         canvas.clientHeight / 2,
       );
 
-      expect(scene).toRenderAndCall(function () {
-        const position = scene.pickPosition(windowPosition);
-        expect(position).not.toBeDefined();
+      scene.renderForSpecs();
+      expect(await scene.pickPosition(windowPosition)).toBeUndefined();
 
-        const rectanglePrimitive = createRectangle(rectangle);
-        rectanglePrimitive.appearance.material.uniforms.color = new Color(
-          1.0,
-          0.0,
-          0.0,
-          1.0,
-        );
+      const rectanglePrimitive = createRectangle(rectangle);
+      rectanglePrimitive.appearance.material.uniforms.color = new Color(
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+      );
 
-        const primitives = scene.primitives;
-        primitives.add(rectanglePrimitive);
-      });
+      const primitives = scene.primitives;
+      primitives.add(rectanglePrimitive);
 
-      expect(scene).toRenderAndCall(function () {
-        const position = scene.pickPosition(windowPosition);
-        expect(position.x).toBeGreaterThan(Ellipsoid.WGS84.minimumRadius);
-        expect(position.y).toEqualEpsilon(0.0, CesiumMath.EPSILON5);
-        expect(position.z).toEqualEpsilon(0.0, CesiumMath.EPSILON5);
-      });
+      scene.renderForSpecs();
+      const position = await scene.pickPosition(windowPosition);
+      expect(position.x).toBeGreaterThan(Ellipsoid.WGS84.minimumRadius);
+      expect(position.y).toEqualEpsilon(0.0, CesiumMath.EPSILON5);
+      expect(position.z).toEqualEpsilon(0.0, CesiumMath.EPSILON5);
     });
 
-    it("pickPosition in 2D", function () {
+    it("pickPosition in 2D", async function () {
       if (!scene.pickPositionSupported) {
         return;
       }
@@ -1777,31 +1619,28 @@ describe(
         canvas.clientHeight / 2,
       );
 
-      expect(scene).toRenderAndCall(function () {
-        const position = scene.pickPosition(windowPosition);
-        expect(position).not.toBeDefined();
+      scene.renderForSpecs();
+      expect(await scene.pickPosition(windowPosition)).toBeUndefined();
 
-        const rectanglePrimitive = createRectangle(rectangle);
-        rectanglePrimitive.appearance.material.uniforms.color = new Color(
-          1.0,
-          0.0,
-          0.0,
-          1.0,
-        );
+      const rectanglePrimitive = createRectangle(rectangle);
+      rectanglePrimitive.appearance.material.uniforms.color = new Color(
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+      );
 
-        const primitives = scene.primitives;
-        primitives.add(rectanglePrimitive);
-      });
+      const primitives = scene.primitives;
+      primitives.add(rectanglePrimitive);
 
-      expect(scene).toRenderAndCall(function () {
-        const position = scene.pickPosition(windowPosition);
-        expect(position.x).toBeGreaterThan(Ellipsoid.WGS84.minimumRadius);
-        expect(position.y).toEqualEpsilon(0.0, CesiumMath.EPSILON5);
-        expect(position.z).toEqualEpsilon(0.0, CesiumMath.EPSILON5);
-      });
+      scene.renderForSpecs();
+      const position = await scene.pickPosition(windowPosition);
+      expect(position.x).toBeGreaterThan(Ellipsoid.WGS84.minimumRadius);
+      expect(position.y).toEqualEpsilon(0.0, CesiumMath.EPSILON5);
+      expect(position.z).toEqualEpsilon(0.0, CesiumMath.EPSILON5);
     });
 
-    it("pickPosition returns undefined when useDepthPicking is false", function () {
+    it("pickPosition returns undefined when useDepthPicking is false", async function () {
       if (!scene.pickPositionSupported) {
         return;
       }
@@ -1829,19 +1668,15 @@ describe(
       primitives.add(rectanglePrimitive);
 
       scene.useDepthPicking = false;
-      expect(scene).toRenderAndCall(function () {
-        const position = scene.pickPosition(windowPosition);
-        expect(position).not.toBeDefined();
-      });
+      scene.renderForSpecs();
+      expect(await scene.pickPosition(windowPosition)).toBeUndefined();
 
       scene.useDepthPicking = true;
-      expect(scene).toRenderAndCall(function () {
-        const position = scene.pickPosition(windowPosition);
-        expect(position).toBeDefined();
-      });
+      scene.renderForSpecs();
+      expect(await scene.pickPosition(windowPosition)).toBeDefined();
     });
 
-    it("pickPosition picks translucent geometry when pickTranslucentDepth is true", function () {
+    it("pickPosition picks translucent geometry when pickTranslucentDepth is true", async function () {
       if (!scene.pickPositionSupported) {
         return;
       }
@@ -1869,19 +1704,15 @@ describe(
 
       scene.useDepthPicking = true;
       scene.pickTranslucentDepth = false;
-      expect(scene).toRenderAndCall(function () {
-        const position = scene.pickPosition(windowPosition);
-        expect(position).not.toBeDefined();
-      });
+      scene.renderForSpecs();
+      expect(await scene.pickPosition(windowPosition)).toBeUndefined();
 
       scene.pickTranslucentDepth = true;
-      expect(scene).toRenderAndCall(function () {
-        const position = scene.pickPosition(windowPosition);
-        expect(position).toBeDefined();
-      });
+      scene.renderForSpecs();
+      expect(await scene.pickPosition(windowPosition)).toBeDefined();
     });
 
-    it("pickPosition caches results per frame", function () {
+    it("pickPosition caches results per frame", async function () {
       if (!scene.pickPositionSupported) {
         return;
       }
@@ -1899,46 +1730,40 @@ describe(
         "transformWindowToDrawingBuffer",
       ).and.callThrough();
 
-      expect(scene).toRenderAndCall(function () {
-        scene.pickPosition(windowPosition);
-        expect(
-          SceneTransforms.transformWindowToDrawingBuffer,
-        ).toHaveBeenCalled();
+      scene.renderForSpecs();
+      await scene.pickPosition(windowPosition);
+      expect(SceneTransforms.transformWindowToDrawingBuffer).toHaveBeenCalled();
 
-        scene.pickPosition(windowPosition);
-        expect(
-          SceneTransforms.transformWindowToDrawingBuffer.calls.count(),
-        ).toEqual(1);
+      await scene.pickPosition(windowPosition);
+      expect(
+        SceneTransforms.transformWindowToDrawingBuffer.calls.count(),
+      ).toEqual(1);
 
-        const rectanglePrimitive = createRectangle(rectangle);
-        rectanglePrimitive.appearance.material.uniforms.color = new Color(
-          1.0,
-          0.0,
-          0.0,
-          1.0,
-        );
+      const rectanglePrimitive = createRectangle(rectangle);
+      rectanglePrimitive.appearance.material.uniforms.color = new Color(
+        1.0,
+        0.0,
+        0.0,
+        1.0,
+      );
 
-        const primitives = scene.primitives;
-        primitives.add(rectanglePrimitive);
-      });
+      const primitives = scene.primitives;
+      primitives.add(rectanglePrimitive);
 
-      expect(scene).toRenderAndCall(function () {
-        scene.pickPosition(windowPosition);
-        expect(
-          SceneTransforms.transformWindowToDrawingBuffer.calls.count(),
-        ).toEqual(2);
+      scene.renderForSpecs();
+      await scene.pickPosition(windowPosition);
+      expect(
+        SceneTransforms.transformWindowToDrawingBuffer.calls.count(),
+      ).toEqual(2);
 
-        scene.pickPosition(windowPosition);
-        expect(
-          SceneTransforms.transformWindowToDrawingBuffer.calls.count(),
-        ).toEqual(2);
-      });
+      await scene.pickPosition(windowPosition);
+      expect(
+        SceneTransforms.transformWindowToDrawingBuffer.calls.count(),
+      ).toEqual(2);
     });
 
-    it("pickPosition throws without windowPosition", function () {
-      expect(function () {
-        scene.pickPosition();
-      }).toThrowDeveloperError();
+    it("pickPosition throws without windowPosition", async function () {
+      await expectAsync(scene.pickPosition()).toBeRejectedWithDeveloperError();
     });
 
     it("isDestroyed", function () {
@@ -2081,15 +1906,17 @@ describe(
     });
 
     it("raises the camera changed event on direction changed", function () {
+      scene.camera.setView({
+        destination: Cartesian3.fromDegrees(0.0, 0.0, 1000.0),
+        orientation: { heading: 0.0, pitch: 0.0, roll: 0.0 },
+      });
       const spyListener = jasmine.createSpy("listener");
       scene.camera.changed.addEventListener(spyListener);
-
       scene.initializeFrame();
       scene.render();
+      spyListener.calls.reset();
 
-      scene.camera.lookLeft(
-        scene.camera.frustum.fov * (scene.camera.percentageChanged + 0.1),
-      );
+      scene.camera.lookDown(scene.camera.frustum.fovy * 0.4);
 
       scene.initializeFrame();
       scene.render();
@@ -3083,17 +2910,14 @@ describe(
       });
 
       await updateGlobeUntilDone(scene);
-      let opaqueColor;
-      expect(scene).toRenderAndCall(function (rgba) {
-        opaqueColor = rgba;
-      });
+      const opaqueColor = await readWebGPUScenePixels(scene);
 
       globe.translucency.enabled = true;
       globe.translucency.frontFaceAlpha = 0.5;
+      expect(await readWebGPUScenePixels(scene)).not.toEqual(opaqueColor);
 
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba).not.toEqual(opaqueColor);
-      });
+      globe.translucency.enabled = false;
+      expect(await readWebGPUScenePixels(scene)).toEqual(opaqueColor);
     });
 
     it("renders ground primitive on translucent globe", async function () {
@@ -3139,9 +2963,8 @@ describe(
       );
 
       await updateGlobeUntilDone(scene);
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(0);
-      });
+      const pixels = await readWebGPUScenePixels(scene);
+      expect(pixels[0]).toBeGreaterThan(0);
     });
 
     it("picks ground primitive on translucent globe", async function () {
@@ -3187,7 +3010,7 @@ describe(
       );
 
       await updateGlobeUntilDone(scene);
-      expect(scene).toPickPrimitive(primitive);
+      expect((await scene.pickForSpecs()).primitive).toBe(primitive);
     });
 
     it("updates frameState.atmosphere", function () {
@@ -3269,11 +3092,6 @@ describe(
     });
 
     describe("pickMetadata", () => {
-      // When using a WebGL stub, the functionality of reading metadata
-      // values back from the frame buffer is not supported. So nearly
-      // all the tests have to be skipped.
-      const webglStub = !!window.webglStub;
-
       const defaultDate = JulianDate.fromDate(
         new Date("January 1, 2014 12:00:00 UTC"),
       );
@@ -3286,18 +3104,15 @@ describe(
 
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         scene.initializeFrame();
         scene.render(defaultDate);
-        expect(() => {
-          scene.pickMetadata(windowPosition, schemaId, className, propertyName);
-        }).toThrowDeveloperError();
+        await expectAsync(
+          scene.pickMetadata(windowPosition, schemaId, className, propertyName),
+        ).toBeRejectedWithDeveloperError();
         scene.destroyForSpecs();
       });
 
@@ -3309,18 +3124,15 @@ describe(
 
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         scene.initializeFrame();
         scene.render(defaultDate);
-        expect(() => {
-          scene.pickMetadata(windowPosition, schemaId, className, propertyName);
-        }).toThrowDeveloperError();
+        await expectAsync(
+          scene.pickMetadata(windowPosition, schemaId, className, propertyName),
+        ).toBeRejectedWithDeveloperError();
         scene.destroyForSpecs();
       });
 
@@ -3332,18 +3144,15 @@ describe(
 
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         scene.initializeFrame();
         scene.render(defaultDate);
-        expect(() => {
-          scene.pickMetadata(windowPosition, schemaId, className, propertyName);
-        }).toThrowDeveloperError();
+        await expectAsync(
+          scene.pickMetadata(windowPosition, schemaId, className, propertyName),
+        ).toBeRejectedWithDeveloperError();
         scene.destroyForSpecs();
       });
 
@@ -3355,11 +3164,8 @@ describe(
 
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         await loadAsModel(scene, gltf);
@@ -3369,7 +3175,7 @@ describe(
           Math.floor(canvasSizeX / 2),
           Math.floor(canvasSizeY / 2),
         );
-        const actualMetadataValue = scene.pickMetadata(
+        const actualMetadataValue = await scene.pickMetadata(
           windowPosition,
           schemaId,
           className,
@@ -3386,11 +3192,8 @@ describe(
 
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         fitCameraToUnitSquare(scene.camera);
@@ -3399,7 +3202,7 @@ describe(
           Math.floor(canvasSizeX / 2),
           Math.floor(canvasSizeY / 2),
         );
-        const actualMetadataValue = scene.pickMetadata(
+        const actualMetadataValue = await scene.pickMetadata(
           windowPosition,
           schemaId,
           className,
@@ -3412,11 +3215,8 @@ describe(
       it("pickMetadataSchema returns undefined when there is no object with metadata", async function () {
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         fitCameraToUnitSquare(scene.camera);
@@ -3425,26 +3225,19 @@ describe(
           Math.floor(canvasSizeX / 2),
           Math.floor(canvasSizeY / 2),
         );
-        const metadataSchema = scene.pickMetadataSchema(windowPosition);
+        const metadataSchema = await scene.pickMetadataSchema(windowPosition);
 
         expect(metadataSchema).toBeUndefined();
         scene.destroyForSpecs();
       });
 
       it("pickMetadataSchema picks the metadata schema object", async function () {
-        if (webglStub) {
-          return;
-        }
-
         const gltf = createPropertyTextureGltfScalar();
 
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         await loadAsModel(scene, gltf);
@@ -3460,7 +3253,7 @@ describe(
 
         // The pickMetadataSchema call should return the schema that
         // was defined in createPropertyTextureGltfScalar
-        const metadataSchema = scene.pickMetadataSchema(windowPosition);
+        const metadataSchema = await scene.pickMetadataSchema(windowPosition);
 
         expect(metadataSchema).toBeDefined();
         expect(metadataSchema.id).toEqual("ExampleSchema");
@@ -3469,10 +3262,6 @@ describe(
       });
 
       it("picks UINT8 SCALAR from a property texture", async function () {
-        if (webglStub) {
-          return;
-        }
-
         const schemaId = undefined;
         const className = "exampleClass";
         const propertyName = "example_UINT8_SCALAR";
@@ -3480,11 +3269,8 @@ describe(
 
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         await loadAsModel(scene, gltf);
@@ -3493,7 +3279,7 @@ describe(
         scene.initializeFrame();
         scene.render(defaultDate);
 
-        const actualMetadataValue0 = pickMetadataAt(
+        const actualMetadataValue0 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3501,7 +3287,7 @@ describe(
           0,
           0,
         );
-        const actualMetadataValue1 = pickMetadataAt(
+        const actualMetadataValue1 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3509,7 +3295,7 @@ describe(
           0,
           1,
         );
-        const actualMetadataValue2 = pickMetadataAt(
+        const actualMetadataValue2 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3537,9 +3323,6 @@ describe(
       });
 
       it("picks normalized UINT8 SCALAR from a property texture", async function () {
-        if (webglStub) {
-          return;
-        }
         const schemaId = undefined;
         const className = "exampleClass";
         const propertyName = "example_normalized_UINT8_SCALAR";
@@ -3556,11 +3339,8 @@ describe(
 
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         await loadAsModel(scene, gltf);
@@ -3569,7 +3349,7 @@ describe(
         scene.initializeFrame();
         scene.render(defaultDate);
 
-        const actualMetadataValue0 = pickMetadataAt(
+        const actualMetadataValue0 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3577,7 +3357,7 @@ describe(
           0,
           0,
         );
-        const actualMetadataValue1 = pickMetadataAt(
+        const actualMetadataValue1 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3585,7 +3365,7 @@ describe(
           0,
           1,
         );
-        const actualMetadataValue2 = pickMetadataAt(
+        const actualMetadataValue2 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3613,9 +3393,6 @@ describe(
       });
 
       it("picks normalized UINT8 SCALAR from a property texture with offset and scale in class property", async function () {
-        if (webglStub) {
-          return;
-        }
         const schemaId = undefined;
         const className = "exampleClass";
         const propertyName = "example_normalized_UINT8_SCALAR";
@@ -3632,11 +3409,8 @@ describe(
 
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         await loadAsModel(scene, gltf);
@@ -3645,7 +3419,7 @@ describe(
         scene.initializeFrame();
         scene.render(defaultDate);
 
-        const actualMetadataValue0 = pickMetadataAt(
+        const actualMetadataValue0 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3653,7 +3427,7 @@ describe(
           0,
           0,
         );
-        const actualMetadataValue1 = pickMetadataAt(
+        const actualMetadataValue1 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3661,7 +3435,7 @@ describe(
           0,
           1,
         );
-        const actualMetadataValue2 = pickMetadataAt(
+        const actualMetadataValue2 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3692,9 +3466,6 @@ describe(
       });
 
       it("picks normalized UINT8 SCALAR from a property texture with offset and scale in property texture property", async function () {
-        if (webglStub) {
-          return;
-        }
         const schemaId = undefined;
         const className = "exampleClass";
         const propertyName = "example_normalized_UINT8_SCALAR";
@@ -3712,11 +3483,8 @@ describe(
 
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         await loadAsModel(scene, gltf);
@@ -3725,7 +3493,7 @@ describe(
         scene.initializeFrame();
         scene.render(defaultDate);
 
-        const actualMetadataValue0 = pickMetadataAt(
+        const actualMetadataValue0 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3733,7 +3501,7 @@ describe(
           0,
           0,
         );
-        const actualMetadataValue1 = pickMetadataAt(
+        const actualMetadataValue1 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3741,7 +3509,7 @@ describe(
           0,
           1,
         );
-        const actualMetadataValue2 = pickMetadataAt(
+        const actualMetadataValue2 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3772,9 +3540,6 @@ describe(
       });
 
       it("picks fixed length UINT8 SCALAR array from a property texture", async function () {
-        if (webglStub) {
-          return;
-        }
         const schemaId = undefined;
         const className = "exampleClass";
         const propertyName = "example_fixed_length_UINT8_SCALAR_array";
@@ -3782,11 +3547,8 @@ describe(
 
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         await loadAsModel(scene, gltf);
@@ -3795,7 +3557,7 @@ describe(
         scene.initializeFrame();
         scene.render(defaultDate);
 
-        const actualMetadataValue0 = pickMetadataAt(
+        const actualMetadataValue0 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3803,7 +3565,7 @@ describe(
           0,
           0,
         );
-        const actualMetadataValue1 = pickMetadataAt(
+        const actualMetadataValue1 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3811,7 +3573,7 @@ describe(
           1,
           1,
         );
-        const actualMetadataValue2 = pickMetadataAt(
+        const actualMetadataValue2 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3839,9 +3601,6 @@ describe(
       });
 
       it("picks fixed length normalized UINT8 SCALAR array from a property texture", async function () {
-        if (webglStub) {
-          return;
-        }
         const schemaId = undefined;
         const className = "exampleClass";
         const propertyName =
@@ -3859,11 +3618,8 @@ describe(
 
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         await loadAsModel(scene, gltf);
@@ -3872,7 +3628,7 @@ describe(
         scene.initializeFrame();
         scene.render(defaultDate);
 
-        const actualMetadataValue0 = pickMetadataAt(
+        const actualMetadataValue0 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3880,7 +3636,7 @@ describe(
           0,
           0,
         );
-        const actualMetadataValue1 = pickMetadataAt(
+        const actualMetadataValue1 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3888,7 +3644,7 @@ describe(
           1,
           1,
         );
-        const actualMetadataValue2 = pickMetadataAt(
+        const actualMetadataValue2 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3916,10 +3672,6 @@ describe(
       });
 
       it("picks UINT8 VEC2 from a property texture", async function () {
-        if (webglStub) {
-          return;
-        }
-
         const schemaId = undefined;
         const className = "exampleClass";
         const propertyName = "example_UINT8_VEC2";
@@ -3927,11 +3679,8 @@ describe(
 
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         await loadAsModel(scene, gltf);
@@ -3940,7 +3689,7 @@ describe(
         scene.initializeFrame();
         scene.render(defaultDate);
 
-        const actualMetadataValue0 = pickMetadataAt(
+        const actualMetadataValue0 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3948,7 +3697,7 @@ describe(
           0,
           0,
         );
-        const actualMetadataValue1 = pickMetadataAt(
+        const actualMetadataValue1 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3956,7 +3705,7 @@ describe(
           1,
           1,
         );
-        const actualMetadataValue2 = pickMetadataAt(
+        const actualMetadataValue2 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -3984,10 +3733,6 @@ describe(
       });
 
       it("picks normalized UINT8 VEC2 from a property texture", async function () {
-        if (webglStub) {
-          return;
-        }
-
         const schemaId = undefined;
         const className = "exampleClass";
         const propertyName = "example_normalized_UINT8_VEC2";
@@ -4004,11 +3749,8 @@ describe(
 
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         await loadAsModel(scene, gltf);
@@ -4017,7 +3759,7 @@ describe(
         scene.initializeFrame();
         scene.render(defaultDate);
 
-        const actualMetadataValue0 = pickMetadataAt(
+        const actualMetadataValue0 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -4025,7 +3767,7 @@ describe(
           0,
           0,
         );
-        const actualMetadataValue1 = pickMetadataAt(
+        const actualMetadataValue1 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -4033,7 +3775,7 @@ describe(
           1,
           1,
         );
-        const actualMetadataValue2 = pickMetadataAt(
+        const actualMetadataValue2 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -4062,10 +3804,6 @@ describe(
       });
 
       it("picks normalized UINT8 VEC2 from a property texture with offset and scale in class property", async function () {
-        if (webglStub) {
-          return;
-        }
-
         const schemaId = undefined;
         const className = "exampleClass";
         const propertyName = "example_normalized_UINT8_VEC2";
@@ -4082,11 +3820,8 @@ describe(
 
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         await loadAsModel(scene, gltf);
@@ -4095,7 +3830,7 @@ describe(
         scene.initializeFrame();
         scene.render(defaultDate);
 
-        const actualMetadataValue0 = pickMetadataAt(
+        const actualMetadataValue0 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -4103,7 +3838,7 @@ describe(
           0,
           0,
         );
-        const actualMetadataValue1 = pickMetadataAt(
+        const actualMetadataValue1 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -4111,7 +3846,7 @@ describe(
           1,
           1,
         );
-        const actualMetadataValue2 = pickMetadataAt(
+        const actualMetadataValue2 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -4149,10 +3884,6 @@ describe(
       });
 
       it("picks normalized UINT8 VEC2 from a property texture with offset and scale in property texture property", async function () {
-        if (webglStub) {
-          return;
-        }
-
         const schemaId = undefined;
         const className = "exampleClass";
         const propertyName = "example_normalized_UINT8_VEC2";
@@ -4170,11 +3901,8 @@ describe(
 
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         await loadAsModel(scene, gltf);
@@ -4183,7 +3911,7 @@ describe(
         scene.initializeFrame();
         scene.render(defaultDate);
 
-        const actualMetadataValue0 = pickMetadataAt(
+        const actualMetadataValue0 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -4191,7 +3919,7 @@ describe(
           0,
           0,
         );
-        const actualMetadataValue1 = pickMetadataAt(
+        const actualMetadataValue1 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -4199,7 +3927,7 @@ describe(
           1,
           1,
         );
-        const actualMetadataValue2 = pickMetadataAt(
+        const actualMetadataValue2 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -4237,10 +3965,6 @@ describe(
       });
 
       it("picks UINT8 VEC3 from a property texture", async function () {
-        if (webglStub) {
-          return;
-        }
-
         const schemaId = undefined;
         const className = "exampleClass";
         const propertyName = "example_UINT8_VEC3";
@@ -4248,11 +3972,8 @@ describe(
 
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         await loadAsModel(scene, gltf);
@@ -4261,7 +3982,7 @@ describe(
         scene.initializeFrame();
         scene.render(defaultDate);
 
-        const actualMetadataValue0 = pickMetadataAt(
+        const actualMetadataValue0 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -4269,7 +3990,7 @@ describe(
           0,
           0,
         );
-        const actualMetadataValue1 = pickMetadataAt(
+        const actualMetadataValue1 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -4277,7 +3998,7 @@ describe(
           1,
           1,
         );
-        const actualMetadataValue2 = pickMetadataAt(
+        const actualMetadataValue2 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -4305,10 +4026,6 @@ describe(
       });
 
       it("picks UINT8 VEC4 from a property texture", async function () {
-        if (webglStub) {
-          return;
-        }
-
         const schemaId = undefined;
         const className = "exampleClass";
         const propertyName = "example_UINT8_VEC4";
@@ -4316,11 +4033,8 @@ describe(
 
         const canvasSizeX = textureSizeX * canvasScaling;
         const canvasSizeY = textureSizeY * canvasScaling;
-        const scene = createScene({
+        const scene = await createWebGPUScene({
           canvas: createCanvas(canvasSizeX, canvasSizeY),
-          contextOptions: {
-            requestWebgl1: false,
-          },
         });
 
         await loadAsModel(scene, gltf);
@@ -4329,7 +4043,7 @@ describe(
         scene.initializeFrame();
         scene.render(defaultDate);
 
-        const actualMetadataValue0 = pickMetadataAt(
+        const actualMetadataValue0 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -4337,7 +4051,7 @@ describe(
           0,
           0,
         );
-        const actualMetadataValue1 = pickMetadataAt(
+        const actualMetadataValue1 = await pickMetadataAt(
           scene,
           schemaId,
           className,
@@ -4345,7 +4059,7 @@ describe(
           1,
           1,
         );
-        const actualMetadataValue2 = pickMetadataAt(
+        const actualMetadataValue2 = await pickMetadataAt(
           scene,
           schemaId,
           className,

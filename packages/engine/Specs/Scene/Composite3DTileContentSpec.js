@@ -43,48 +43,63 @@ describe(
       scene.primitives.removeAll();
     });
 
-    function expectRenderComposite(tileset) {
-      expect(scene).toPickAndCall(function (result) {
-        // Pick a building
-        const pickedBuilding = result;
-        expect(pickedBuilding).toBeDefined();
+    async function expectRenderComposite(tileset) {
+      await expectAsync(Promise.resolve(scene)).toPickAndCall(
+        async function (result) {
+          // Pick a building
+          const pickedBuilding = result;
+          expect(pickedBuilding).toBeDefined();
 
-        // Change the color of the picked building to yellow
-        pickedBuilding.color = Color.clone(Color.YELLOW, pickedBuilding.color);
+          // Change the color of the picked building to yellow
+          pickedBuilding.color = Color.clone(
+            Color.YELLOW,
+            pickedBuilding.color,
+          );
 
-        // Expect the pixel color to be some shade of yellow
-        Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
-          expect(rgba[0]).toBeGreaterThan(0);
-          expect(rgba[1]).toBeGreaterThan(0);
-          expect(rgba[2]).toEqual(0);
-          expect(rgba[3]).toEqual(255);
-        });
+          // Expect the pixel color to be some shade of yellow
+          await Cesium3DTilesTester.expectRender(
+            scene,
+            tileset,
+            function (rgba) {
+              expect(rgba[0]).toBeGreaterThan(0);
+              expect(rgba[1]).toBeGreaterThan(0);
+              expect(rgba[2]).toEqual(0);
+              expect(rgba[3]).toEqual(255);
+            },
+          );
 
-        // Both a building and instance are located at the center, hide the building and pick the instance
-        pickedBuilding.show = false;
+          // Both a building and instance are located at the center, hide the building and pick the instance
+          pickedBuilding.show = false;
 
-        let pickedInstance;
-        expect(scene).toPickAndCall(function (result) {
-          pickedInstance = result;
-          expect(pickedInstance).toBeDefined();
-          expect(pickedInstance).not.toEqual(pickedBuilding);
-        });
+          let pickedInstance;
+          await expectAsync(Promise.resolve(scene)).toPickAndCall(
+            function (result) {
+              pickedInstance = result;
+              expect(pickedInstance).toBeDefined();
+              expect(pickedInstance).not.toEqual(pickedBuilding);
+            },
+          );
 
-        // Change the color of the picked instance to green
-        pickedInstance.color = Color.clone(Color.GREEN, pickedInstance.color);
+          // Change the color of the picked instance to green
+          pickedInstance.color = Color.clone(Color.GREEN, pickedInstance.color);
 
-        // Expect the pixel color to be some shade of green
-        Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
-          expect(rgba[0]).toEqual(0);
-          expect(rgba[1]).toBeGreaterThan(0);
-          expect(rgba[2]).toEqual(0);
-          expect(rgba[3]).toEqual(255);
-        });
+          // Expect the pixel color to be some shade of green
+          await Cesium3DTilesTester.expectRender(
+            scene,
+            tileset,
+            function (rgba) {
+              expect(rgba[0]).toEqual(0);
+              expect(rgba[1]).toBeGreaterThan(0);
+              expect(rgba[2]).toEqual(0);
+              expect(rgba[3]).toEqual(255);
+            },
+          );
 
-        // Hide the instance, and expect the render to be blank
-        pickedInstance.show = false;
-        Cesium3DTilesTester.expectRenderBlank(scene, tileset);
-      });
+          // Hide the instance, and expect the render to be blank
+          pickedInstance.show = false;
+          await Cesium3DTilesTester.expectRenderBlank(scene, tileset);
+        },
+      );
     }
 
     it("throws with invalid version", async function () {

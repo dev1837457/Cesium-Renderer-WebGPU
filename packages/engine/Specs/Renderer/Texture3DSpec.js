@@ -1,12 +1,16 @@
 import { Cartesian3, Color, PixelDatatype, PixelFormat } from "@cesium/core";
 import {
-  ClearCommand,
   Sampler,
   Texture3D,
   TextureMagnificationFilter,
   TextureMinificationFilter,
 } from "../../index.js";
-import createContext from "../../../../Specs/createContext.js";
+import { createWebGPUContext } from "../../../../Specs/createContext.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUPixels,
+  withWebGPUValidation,
+} from "../../../../Specs/webgpu.js";
 
 describe("Renderer/Texture3D", function () {
   {
@@ -20,25 +24,29 @@ describe("Renderer/Texture3D", function () {
       magnificationFilter: TextureMagnificationFilter.LINEAR,
     });
 
-    const fs = `
-      precision highp sampler3D;
-      uniform sampler3D u_texture;
-      uniform vec3 u_textureCoordinate;
-      void main() { out_FragColor = texture(u_texture, u_textureCoordinate); }
-      `;
     let texture;
-    const textureCoordinate = new Cartesian3(0.0, 0.0, 0.0);
-    const uniformMap = {
-      u_texture: function () {
-        return texture;
-      },
-      u_textureCoordinate: function () {
-        return textureCoordinate;
-      },
-    };
 
-    beforeAll(function () {
-      context = createContext();
+    async function sampleVolume(x, y, z, mipLevel = 0) {
+      const command = context.createViewportQuadCommand(
+        `
+        @group(0) @binding(0) var volume: texture_3d<f32>;
+        @fragment fn main() -> @location(0) vec4f {
+          return textureLoad(volume, vec3i(${x}, ${y}, ${z}), ${mipLevel});
+        }`,
+        {
+          textureBindings: ["texture"],
+          uniformMap: { texture: () => texture },
+        },
+      );
+      try {
+        return await readWebGPUPixels(context, () => command.execute(context));
+      } finally {
+        command.shaderProgram.destroy();
+      }
+    }
+
+    beforeAll(async function () {
+      context = await createWebGPUContext();
     });
 
     afterAll(function () {
@@ -54,9 +62,6 @@ describe("Renderer/Texture3D", function () {
         height: size,
         depth: size,
       };
-      textureCoordinate.x = 0.0;
-      textureCoordinate.y = 0.0;
-      textureCoordinate.z = 0.0;
     });
 
     afterEach(function () {
@@ -64,9 +69,6 @@ describe("Renderer/Texture3D", function () {
     });
 
     it("has expected default values for pixel format and datatype", function () {
-      if (!context.webgl2) {
-        return;
-      }
       texture = new Texture3D({
         context: context,
         source: source,
@@ -78,15 +80,7 @@ describe("Renderer/Texture3D", function () {
       expect(texture.pixelDatatype).toEqual(PixelDatatype.UNSIGNED_BYTE);
     });
 
-    it("can create a texture from the arrayBuffer", function () {
-      if (!context.webgl2) {
-        return;
-      }
-      const command = new ClearCommand({
-        color: Color.RED,
-      });
-      command.execute(context);
-
+    it("can create a texture from the arrayBuffer", async function () {
       texture = new Texture3D({
         context: context,
         source: source,
@@ -100,15 +94,8 @@ describe("Renderer/Texture3D", function () {
         size * size * size * PixelFormat.componentsLength(texture.pixelFormat),
       );
 
-      command.color = Color.WHITE;
-      command.execute(context);
-      expect(context).toReadPixels([255, 255, 255, 255]);
-
-      expect({
-        context: context,
-        fragmentShader: fs,
-        uniformMap: uniformMap,
-      }).contextToRender([255, 255, 255, 255]);
+      expect(texture.dimensions).toEqual(new Cartesian3(size, size, size));
+      expectWebGPUPixels(await sampleVolume(0, 0, 0), [255, 255, 255, 255]);
     });
 
     function expectTextureByteSize(
@@ -132,53 +119,22 @@ describe("Renderer/Texture3D", function () {
     }
 
     it("can get the size in bytes of a texture", function () {
-      if (!context.webgl2) {
-        return;
-      }
-      // Depth textures
-      if (context.depthTexture) {
-        expectTextureByteSize(
-          16,
-          16,
-          16,
-          PixelFormat.DEPTH_COMPONENT,
-          PixelDatatype.UNSIGNED_SHORT,
-          16 * 16 * 16 * 2,
-        );
-        expectTextureByteSize(
-          16,
-          16,
-          16,
-          PixelFormat.DEPTH_COMPONENT,
-          PixelDatatype.UNSIGNED_INT,
-          16 * 16 * 16 * 4,
-        );
-        expectTextureByteSize(
-          16,
-          16,
-          16,
-          PixelFormat.DEPTH_STENCIL,
-          PixelDatatype.UNSIGNED_INT_24_8,
-          16 * 16 * 16 * 4,
-        );
-      }
-
-      // Uncompressed formats
+      const volume = 16 * 16 * 16;
       expectTextureByteSize(
         16,
         16,
         16,
-        PixelFormat.ALPHA,
+        PixelFormat.RED,
         PixelDatatype.UNSIGNED_BYTE,
-        16 * 16 * 16,
+        volume,
       );
       expectTextureByteSize(
         16,
         16,
         16,
-        PixelFormat.RGB,
+        PixelFormat.RG,
         PixelDatatype.UNSIGNED_BYTE,
-        16 * 16 * 16 * 3,
+        volume * 2,
       );
       expectTextureByteSize(
         16,
@@ -186,27 +142,19 @@ describe("Renderer/Texture3D", function () {
         16,
         PixelFormat.RGBA,
         PixelDatatype.UNSIGNED_BYTE,
-        16 * 16 * 16 * 4,
+        volume * 4,
       );
       expectTextureByteSize(
         16,
         16,
         16,
-        PixelFormat.LUMINANCE,
-        PixelDatatype.UNSIGNED_BYTE,
-        16 * 16 * 16,
-      );
-      expectTextureByteSize(
-        16,
-        16,
-        16,
-        PixelFormat.LUMINANCE_ALPHA,
-        PixelDatatype.UNSIGNED_BYTE,
-        16 * 16 * 16 * 2,
+        PixelFormat.RGBA,
+        PixelDatatype.HALF_FLOAT,
+        volume * 8,
       );
     });
 
-    it("can copy into a subregion from a typed array", function () {
+    it("can copy into a subregion from a typed array", async function () {
       texture = new Texture3D({
         context: context,
         source: source,
@@ -224,28 +172,40 @@ describe("Renderer/Texture3D", function () {
         },
       });
 
-      // Voxel at (0, 0, 0) should be navy
-      expect({
-        context: context,
-        fragmentShader: fs,
-        uniformMap: uniformMap,
-      }).contextToRender(Color.NAVY.toBytes());
+      expectWebGPUPixels(await sampleVolume(0, 1, 0), Color.NAVY.toBytes());
+      expectWebGPUPixels(await sampleVolume(1, 0, 1), Color.WHITE.toBytes());
+    });
 
-      // Other voxels should still be white
-      textureCoordinate.x = 1.0;
-      textureCoordinate.y = 1.0;
-      textureCoordinate.z = 1.0;
-      expect({
-        context: context,
-        fragmentShader: fs,
-        uniformMap: uniformMap,
-      }).contextToRender(Color.WHITE.toBytes());
+    it("can sample supplied mip levels", async function () {
+      texture = new Texture3D({
+        context,
+        source: { ...source, mipLevels: [new Uint8Array(Color.RED.toBytes())] },
+        sampler: Sampler.NEAREST,
+      });
+      expectWebGPUPixels(await sampleVolume(0, 0, 0), Color.WHITE.toBytes());
+      expectWebGPUPixels(await sampleVolume(0, 0, 0, 1), Color.RED.toBytes());
+    });
+
+    it("generates mipmaps by filtering across depth slices", async function () {
+      const arrayBufferView = new Uint8Array(data.length);
+      for (let index = 0; index < data.length; index += 4) {
+        const color = index < data.length / 2 ? Color.RED : Color.BLUE;
+        arrayBufferView.set(color.toBytes(), index);
+      }
+      texture = new Texture3D({
+        context,
+        source: { ...source, arrayBufferView },
+        sampler: Sampler.NEAREST,
+      });
+      await withWebGPUValidation(context, async () => {
+        texture.generateMipmap();
+      });
+      expectWebGPUPixels(await sampleVolume(0, 0, 0), Color.RED.toBytes());
+      expectWebGPUPixels(await sampleVolume(0, 0, 1), Color.BLUE.toBytes());
+      expectWebGPUPixels(await sampleVolume(0, 0, 0, 1), [128, 0, 128, 255], 1);
     });
 
     it("can be destroyed", function () {
-      if (!context.webgl2) {
-        return;
-      }
       const t = new Texture3D({
         context: context,
         source: source,
@@ -257,10 +217,7 @@ describe("Renderer/Texture3D", function () {
       expect(t.isDestroyed()).toEqual(true);
     });
 
-    it("throws when creating a texture without a options", function () {
-      if (!context.webgl2) {
-        return;
-      }
+    it("throws when creating a texture without options", function () {
       expect(function () {
         texture = new Texture3D();
       }).toThrowDeveloperError();

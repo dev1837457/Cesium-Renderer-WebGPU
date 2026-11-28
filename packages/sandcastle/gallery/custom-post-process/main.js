@@ -1,6 +1,6 @@
 import * as Cesium from "cesium";
 
-const viewer = new Cesium.Viewer("cesiumContainer", {
+const viewer = await Cesium.Viewer.create("cesiumContainer", {
   shouldAnimate: true,
 });
 
@@ -15,27 +15,28 @@ viewer.trackedEntity = viewer.entities.add({
 });
 
 const fragmentShaderSource = `
-          uniform sampler2D colorTexture;
-          in vec2 v_textureCoordinates;
-          const int KERNEL_WIDTH = 16;
-          void main(void)
-          {
-              vec2 step = czm_pixelRatio / czm_viewport.zw;
-              vec2 integralPos = v_textureCoordinates - mod(v_textureCoordinates, 8.0 * step);
-              vec3 averageValue = vec3(0.0);
-              for (int i = 0; i < KERNEL_WIDTH; i++)
-              {
-                  for (int j = 0; j < KERNEL_WIDTH; j++)
-                  {
-                      averageValue += texture(colorTexture, integralPos + step * vec2(i, j)).rgb;
-                  }
-              }
-              averageValue /= float(KERNEL_WIDTH * KERNEL_WIDTH);
-              out_FragColor = vec4(averageValue, 1.0);
-          }
-          `;
+  @group(0) @binding(0) var colorTexture: texture_2d<f32>;
+  @group(0) @binding(1) var colorSampler: sampler;
+  @group(0) @binding(2) var<uniform> pixelRatio: f32;
+
+  @fragment fn main(@location(0) uv: vec2f) -> @location(0) vec4f {
+    let step = pixelRatio / vec2f(textureDimensions(colorTexture));
+    let block = step * 8.0;
+    let origin = floor(uv / block) * block;
+    var average = vec3f(0.0);
+    for (var x = 0; x < 16; x++) {
+      for (var y = 0; y < 16; y++) {
+        average += textureSampleLevel(colorTexture, colorSampler, origin + step * vec2f(f32(x), f32(y)), 0.0).rgb;
+      }
+    }
+    return vec4f(average / 256.0, 1.0);
+  }
+`;
 viewer.scene.postProcessStages.add(
   new Cesium.PostProcessStage({
     fragmentShader: fragmentShaderSource,
+    textureBindings: [{ texture: "colorTexture", sampler: true }],
+    uniformBinding: (_, context) =>
+      new Float32Array([context.uniformState.pixelRatio, 0, 0, 0]),
   }),
 );

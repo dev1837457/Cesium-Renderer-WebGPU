@@ -611,7 +611,7 @@ function pickModelFeatures(model, pickedLocation, callback) {
  *
  * @param {Ray} ray The ray to test for intersection.
  * @param {Scene} scene The scene.
- * @return {Promise<ImageryLayerFeatureInfo[]>|undefined} A promise that resolves to an array of features intersected by the pick ray.
+ * @return {Promise<ImageryLayerFeatureInfo[]|undefined>} A promise that resolves to an array of features intersected by the pick ray.
  *                                             If it can be quickly determined that no features are intersected (for example,
  *                                             because no active imagery providers support {@link ImageryProvider#pickFeatures}
  *                                             or because the pick ray does not intersect the surface), this function will
@@ -632,7 +632,7 @@ function pickModelFeatures(model, pickedLocation, callback) {
  *     });
  * }
  */
-ImageryLayerCollection.prototype.pickImageryLayerFeatures = function (
+ImageryLayerCollection.prototype.pickImageryLayerFeatures = async function (
   ray,
   scene,
 ) {
@@ -646,7 +646,7 @@ ImageryLayerCollection.prototype.pickImageryLayerFeatures = function (
   let pickedModel;
 
   if (!defined(pickedPosition)) {
-    const result = scene.pickFromRay(ray);
+    const result = await scene.pickFromRay(ray);
 
     if (!defined(result)) {
       return undefined;

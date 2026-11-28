@@ -2,6 +2,7 @@ import {
   Cartesian2,
   Cartesian3,
   Color,
+  ComponentDatatype,
   DistanceDisplayCondition,
   Ellipsoid,
   FixedFrameTransforms,
@@ -12,6 +13,7 @@ import {
   Math as CesiumMath,
   Matrix3,
   Matrix4,
+  PixelDatatype,
   PrimitiveType,
   Rectangle,
   RuntimeError,
@@ -39,6 +41,7 @@ import {
   HeightReference,
   ImageBasedLighting,
   JobScheduler,
+  LightingModel,
   Model,
   ModelFeature,
   ModelSceneGraph,
@@ -52,17 +55,24 @@ import {
   SplitDirection,
   StyleCommandsNeeded,
   SunLight,
+  TextureUniform,
+  UniformType,
+  VaryingType,
   WireframeIndexGenerator,
 } from "../../../index.js";
-import createScene from "../../../../../Specs/createScene.js";
+import createCanvas from "../../../../../Specs/createCanvas.js";
+import { createWebGPUScene } from "../../../../../Specs/createScene.js";
+import {
+  readWebGPUPixels,
+  readWebGPUScenePixels,
+  withWebGPUCanvasSize,
+} from "../../../../../Specs/webgpu.js";
 import pollToPromise from "../../../../../Specs/pollToPromise.js";
 import loadAndZoomToModelAsync from "./loadAndZoomToModelAsync.js";
 
 describe(
   "Scene/Model/Model",
   function () {
-    const webglStub = !!window.webglStub;
-
     const triangleWithoutIndicesUrl =
       "./Data/Models/glTF-2.0/TriangleWithoutIndices/glTF/TriangleWithoutIndices.gltf";
     const animatedTriangleUrl =
@@ -123,8 +133,14 @@ describe(
     const boxCesiumRtcUrl =
       "./Data/Models/glTF-2.0/BoxCesiumRtc/glTF/BoxCesiumRtc.gltf";
 
+    const pointCloudWithPropertyAttributesUrl =
+      "./Data/Models/glTF-2.0/PointCloudWithPropertyAttributes/glTF/PointCloudWithPropertyAttributes.gltf";
     const propertyTextureWithTextureTransformUrl =
       "./Data/Models/glTF-2.0/PropertyTextureWithTextureTransform/glTF/PropertyTextureWithTextureTransform.gltf";
+    const propertyTextureWithVectorPropertiesUrl =
+      "./Data/Models/glTF-2.0/PropertyTextureWithVectorProperties/glTF/PropertyTextureWithVectorProperties.gltf";
+    const propertyTextureWith32BitTypesUrl =
+      "./Data/Models/glTF-2.0/PropertyTextureWith32BitTypes/glTF/PropertyTextureWith32BitTypes.gltf";
     const featureIdTextureWithTextureTransformUrl =
       "./Data/Models/glTF-2.0/FeatureIdTextureWithTextureTransform/glTF/FeatureIdTextureWithTextureTransform.gltf";
 
@@ -142,26 +158,30 @@ describe(
     let scene2D;
     let sceneCV;
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
+      const contextOptions = { device: scene.context.device };
 
-      scene2D = createScene();
+      scene2D = await createWebGPUScene({ contextOptions });
       scene2D.morphTo2D(0.0);
 
-      sceneCV = createScene();
+      sceneCV = await createWebGPUScene({ contextOptions });
       sceneCV.morphToColumbusView(0.0);
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
-      scene2D.destroyForSpecs();
-      sceneCV.destroyForSpecs();
+      sceneCV?.destroyForSpecs();
+      scene2D?.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     afterEach(function () {
+      if (scene === undefined) {
+        return;
+      }
       scene.primitives.removeAll();
-      scene2D.primitives.removeAll();
-      sceneCV.primitives.removeAll();
+      scene2D?.primitives.removeAll();
+      sceneCV?.primitives.removeAll();
       scene.verticalExaggeration = 1.0;
       ResourceCache.clearForSpecs();
     });
@@ -181,7 +201,7 @@ describe(
       new Date("January 1, 2014 12:00:00 UTC"),
     );
 
-    function verifyRender(model, shouldRender, options) {
+    async function verifyRender(model, shouldRender, options) {
       expect(model.ready).toBe(true);
       options = options ?? Frozen.EMPTY_OBJECT;
 
@@ -199,15 +219,16 @@ describe(
 
       const time = options.time ?? defaultDate;
 
-      expect({
-        scene: targetScene,
-        time: time,
-      }).toRenderAndCall(function (rgba) {
-        if (shouldRender) {
-          expect(rgba).not.toEqual(backgroundColorBytes);
-        } else {
-          expect(rgba).toEqual(backgroundColorBytes);
-        }
+      await expectAsync(
+        Promise.resolve({
+          scene: targetScene,
+          time: time,
+        }),
+      ).toRenderAndCall(function (rgba) {
+        const differsFromBackground = rgba.some(
+          (channel, index) => channel !== backgroundColorBytes[index % 4],
+        );
+        expect(differsFromBackground).toBe(shouldRender);
       });
 
       targetScene.backgroundColor = Color.BLACK;
@@ -282,7 +303,7 @@ describe(
       expect(model.ready).toEqual(true);
       expect(model._sceneGraph).toBeDefined();
       expect(model._resourcesLoaded).toEqual(true);
-      verifyRender(model, true);
+      await verifyRender(model, true);
     });
 
     it("initializes and renders from JSON object", async function () {
@@ -298,23 +319,26 @@ describe(
       expect(model.ready).toEqual(true);
       expect(model._sceneGraph).toBeDefined();
       expect(model._resourcesLoaded).toEqual(true);
-      verifyRender(model, true);
+      await verifyRender(model, true);
     });
 
     it("initializes and renders from JSON object with external buffers", async function () {
-      const resource = Resource.createIfNeeded(microcosm);
-      const gltf = await resource.fetchJson();
-      const model = await loadAndZoomToModelAsync(
-        {
-          gltf: gltf,
-          basePath: microcosm,
-        },
-        scene,
-      );
-      expect(model.ready).toEqual(true);
-      expect(model._sceneGraph).toBeDefined();
-      expect(model._resourcesLoaded).toEqual(true);
-      verifyRender(model, true);
+      await withWebGPUCanvasSize(scene, 65, 65, async () => {
+        const resource = Resource.createIfNeeded(microcosm);
+        const gltf = await resource.fetchJson();
+        const model = await loadAndZoomToModelAsync(
+          {
+            gltf: gltf,
+            basePath: microcosm,
+            incrementallyLoadTextures: false,
+          },
+          scene,
+        );
+        expect(model.ready).toEqual(true);
+        expect(model._sceneGraph).toBeDefined();
+        expect(model._resourcesLoaded).toEqual(true);
+        await verifyRender(model, true);
+      });
     });
 
     it("initializes and renders with url", async function () {
@@ -327,7 +351,7 @@ describe(
       expect(model.ready).toEqual(true);
       expect(model._sceneGraph).toBeDefined();
       expect(model._resourcesLoaded).toEqual(true);
-      verifyRender(model, true);
+      await verifyRender(model, true);
     });
 
     it("calls gltfCallback", async function () {
@@ -350,7 +374,7 @@ describe(
       expect(model._sceneGraph).toBeDefined();
       expect(model._resourcesLoaded).toEqual(true);
       expect(wasCalled).toBeTrue();
-      verifyRender(model, true);
+      await verifyRender(model, true);
     });
 
     it("raises errorEvent when a texture fails to load and incrementallyLoadTextures is true", async function () {
@@ -578,7 +602,7 @@ describe(
       // The triangle's diagonal edge is slightly out of frame.
       scene.camera.moveDown(0.1);
 
-      verifyRender(model, true, {
+      await verifyRender(model, true, {
         zoomToModel: false,
       });
     });
@@ -600,21 +624,70 @@ describe(
       // Move the camera to the blue plane.
       scene.camera.moveLeft(0.5);
 
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toEqual(0);
-        expect(rgba[1]).toEqual(0);
-        expect(rgba[2]).toEqual(255);
-        expect(rgba[3]).toEqual(255);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toEqual(0);
+          expect(rgba[1]).toEqual(0);
+          expect(rgba[2]).toEqual(255);
+          expect(rgba[3]).toEqual(255);
+        },
+      );
 
       // Move the camera to the red plane.
       scene.camera.moveRight(1.0);
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toEqual(255);
-        expect(rgba[1]).toEqual(0);
-        expect(rgba[2]).toEqual(0);
-        expect(rgba[3]).toEqual(255);
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toEqual(255);
+          expect(rgba[1]).toEqual(0);
+          expect(rgba[2]).toEqual(0);
+          expect(rgba[3]).toEqual(255);
+        },
+      );
+    });
+
+    it("exposes the model-space and eye-space tangent frames to custom shaders", async function () {
+      const shader = new CustomShader({
+        lightingModel: LightingModel.UNLIT,
+        varyings: { winding: VaryingType.FLOAT },
+        vertexShaderText: `
+          fn vertexMain(vsInput: VertexInput, output: ptr<function, ModelVertexOutput>) {
+            let normal = vsInput.attributes.normalMC;
+            let tangent = vsInput.attributes.tangentMC;
+            let bitangent = vsInput.attributes.bitangentMC;
+            winding = dot(cross(normal, tangent), bitangent);
+          }`,
+        fragmentShaderText: `
+          fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+            let normal = fsInput.attributes.normalEC;
+            let tangent = fsInput.attributes.tangentEC;
+            let bitangent = fsInput.attributes.bitangentEC;
+            let orthogonal = abs(dot(normal, tangent)) < 0.01 && abs(dot(normal, bitangent)) < 0.01;
+            let unitLength = abs(length(tangent) - 1.0) < 0.01 && abs(length(bitangent) - 1.0) < 0.01;
+            (*material).diffuse = select(vec3f(1, 0, 0), vec3f(0, 1, 0), winding > 0.99 && orthogonal && unitLength);
+          }`,
       });
+      const model = await loadAndZoomToModelAsync(
+        {
+          gltf: twoSidedPlaneUrl,
+          incrementallyLoadTextures: false,
+          customShader: shader,
+          modelMatrix: FixedFrameTransforms.eastNorthUpToFixedFrame(
+            Cartesian3.fromDegrees(0.0, 0.0, 100.0),
+          ),
+        },
+        scene,
+      );
+      scene.camera.lookAt(
+        model.boundingSphere.center,
+        new HeadingPitchRange(
+          0,
+          -CesiumMath.PI_OVER_TWO,
+          4.0 * model.boundingSphere.radius,
+        ),
+      );
+      expect(Array.from(await readWebGPUScenePixels(scene))).toEqual([
+        0, 255, 0, 255,
+      ]);
     });
 
     it("renders model with double-sided material", async function () {
@@ -645,10 +718,12 @@ describe(
       // The top of the double-sided plane should render brightly, since
       // its normal is pointing towards the light
       let result;
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba).not.toEqual([0, 0, 0, 255]);
-        result = rgba;
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba).not.toEqual([0, 0, 0, 255]);
+          result = rgba;
+        },
+      );
 
       scene.camera.lookAt(
         center,
@@ -657,14 +732,16 @@ describe(
 
       // The bottom of the plane should render darker than the top, since
       // its normal is pointing away from the light.
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba).not.toEqual([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba).not.toEqual([0, 0, 0, 255]);
 
-        expect(rgba[0]).toBeLessThan(result[0]);
-        expect(rgba[1]).toBeLessThan(result[1]);
-        expect(rgba[2]).toBeLessThan(result[2]);
-        expect(rgba[3]).toEqual(result[3]);
-      });
+          expect(rgba[0]).toBeLessThan(result[0]);
+          expect(rgba[1]).toBeLessThan(result[1]);
+          expect(rgba[2]).toBeLessThan(result[2]);
+          expect(rgba[3]).toEqual(result[3]);
+        },
+      );
     });
 
     // This test does not yet work since models without normals are
@@ -684,13 +761,15 @@ describe(
         time: defaultDate,
       };
 
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        // Emissive texture is red
-        expect(rgba[0]).toBeGreaterThan(20);
-        expect(rgba[1]).toBeLessThan(20);
-        expect(rgba[2]).toBeLessThan(20);
-        expect(rgba[3]).toEqual(255);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          // Emissive texture is red
+          expect(rgba[0]).toBeGreaterThan(20);
+          expect(rgba[1]).toBeLessThan(20);
+          expect(rgba[2]).toBeLessThan(20);
+          expect(rgba[3]).toEqual(255);
+        },
+      );
     });
 
     it("renders model with the KHR_materials_pbrSpecularGlossiness extension", async function () {
@@ -700,9 +779,10 @@ describe(
 
       const resource = Resource.createIfNeeded(boomBoxUrl);
       const gltf = await resource.fetchJson();
-      const model = await loadAndZoomToModelAsync(
+      await loadAndZoomToModelAsync(
         {
           gltf: gltf,
+          incrementallyLoadTextures: false,
           basePath: boomBoxUrl,
           // This model is tiny, so scale it up so it's visible.
           scale: 10.0,
@@ -710,46 +790,108 @@ describe(
         },
         scene,
       );
-      verifyRender(model, true);
+      expect(
+        await readWebGPUScenePixels(scene, undefined, defaultDate),
+      ).not.toEqual(new Uint8Array([0, 0, 0, 255]));
     });
 
     it("renders model with the KHR_materials_specular extension", async function () {
       const resource = Resource.createIfNeeded(boxSpecularUrl);
       const gltf = await resource.fetchJson();
-      const model = await loadAndZoomToModelAsync(
+      await loadAndZoomToModelAsync(
         {
           gltf: gltf,
+          incrementallyLoadTextures: false,
           basePath: boxSpecularUrl,
         },
         scene,
       );
-      verifyRender(model, true);
+      expect(
+        await readWebGPUScenePixels(scene, undefined, defaultDate),
+      ).not.toEqual(new Uint8Array([0, 0, 0, 255]));
     });
 
     it("renders model with the KHR_materials_anisotropy extension", async function () {
       const resource = Resource.createIfNeeded(boxAnisotropyUrl);
       const gltf = await resource.fetchJson();
-      const model = await loadAndZoomToModelAsync(
+      await loadAndZoomToModelAsync(
         {
           gltf: gltf,
+          incrementallyLoadTextures: false,
           basePath: boxAnisotropyUrl,
         },
         scene,
       );
-      verifyRender(model, true);
+      expect(
+        await readWebGPUScenePixels(scene, undefined, defaultDate),
+      ).not.toEqual(new Uint8Array([0, 0, 0, 255]));
     });
 
     it("renders model with the KHR_materials_clearcoat extension", async function () {
       const resource = Resource.createIfNeeded(boxClearcoatUrl);
       const gltf = await resource.fetchJson();
-      const model = await loadAndZoomToModelAsync(
+      await loadAndZoomToModelAsync(
         {
           gltf: gltf,
+          incrementallyLoadTextures: false,
           basePath: boxClearcoatUrl,
         },
         scene,
       );
-      verifyRender(model, true);
+      expect(
+        await readWebGPUScenePixels(scene, undefined, defaultDate),
+      ).not.toEqual(new Uint8Array([0, 0, 0, 255]));
+    });
+
+    it("renders planar fill colors and writes feature IDs for the depth prepass", async function () {
+      const background = scene.backgroundColor;
+      const light = scene.light;
+      scene.backgroundColor = Color.fromBytes(27, 43, 86);
+      try {
+        await withWebGPUCanvasSize(scene, 192, 96, async () => {
+          await loadAndZoomToModelAsync(
+            {
+              gltf: "./Data/Models/glTF-2.0/PlanarFill/glTF/planar-fill-polygons.gltf",
+              modelMatrix: FixedFrameTransforms.eastNorthUpToFixedFrame(
+                Cartesian3.fromDegrees(0, 0, 100),
+              ),
+              // The polygons face the underside of the model.
+              offset: new HeadingPitchRange(0, CesiumMath.PI_OVER_TWO, 0),
+            },
+            scene,
+          );
+          scene.light = new DirectionalLight({
+            direction: scene.camera.directionWC,
+          });
+          const { context } = scene;
+          const pixels = await readWebGPUScenePixels(scene);
+          const framebuffer = scene._view.planarFillIdFramebuffer.framebuffer;
+          const ids = await readWebGPUPixels(context, () => {}, {
+            framebuffer,
+          });
+
+          expect(ids).toContain(43);
+          expect(ids).toContain(0);
+          expect(ids).not.toContain(100);
+          expect(
+            ids.some(
+              (id, i) => id > 0 && pixels[4 * i] > pixels[4 * i + 1] + 20,
+            ),
+          ).toBe(true);
+          expect(
+            pixels.some(
+              (value, i) =>
+                i % 4 === 0 &&
+                value === 27 &&
+                pixels[i + 1] === 43 &&
+                pixels[i + 2] === 86,
+            ),
+          ).toBe(true);
+        });
+      } finally {
+        scene.backgroundColor = background;
+        scene.light = light;
+      }
     });
 
     it("transforms property textures with KHR_texture_transform", async function () {
@@ -767,23 +909,23 @@ describe(
       // These pixels should NOT be visible when the transform is applied.
       const customShader = new CustomShader({
         fragmentShaderText: `
-          void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+          fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
           {
-            float value = float(fsInput.metadata.exampleProperty);
-            float i = value * 255.0;
+            let value = f32(fsInput.metadata.exampleProperty);
+            let i = value * 255.0;
             if (i < 16.0 * 3.0) {
-              material.diffuse = vec3(1.0, 0.0, 0.0);
+              (*material).diffuse = vec3f(1.0, 0.0, 0.0);
             } else if (i >= 48.0 * 3.0) {
-              material.diffuse = vec3(1.0, 0.0, 0.0);
+              (*material).diffuse = vec3f(1.0, 0.0, 0.0);
             } else {
-              material.diffuse = vec3(0.0, 0.0, 0.0);
+              (*material).diffuse = vec3f(0.0, 0.0, 0.0);
             }
           }
           `,
       });
 
       const gltf = await resource.fetchJson();
-      await loadAndZoomToModelAsync(
+      const model = await loadAndZoomToModelAsync(
         {
           gltf: gltf,
           basePath: propertyTextureWithTextureTransformUrl,
@@ -794,10 +936,6 @@ describe(
         },
         scene,
       );
-      const renderOptions = {
-        scene: scene,
-        time: defaultDate,
-      };
       // Move the camera to look at the point (0.1, 0.1) of
       // the plane at a distance of 0.15. (Note that the axes
       // are swapped, apparently - 'x' is the distance)
@@ -810,14 +948,274 @@ describe(
       scene.camera.frustum.near = 0.01;
       scene.camera.frustum.far = 5.0;
 
-      // When the texture transform was applied, then the
-      // resulting pixels should be nearly black (or at
-      // least not red)
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeLessThan(50);
-        expect(rgba[1]).toBeLessThan(50);
-        expect(rgba[2]).toBeLessThan(50);
+      const rgba = await readWebGPUScenePixels(scene, undefined, defaultDate);
+      expect(rgba[0]).toBeLessThan(50);
+      expect(rgba[1]).toBeLessThan(50);
+      expect(rgba[2]).toBeLessThan(50);
+      expect((await scene.pickAsync(Cartesian2.ZERO)).primitive).toBe(model);
+    });
+
+    it("samples a custom float texture without the float32-filterable feature", async function () {
+      const adapter = await navigator.gpu.requestAdapter();
+      const device = await adapter.requestDevice();
+      const target = await createWebGPUScene({ contextOptions: { device } });
+      const shader = new CustomShader({
+        lightingModel: LightingModel.UNLIT,
+        uniforms: {
+          u_floatImage: {
+            type: UniformType.SAMPLER_2D,
+            value: new TextureUniform({
+              width: 1,
+              height: 1,
+              pixelDatatype: PixelDatatype.FLOAT,
+              typedArray: new Float32Array([0, 1, 0, 1]),
+            }),
+          },
+        },
+        fragmentShaderText: `
+          fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+            (*material).diffuse = textureSample(u_floatImage, u_floatImageSampler, vec2f(0.5)).rgb;
+          }`,
       });
+      try {
+        await loadAndZoomToModelAsync(
+          { gltf: boxTexturedGltfUrl, customShader: shader },
+          target,
+        );
+        const pixels = await readWebGPUScenePixels(target);
+        expect(pixels[0]).toBeLessThan(10);
+        expect(pixels[1]).toBeGreaterThan(245);
+        expect(pixels[2]).toBeLessThan(10);
+
+        target.shadowMap.enabled = true;
+        device.pushErrorScope("validation");
+        const shadowPixels = await readWebGPUScenePixels(target);
+        expect(await device.popErrorScope()).toBeNull();
+        expect(shadowPixels[0]).toBeLessThan(10);
+        expect(shadowPixels[1]).toBeGreaterThan(10);
+        expect(shadowPixels[2]).toBeLessThan(10);
+      } finally {
+        target.destroyForSpecs();
+        shader.destroy();
+        device.destroy();
+      }
+    });
+
+    it("reads a packed 32-bit floating-point property texture", async function () {
+      const customShader = new CustomShader({
+        lightingModel: LightingModel.UNLIT,
+        fragmentShaderText: `
+          fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+            let nearHalf = abs(fsInput.metadata.insideTemperature - 0.5) < 0.01;
+            let nearCenter = distance(fsInput.attributes.positionWC, vec3f(0.0, 0.5, 0.5)) < 0.01;
+            (*material).diffuse = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), nearHalf && nearCenter);
+          }`,
+      });
+      const model = await loadAndZoomToModelAsync(
+        {
+          gltf: propertyTextureWith32BitTypesUrl,
+          customShader,
+          incrementallyLoadTextures: false,
+        },
+        scene,
+      );
+      scene.camera.position = new Cartesian3(0.15, 0.5, 0.5);
+      scene.camera.direction = Cartesian3.negate(
+        Cartesian3.UNIT_X,
+        new Cartesian3(),
+      );
+      scene.camera.up = Cartesian3.clone(Cartesian3.UNIT_Z);
+      scene.camera.frustum.near = 0.01;
+      scene.camera.frustum.far = 5.0;
+      const rgba = await readWebGPUScenePixels(scene);
+      expect(Array.from(rgba)).toEqual([0, 255, 0, 255]);
+      expect((await scene.pickAsync(Cartesian2.ZERO))?.primitive).toBe(model);
+    });
+
+    it("uses the base material when a custom shader needs missing metadata", async function () {
+      const model = await loadAndZoomToModelAsync(
+        { gltf: boxTexturedGltfUrl, incrementallyLoadTextures: false },
+        scene,
+      );
+      const basePixels = await readWebGPUScenePixels(
+        scene,
+        undefined,
+        defaultDate,
+      );
+      expect(Array.from(basePixels)).not.toEqual([0, 0, 0, 255]);
+
+      model.customShader = new CustomShader({
+        fragmentShaderText: `
+          fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+            (*material).diffuse = vec3f(fsInput.metadata.insideTemperature);
+          }`,
+      });
+      const pixels = await readWebGPUScenePixels(scene, undefined, defaultDate);
+      expect(Array.from(pixels)).toEqual(Array.from(basePixels));
+    });
+
+    it("reads vector property texture class bounds in WGSL", async function () {
+      const customShader = new CustomShader({
+        lightingModel: LightingModel.UNLIT,
+        fragmentShaderText: `
+          fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+            let bounds = fsInput.metadataClass.uint8vec3Property;
+            let inRange = all(bounds.minValue == vec3u(10u)) &&
+                          all(bounds.maxValue == vec3u(30u, 17u, 50u));
+            (*material).diffuse = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), inRange);
+          }`,
+      });
+      const model = await loadAndZoomToModelAsync(
+        {
+          gltf: propertyTextureWithVectorPropertiesUrl,
+          customShader,
+          incrementallyLoadTextures: false,
+        },
+        scene,
+      );
+      scene.camera.position = new Cartesian3(0.15, 0.5, 0.5);
+      scene.camera.direction = Cartesian3.negate(
+        Cartesian3.UNIT_X,
+        new Cartesian3(),
+      );
+      scene.camera.up = Cartesian3.clone(Cartesian3.UNIT_Z);
+      scene.camera.frustum.near = 0.01;
+      scene.camera.frustum.far = 5.0;
+      const rgba = await readWebGPUScenePixels(scene);
+      expect(Array.from(rgba)).toEqual([0, 255, 0, 255]);
+      expect((await scene.pickAsync(Cartesian2.ZERO))?.primitive).toBe(model);
+    });
+
+    it("applies property attribute transforms in custom shaders", async function () {
+      const customShader = new CustomShader({
+        lightingModel: LightingModel.UNLIT,
+        vertexShaderText: `
+          fn vertexMain(vsInput: VertexInput, output: ptr<function, ModelVertexOutput>) {
+            let expected = vsInput.metadata.iteration * 0.2166615623;
+            (*output).pointSize = select(1.0, 4.0, abs(vsInput.metadata.toroidalAngle - expected) < 0.0001);
+          }`,
+        fragmentShaderText: `
+          fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+            if distance(fsInput.attributes.pointCoord, vec2f(0.5)) > 0.5 { discard; }
+            let expected = fsInput.metadata.pointId * 0.3306939635 - 3.141592654;
+            let correct = abs(fsInput.metadata.poloidalAngle - expected) < 0.0001;
+            (*material).diffuse = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), correct);
+          }`,
+      });
+      const { canvas } = scene;
+      const originalWidth = canvas.width;
+      const originalHeight = canvas.height;
+      canvas.width = canvas.height = 65;
+      try {
+        await loadAndZoomToModelAsync(
+          { gltf: pointCloudWithPropertyAttributesUrl, customShader },
+          scene,
+        );
+        const pixels = await readWebGPUScenePixels(scene);
+        let greenPixels = 0;
+        let redPixels = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          greenPixels += Number(pixels[i + 1] > 200);
+          redPixels += Number(pixels[i] > 200);
+        }
+        expect(greenPixels).toBeGreaterThan(10);
+        expect(redPixels).toBe(0);
+      } finally {
+        canvas.width = originalWidth;
+        canvas.height = originalHeight;
+      }
+    });
+
+    it("reads instanced property tables in both custom shader stages", async function () {
+      const customShader = new CustomShader({
+        lightingModel: LightingModel.UNLIT,
+        varyings: { propertyMatches: VaryingType.MAT2 },
+        vertexShaderText: `
+          fn vertexMain(vsInput: VertexInput, output: ptr<function, ModelVertexOutput>) {
+            var volumes = array<f32, 4>(0.42, 0.5, 0.075, 0.432);
+            let index = vsInput.featureIds.perInstance;
+            let matches = index >= 0 && index < 4 &&
+                          abs(vsInput.metadata.volume - volumes[index]) < 0.0001;
+            propertyMatches = mat2x2f(select(0.0, 1.0, matches), 0.0, 0.0, 0.5);
+          }`,
+        fragmentShaderText: `
+          fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+            let section = fsInput.featureIds.section;
+            let matches = fsInput.metadata.id == select(10293u, 54923u, section == 1);
+            (*material).diffuse = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0),
+                                         matches && propertyMatches[0].x > 0.99 && abs(propertyMatches[1].y - 0.5) < 0.0001);
+          }`,
+      });
+      const { canvas } = scene;
+      const originalWidth = canvas.width;
+      const originalHeight = canvas.height;
+      canvas.width = canvas.height = 65;
+      try {
+        await loadAndZoomToModelAsync(
+          { gltf: boxInstanced, customShader },
+          scene,
+        );
+        const pixels = await readWebGPUScenePixels(scene);
+        let greenPixels = 0;
+        let redPixels = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          greenPixels += Number(pixels[i + 1] > 200);
+          redPixels += Number(pixels[i] > 200);
+        }
+        expect(greenPixels).toBeGreaterThan(50);
+        expect(redPixels).toBe(0);
+      } finally {
+        canvas.width = originalWidth;
+        canvas.height = originalHeight;
+      }
+    });
+
+    it("looks up property table values from feature ID textures", async function () {
+      const customShader = new CustomShader({
+        lightingModel: LightingModel.UNLIT,
+        fragmentShaderText: `
+          fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+            var expected = vec3u();
+            switch fsInput.featureIds.landCover {
+              case 0: { expected = vec3u(118, 163, 11); }
+              case 32: { expected = vec3u(110); }
+              case 64: { expected = vec3u(212, 209, 182); }
+              case 128: { expected = vec3u(82, 173, 204); }
+              case 208: { expected = vec3u(50, 84, 51); }
+              case 255: { expected = vec3u(194); }
+              default: {}
+            }
+            let matches = all(fsInput.metadata.color == expected) && any(expected != vec3u());
+            (*material).diffuse = select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), matches);
+          }`,
+      });
+      const { canvas } = scene;
+      const { near, far } = scene.camera.frustum;
+      const originalWidth = canvas.width;
+      const originalHeight = canvas.height;
+      canvas.width = canvas.height = 65;
+      try {
+        scene.camera.frustum.near = 0.1;
+        scene.camera.frustum.far = 1000.0;
+        await loadAndZoomToModelAsync(
+          { gltf: microcosm, customShader, incrementallyLoadTextures: false },
+          scene,
+        );
+        const pixels = await readWebGPUScenePixels(scene);
+        let greenPixels = 0;
+        let redPixels = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          greenPixels += Number(pixels[i + 1] > 200);
+          redPixels += Number(pixels[i] > 200);
+        }
+        expect(greenPixels).toBeGreaterThan(50);
+        expect(redPixels).toBe(0);
+      } finally {
+        scene.camera.frustum.near = near;
+        scene.camera.frustum.far = far;
+        canvas.width = originalWidth;
+        canvas.height = originalHeight;
+      }
     });
 
     it("transforms feature ID textures with KHR_texture_transform", async function () {
@@ -834,22 +1232,22 @@ describe(
       // These pixels should NOT be visible when the transform is applied.
       const customShader = new CustomShader({
         fragmentShaderText: `
-        void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+        fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
         {
-          int id = fsInput.featureIds.featureId_0;
+          let id = fsInput.featureIds.featureId_0;
           if (id < 16 * 3) {
-            material.diffuse = vec3(1.0, 0.0, 0.0);
+            (*material).diffuse = vec3f(1.0, 0.0, 0.0);
           } else if (id >= 48 * 3) {
-            material.diffuse = vec3(1.0, 0.0, 0.0);
+            (*material).diffuse = vec3f(1.0, 0.0, 0.0);
           } else {
-            material.diffuse = vec3(0.0, 0.0, 0.0);
+            (*material).diffuse = vec3f(0.0, 0.0, 0.0);
           }
         }
       `,
       });
 
       const gltf = await resource.fetchJson();
-      await loadAndZoomToModelAsync(
+      const model = await loadAndZoomToModelAsync(
         {
           gltf: gltf,
           basePath: featureIdTextureWithTextureTransformUrl,
@@ -860,10 +1258,6 @@ describe(
         },
         scene,
       );
-      const renderOptions = {
-        scene: scene,
-        time: defaultDate,
-      };
       // Move the camera to look at the point (0.1, 0.1) of
       // the plane at a distance of 0.15. (Note that the axes
       // are swapped, apparently - 'x' is the distance)
@@ -877,14 +1271,11 @@ describe(
       scene.camera.frustum.near = 0.01;
       scene.camera.frustum.far = 5.0;
 
-      // When the texture transform was applied, then the
-      // resulting pixels should be nearly black (or at
-      // least not red)
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeLessThan(50);
-        expect(rgba[1]).toBeLessThan(50);
-        expect(rgba[2]).toBeLessThan(50);
-      });
+      const rgba = await readWebGPUScenePixels(scene, undefined, defaultDate);
+      expect(rgba[0]).toBeLessThan(50);
+      expect(rgba[1]).toBeLessThan(50);
+      expect(rgba[2]).toBeLessThan(50);
+      expect((await scene.pickAsync(Cartesian2.ZERO)).primitive).toBe(model);
     });
 
     it("renders model with morph targets", async function () {
@@ -892,29 +1283,107 @@ describe(
       // the camera just a little
       const offset = new HeadingPitchRange(0, -CesiumMath.PI_OVER_FOUR, 2);
 
-      const resource = Resource.createIfNeeded(morphPrimitivesTestUrl);
-      const gltf = await resource.fetchJson();
       const model = await loadAndZoomToModelAsync(
         {
-          gltf: gltf,
-          basePath: morphPrimitivesTestUrl,
+          gltf: morphPrimitivesTestUrl,
           offset: offset,
         },
         scene,
       );
-      // The background color must be changed because the model's texture
-      // contains black, which can confuse the test.
-      const renderOptions = {
-        backgroundColor: Color.BLUE,
-        zoomToModel: false,
+      scene.backgroundColor = Color.BLUE;
+      try {
+        // This part of the plane is only in view after applying the morph.
+        scene.camera.moveDown(0.25);
+        expect(model.ready).toBeTrue();
+        const pixels = await readWebGPUScenePixels(scene);
+        expect(pixels).not.toEqual(new Uint8Array([0, 0, 255, 255]));
+      } finally {
+        scene.backgroundColor = Color.BLACK;
+      }
+    });
+
+    it("renders a model with eight separate position morph streams", async function () {
+      const position = [-0.5, 0, -0.5, 0.5, 0, -0.5, 0, 0, 0.5];
+      const streams = [
+        position,
+        ...Array.from({ length: 8 }, (_, index) =>
+          Array.from({ length: 9 }, (_, component) =>
+            index === 7 && component % 3 === 0 ? 0.2 : 0,
+          ),
+        ),
+      ];
+      const gltf = {
+        asset: { version: "2.0" },
+        scene: 0,
+        scenes: [{ nodes: [0] }],
+        nodes: [{ mesh: 0 }],
+        meshes: [
+          {
+            weights: [0, 0, 0, 0, 0, 0, 0, 1],
+            primitives: [
+              {
+                attributes: { POSITION: 0 },
+                material: 0,
+                targets: streams
+                  .slice(1)
+                  .map((_, index) => ({ POSITION: index + 1 })),
+              },
+            ],
+          },
+        ],
+        materials: [
+          {
+            doubleSided: true,
+            extensions: { KHR_materials_unlit: {} },
+          },
+        ],
+        extensionsUsed: ["KHR_materials_unlit"],
+        buffers: streams.map((stream) => {
+          const bytes = new Uint8Array(new Float32Array(stream).buffer);
+          return {
+            uri: `data:application/octet-stream;base64,${btoa(String.fromCharCode(...bytes))}`,
+            byteLength: bytes.length,
+          };
+        }),
+        bufferViews: streams.map((_, index) => ({
+          buffer: index,
+          byteLength: 36,
+          target: 34962,
+        })),
+        accessors: streams.map((stream, index) => ({
+          bufferView: index,
+          componentType: ComponentDatatype.FLOAT,
+          count: 3,
+          type: "VEC3",
+          min: [0, 1, 2].map((component) =>
+            Math.min(
+              stream[component],
+              stream[component + 3],
+              stream[component + 6],
+            ),
+          ),
+          max: [0, 1, 2].map((component) =>
+            Math.max(
+              stream[component],
+              stream[component + 3],
+              stream[component + 6],
+            ),
+          ),
+        })),
       };
-
-      // Move the camera down slightly so the morphed part is in view.
-      scene.camera.moveDown(0.25);
-
-      // The model is a plane made three-dimensional by morph targets.
-      // If morph targets aren't supported, the model won't appear in the camera.
-      verifyRender(model, true, renderOptions);
+      await withWebGPUCanvasSize(scene, 65, 65, async () => {
+        await loadAndZoomToModelAsync(
+          {
+            gltf,
+            offset: new HeadingPitchRange(0, -CesiumMath.PI_OVER_FOUR, 2),
+          },
+          scene,
+        );
+        const pixels = await readWebGPUScenePixels(scene);
+        expect(
+          pixels.some((channel, index) => index % 4 < 3 && channel > 200),
+        ).toBeTrue();
+      });
     });
 
     it("renders Draco-compressed model", async function () {
@@ -922,7 +1391,9 @@ describe(
         { gltf: dracoCesiumManUrl },
         scene,
       );
-      verifyRender(model, true);
+      expect(model.ready).toBe(true);
+      const pixels = await readWebGPUScenePixels(scene);
+      expect(pixels).not.toEqual(new Uint8Array([0, 0, 0, 255]));
     });
 
     it("fails to load with Draco decoding error", async function () {
@@ -976,7 +1447,7 @@ describe(
 
       // Move camera so that the triangle is in view.
       scene.camera.moveDown(0.5);
-      verifyRender(model, true, {
+      await verifyRender(model, true, {
         zoomToModel: false,
       });
     });
@@ -1001,16 +1472,12 @@ describe(
         startTime: startTime,
       });
       expect(animationCollection.length).toBe(1);
-      verifyRender(model, true, {
-        zoomToModel: false,
-        time: startTime,
-      });
+      const pixels = await readWebGPUScenePixels(scene, undefined, startTime);
+      expect(pixels).not.toEqual(new Uint8Array([0, 0, 0, 255]));
 
       const time = JulianDate.addSeconds(startTime, 0.5, new JulianDate());
-      verifyRender(model, false, {
-        zoomToModel: false,
-        time: time,
-      });
+      const rotated = await readWebGPUScenePixels(scene, undefined, time);
+      expect(rotated).toEqual(new Uint8Array([0, 0, 0, 255]));
     });
 
     it("renders model with CESIUM_RTC extension", async function () {
@@ -1020,48 +1487,99 @@ describe(
         },
         scene,
       );
-      verifyRender(model, true);
+      await verifyRender(model, true);
     });
 
     it("adds animation to draco-compressed model", async function () {
-      const model = await loadAndZoomToModelAsync(
-        { gltf: dracoCesiumManUrl },
-        scene,
-      );
-      verifyRender(model, true);
-
-      const animationCollection = model.activeAnimations;
-      const animation = animationCollection.add({
-        index: 0,
+      const animationScene = await createWebGPUScene({
+        canvas: createCanvas(64, 64),
+        contextOptions: { device: scene.context.device },
       });
-      expect(animation).toBeDefined();
-      expect(animationCollection.length).toBe(1);
+      animationScene.light = new DirectionalLight({
+        direction: new Cartesian3(-1.0, 0.0, -1.0),
+      });
+      try {
+        const model = await loadAndZoomToModelAsync(
+          { gltf: dracoCesiumManUrl },
+          animationScene,
+        );
+        const animationCollection = model.activeAnimations;
+        const animation = animationCollection.add({
+          index: 0,
+          startTime: defaultDate,
+        });
+        expect(animation).toBeDefined();
+        expect(animationCollection.length).toBe(1);
+
+        const start = await readWebGPUScenePixels(
+          animationScene,
+          undefined,
+          defaultDate,
+        );
+        const animationTime = JulianDate.addSeconds(
+          defaultDate,
+          0.75,
+          new JulianDate(),
+        );
+        const animated = await readWebGPUScenePixels(
+          animationScene,
+          undefined,
+          animationTime,
+        );
+        expect(
+          start.some((value, index) => index % 4 !== 3 && value > 0),
+        ).toBeTrue();
+        expect(animated).not.toEqual(start);
+      } finally {
+        animationScene.destroyForSpecs();
+      }
     });
 
     it("renders model with instancing but no normals", async function () {
-      // None of the 4 instanced cubes are in the center of the model's bounding
-      // sphere, so set up a camera view that focuses in on one of them.
-      const offset = new HeadingPitchRange(
-        CesiumMath.PI_OVER_TWO,
-        -CesiumMath.PI_OVER_FOUR,
-        1,
-      );
-
-      const resource = Resource.createIfNeeded(boxInstancedNoNormalsUrl);
-      const gltf = await resource.fetchJson();
-      const model = await loadAndZoomToModelAsync(
-        {
-          gltf: gltf,
-          basePath: boxInstancedNoNormalsUrl,
-          offset: offset,
-        },
-        scene,
-      );
-      const renderOptions = {
-        zoomToModel: false,
-      };
-
-      verifyRender(model, true, renderOptions);
+      const size = 64;
+      const instanceScene = await createWebGPUScene({
+        canvas: createCanvas(size, size),
+        contextOptions: { device: scene.context.device },
+      });
+      try {
+        const model = await loadAndZoomToModelAsync(
+          { url: boxInstancedNoNormalsUrl },
+          instanceScene,
+        );
+        expect(model.ready).toBe(true);
+        const pixels = await readWebGPUScenePixels(instanceScene);
+        // Sample the interior of a cube. MSAA can show a partial edge
+        // pixel whose center is outside the single-sample pick pass.
+        let pixel = -1;
+        function hasColor(index) {
+          const offset = index * 4;
+          return pixels[offset] || pixels[offset + 1] || pixels[offset + 2];
+        }
+        for (let index = size; index < size * (size - 1); index++) {
+          if (
+            index % size > 0 &&
+            index % size < size - 1 &&
+            [index, index - 1, index + 1, index - size, index + size].every(
+              hasColor,
+            )
+          ) {
+            pixel = index;
+            break;
+          }
+        }
+        expect(pixel).toBeGreaterThanOrEqual(0);
+        if (pixel >= 0) {
+          const picked = await instanceScene.pick(
+            new Cartesian2(pixel % size, size - 1 - Math.floor(pixel / size)),
+            1,
+            1,
+          );
+          expect(picked?.primitive).toBe(model);
+          expect(picked?.instanceId).toEqual(jasmine.any(Number));
+        }
+      } finally {
+        instanceScene.destroyForSpecs();
+      }
     });
 
     it("show works", async function () {
@@ -1073,11 +1591,11 @@ describe(
       );
       expect(model.ready).toEqual(true);
       expect(model.show).toEqual(false);
-      verifyRender(model, false);
+      await verifyRender(model, false);
 
       model.show = true;
       expect(model.show).toEqual(true);
-      verifyRender(model, true);
+      await verifyRender(model, true);
     });
 
     it("renders in 2D", async function () {
@@ -1089,7 +1607,7 @@ describe(
         scene2D,
       );
       expect(model.ready).toEqual(true);
-      verifyRender(model, true, {
+      await verifyRender(model, true, {
         zoomToModel: false,
         scene: scene2D,
       });
@@ -1106,7 +1624,7 @@ describe(
         scene2D,
       );
       expect(model.ready).toEqual(true);
-      verifyRender(model, true, {
+      await verifyRender(model, true, {
         zoomToModel: false,
         scene: scene2D,
       });
@@ -1114,7 +1632,7 @@ describe(
       model.modelMatrix = FixedFrameTransforms.eastNorthUpToFixedFrame(
         Cartesian3.fromDegrees(-180.0, 0.0),
       );
-      verifyRender(model, true, {
+      await verifyRender(model, true, {
         zoomToModel: false,
         scene: scene2D,
       });
@@ -1130,7 +1648,7 @@ describe(
       );
       expect(model.ready).toEqual(true);
       scene.camera.moveBackward(1.0);
-      verifyRender(model, true, {
+      await verifyRender(model, true, {
         zoomToModel: false,
         scene: sceneCV,
       });
@@ -1146,13 +1664,13 @@ describe(
       );
       expect(model.ready).toEqual(true);
       scene.camera.moveBackward(1.0);
-      verifyRender(model, true, {
+      await verifyRender(model, true, {
         zoomToModel: false,
         scene: sceneCV,
       });
 
       model._drawCommandsBuilt = false;
-      verifyRender(model, true, {
+      await verifyRender(model, true, {
         zoomToModel: false,
         scene: sceneCV,
       });
@@ -1169,7 +1687,7 @@ describe(
         scene2D,
       );
       expect(model.ready).toEqual(true);
-      verifyRender(model, true, {
+      await verifyRender(model, true, {
         zoomToModel: false,
         scene: scene2D,
       });
@@ -1187,7 +1705,7 @@ describe(
       );
       expect(model.ready).toEqual(true);
       sceneCV.camera.moveBackward(1.0);
-      verifyRender(model, true, {
+      await verifyRender(model, true, {
         zoomToModel: false,
         scene: sceneCV,
       });
@@ -1220,53 +1738,57 @@ describe(
 
     describe("style", function () {
       it("applies style to model with feature table", async function () {
-        const model = await loadAndZoomToModelAsync(
-          { gltf: buildingsMetadata },
-          scene,
-        );
+        await withWebGPUCanvasSize(scene, 65, 65, async () => {
+          const model = await loadAndZoomToModelAsync(
+            { gltf: buildingsMetadata },
+            scene,
+          );
 
-        // Renders without style.
-        verifyRender(model, true);
+          // Renders without style.
+          await verifyRender(model, true);
 
-        // Renders with opaque style.
-        model.style = new Cesium3DTileStyle({
-          color: {
-            conditions: [["${height} > 1", "color('red')"]],
-          },
+          // Renders with opaque style.
+          model.style = new Cesium3DTileStyle({
+            color: {
+              conditions: [["${height} > 1", "color('red')"]],
+            },
+          });
+          await verifyRender(model, true);
+          expect(model._styleCommandsNeeded).toBe(
+            StyleCommandsNeeded.ALL_OPAQUE,
+          );
+
+          // Renders with translucent style.
+          model.style = new Cesium3DTileStyle({
+            color: {
+              conditions: [["${height} > 1", "color('red', 0.5)"]],
+            },
+          });
+          await verifyRender(model, true);
+          expect(model._styleCommandsNeeded).toBe(
+            StyleCommandsNeeded.ALL_TRANSLUCENT,
+          );
+
+          // Does not render with invisible color.
+          model.style = new Cesium3DTileStyle({
+            color: {
+              conditions: [["${height} > 1", "color('red', 0.0)"]],
+            },
+          });
+          await verifyRender(model, false);
+
+          // Does not render when style disables show.
+          model.style = new Cesium3DTileStyle({
+            show: {
+              conditions: [["${height} > 1", "false"]],
+            },
+          });
+          await verifyRender(model, false);
+
+          // Render when style is removed.
+          model.style = undefined;
+          await verifyRender(model, true);
         });
-        verifyRender(model, true);
-        expect(model._styleCommandsNeeded).toBe(StyleCommandsNeeded.ALL_OPAQUE);
-
-        // Renders with translucent style.
-        model.style = new Cesium3DTileStyle({
-          color: {
-            conditions: [["${height} > 1", "color('red', 0.5)"]],
-          },
-        });
-        verifyRender(model, true);
-        expect(model._styleCommandsNeeded).toBe(
-          StyleCommandsNeeded.ALL_TRANSLUCENT,
-        );
-
-        // Does not render with invisible color.
-        model.style = new Cesium3DTileStyle({
-          color: {
-            conditions: [["${height} > 1", "color('red', 0.0)"]],
-          },
-        });
-        verifyRender(model, false);
-
-        // Does not render when style disables show.
-        model.style = new Cesium3DTileStyle({
-          show: {
-            conditions: [["${height} > 1", "false"]],
-          },
-        });
-        verifyRender(model, false);
-
-        // Render when style is removed.
-        model.style = undefined;
-        verifyRender(model, true);
       });
 
       it("applies style to model without feature table", async function () {
@@ -1282,55 +1804,63 @@ describe(
 
         // Renders without style.
         let original;
-        verifyRender(model, true);
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          original = rgba;
-        });
+        await verifyRender(model, true);
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            original = rgba;
+          },
+        );
 
         // Renders with opaque style.
         model.style = new Cesium3DTileStyle({
           color: "color('red')",
         });
-        verifyRender(model, true);
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba[0]).toEqual(original[0]);
-          expect(rgba[1]).toBeLessThan(original[1]);
-          expect(rgba[2]).toBeLessThan(original[2]);
-          expect(rgba[3]).toEqual(original[3]);
-        });
+        await verifyRender(model, true);
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba[0]).toEqual(original[0]);
+            expect(rgba[1]).toBeLessThan(original[1]);
+            expect(rgba[2]).toBeLessThan(original[2]);
+            expect(rgba[3]).toEqual(original[3]);
+          },
+        );
 
         // Renders with translucent style.
         model.style = new Cesium3DTileStyle({
           color: "color('red', 0.5)",
         });
-        verifyRender(model, true);
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba[0]).toBeLessThan(original[0]);
-          expect(rgba[1]).toBeLessThan(original[1]);
-          expect(rgba[2]).toBeLessThan(original[2]);
-          expect(rgba[3]).toEqual(original[3]);
-        });
+        await verifyRender(model, true);
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba[0]).toBeLessThan(original[0]);
+            expect(rgba[1]).toBeLessThan(original[1]);
+            expect(rgba[2]).toBeLessThan(original[2]);
+            expect(rgba[3]).toEqual(original[3]);
+          },
+        );
 
         // Does not render with invisible color.
         model.style = new Cesium3DTileStyle({
           color: "color('red', 0.0)",
         });
-        verifyRender(model, false, { zoomToModel: false });
+        await verifyRender(model, false, { zoomToModel: false });
 
         // Does not render when style disables show.
         model.style = new Cesium3DTileStyle({
           show: "false",
         });
-        verifyRender(model, false, { zoomToModel: false });
+        await verifyRender(model, false, { zoomToModel: false });
 
         // Render when style is removed.
         model.style = undefined;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba[0]).toEqual(original[0]);
-          expect(rgba[1]).toEqual(original[1]);
-          expect(rgba[2]).toEqual(original[2]);
-          expect(rgba[3]).toEqual(original[3]);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba[0]).toEqual(original[0]);
+            expect(rgba[1]).toEqual(original[1]);
+            expect(rgba[2]).toEqual(original[2]);
+            expect(rgba[3]).toEqual(original[3]);
+          },
+        );
       });
     });
 
@@ -1539,74 +2069,14 @@ describe(
       const triangleFanUrl =
         "./Data/Models/glTF-2.0/TriangleFan/glTF/TriangleFan.gltf";
 
-      let sceneWithWebgl1;
-
-      beforeAll(function () {
-        sceneWithWebgl1 = createScene({
-          contextOptions: {
-            requestWebgl1: true,
-          },
-        });
-      });
-
-      afterEach(function () {
-        sceneWithWebgl1.primitives.removeAll();
-      });
-
-      afterAll(function () {
-        sceneWithWebgl1.destroyForSpecs();
-      });
-
-      it("debugWireframe works for WebGL1 if enableDebugWireframe is true", async function () {
-        const resource = Resource.createIfNeeded(boxTexturedGlbUrl);
-        const buffer = await resource.fetchArrayBuffer();
-        const model = await loadAndZoomToModelAsync(
-          { gltf: new Uint8Array(buffer), enableDebugWireframe: true },
-          sceneWithWebgl1,
-        );
-        verifyDebugWireframe(model, PrimitiveType.TRIANGLES);
-      });
-
-      it("debugWireframe does nothing in WebGL1 if enableDebugWireframe is false", async function () {
-        const resource = Resource.createIfNeeded(boxTexturedGlbUrl);
-        const buffer = await resource.fetchArrayBuffer();
-        const model = await loadAndZoomToModelAsync(
-          { gltf: new Uint8Array(buffer), enableDebugWireframe: false },
-          sceneWithWebgl1,
-        );
-        const commandList = scene.frameState.commandList;
-        const commandCounts = [];
-        sceneWithWebgl1.renderForSpecs();
-        for (let i = 0; i < commandList.length; i++) {
-          const command = commandList[i];
-          expect(command.primitiveType).toBe(PrimitiveType.TRIANGLES);
-          commandCounts.push(command.count);
-        }
-
-        model.debugWireframe = true;
-        expect(model._drawCommandsBuilt).toBe(false);
-
-        sceneWithWebgl1.renderForSpecs();
-        for (let i = 0; i < commandList.length; i++) {
-          const command = commandList[i];
-          expect(command.primitiveType).toBe(PrimitiveType.TRIANGLES);
-          expect(command.count).toEqual(commandCounts[i]);
-        }
-      });
-
-      it("debugWireframe works for WebGL2", async function () {
-        if (!scene.context.webgl2) {
-          return;
-        }
+      it("debugWireframe works for indexed models", async function () {
         const resource = Resource.createIfNeeded(boxTexturedGlbUrl);
         const buffer = await resource.fetchArrayBuffer();
         const model = await loadAndZoomToModelAsync(
           { gltf: new Uint8Array(buffer) },
           scene,
         );
-        verifyDebugWireframe(model, PrimitiveType.TRIANGLES, {
-          scene: scene,
-        });
+        verifyDebugWireframe(model, PrimitiveType.TRIANGLES);
       });
 
       it("debugWireframe works for model without indices", async function () {
@@ -1642,18 +2112,17 @@ describe(
         );
         scene.renderForSpecs();
         const commandList = scene.frameState.commandList;
-        for (let i = 0; i < commandList.length; i++) {
-          const command = commandList[i];
-          expect(command.primitiveType).toBe(PrimitiveType.POINTS);
-          expect(command.vertexArray.indexBuffer).toBeUndefined();
-        }
+        expect(commandList.length).toBeGreaterThan(0);
+        const command = commandList[0];
+        expect(command.shaderProgram.pointCloudQuads).toBeTrue();
+        expect(command.vertexArray.indexBuffer).toBeUndefined();
 
         model.debugWireframe = true;
-        for (let i = 0; i < commandList.length; i++) {
-          const command = commandList[i];
-          expect(command.primitiveType).toBe(PrimitiveType.POINTS);
-          expect(command.vertexArray.indexBuffer).toBeUndefined();
-        }
+        scene.renderForSpecs();
+        expect(commandList[0].primitiveType).toBe(command.primitiveType);
+        expect(commandList[0].count).toBe(command.count);
+        expect(commandList[0].instanceCount).toBe(command.instanceCount);
+        expect(commandList[0].vertexArray.indexBuffer).toBeUndefined();
       });
     });
 
@@ -1932,10 +2401,12 @@ describe(
           },
           scene,
         );
-        expect(scene).toPickAndCall(function (result) {
-          expect(result.primitive).toBeInstanceOf(Model);
-          expect(result.primitive).toEqual(model);
-        });
+        await expectAsync(Promise.resolve(scene)).toPickAndCall(
+          function (result) {
+            expect(result.primitive).toBeInstanceOf(Model);
+            expect(result.primitive).toEqual(model);
+          },
+        );
       });
 
       it("picks box textured with id", async function () {
@@ -1951,11 +2422,13 @@ describe(
           },
           scene,
         );
-        expect(scene).toPickAndCall(function (result) {
-          expect(result.primitive).toBeInstanceOf(Model);
-          expect(result.primitive).toEqual(model);
-          expect(result.id).toEqual(boxTexturedGlbUrl);
-        });
+        await expectAsync(Promise.resolve(scene)).toPickAndCall(
+          function (result) {
+            expect(result.primitive).toBeInstanceOf(Model);
+            expect(result.primitive).toEqual(model);
+            expect(result.id).toEqual(boxTexturedGlbUrl);
+          },
+        );
       });
 
       it("picks box textured with a new id", async function () {
@@ -1971,18 +2444,22 @@ describe(
           },
           scene,
         );
-        expect(scene).toPickAndCall(function (result) {
-          expect(result.primitive).toBeInstanceOf(Model);
-          expect(result.primitive).toEqual(model);
-          expect(result.id).toEqual(boxTexturedGlbUrl);
-        });
+        await expectAsync(Promise.resolve(scene)).toPickAndCall(
+          function (result) {
+            expect(result.primitive).toBeInstanceOf(Model);
+            expect(result.primitive).toEqual(model);
+            expect(result.id).toEqual(boxTexturedGlbUrl);
+          },
+        );
 
         model.id = "new id";
-        expect(scene).toPickAndCall(function (result) {
-          expect(result.primitive).toBeInstanceOf(Model);
-          expect(result.primitive).toEqual(model);
-          expect(result.id).toEqual("new id");
-        });
+        await expectAsync(Promise.resolve(scene)).toPickAndCall(
+          function (result) {
+            expect(result.primitive).toBeInstanceOf(Model);
+            expect(result.primitive).toEqual(model);
+            expect(result.id).toEqual("new id");
+          },
+        );
       });
 
       it("doesn't pick when allowPicking is false", async function () {
@@ -1998,9 +2475,11 @@ describe(
           },
           scene,
         );
-        expect(scene).toPickAndCall(function (result) {
-          expect(result).toBeUndefined();
-        });
+        await expectAsync(Promise.resolve(scene)).toPickAndCall(
+          function (result) {
+            expect(result).toBeUndefined();
+          },
+        );
       });
 
       it("doesn't pick when model is hidden", async function () {
@@ -2016,9 +2495,11 @@ describe(
           scene,
         );
         model.show = false;
-        expect(scene).toPickAndCall(function (result) {
-          expect(result).toBeUndefined();
-        });
+        await expectAsync(Promise.resolve(scene)).toPickAndCall(
+          function (result) {
+            expect(result).toBeUndefined();
+          },
+        );
       });
     });
 
@@ -2085,9 +2566,6 @@ describe(
       });
 
       it("selects feature table for instanced feature ID attributes", async function () {
-        if (webglStub) {
-          return;
-        }
         const model = await loadAndZoomToModelAsync(
           {
             gltf: boxInstanced,
@@ -2133,9 +2611,6 @@ describe(
       });
 
       it("instanceFeatureIdLabel setter works", async function () {
-        if (webglStub) {
-          return;
-        }
         const model = await loadAndZoomToModelAsync(
           {
             gltf: boxInstanced,
@@ -2168,7 +2643,7 @@ describe(
         scene.renderForSpecs();
         expect(sceneGraph.computedModelMatrix).toEqual(transform);
         expect(model.boundingSphere.center).toEqual(translation);
-        verifyRender(model, true);
+        await verifyRender(model, true);
 
         expect(sceneGraph.computedModelMatrix).not.toBe(transform);
         expect(model.modelMatrix).not.toBe(transform);
@@ -2184,7 +2659,7 @@ describe(
           { gltf: boxTexturedGlbUrl, upAxis: Axis.Z, forwardAxis: Axis.X },
           scene,
         );
-        verifyRender(model, true);
+        await verifyRender(model, true);
         const sceneGraph = model.sceneGraph;
 
         const transform = Matrix4.fromTranslation(translation);
@@ -2199,7 +2674,7 @@ describe(
         expect(sceneGraph.computedModelMatrix).toEqual(transform);
 
         // Keep the camera in-place to confirm that the model matrix moves the model out of view.
-        verifyRender(model, false, {
+        await verifyRender(model, false, {
           zoomToModel: false,
         });
       });
@@ -2231,13 +2706,13 @@ describe(
           },
           scene2D,
         );
-        verifyRender(model, true, {
+        await verifyRender(model, true, {
           zoomToModel: false,
           scene: scene2D,
         });
 
         model.modelMatrix = Matrix4.fromTranslation(new Cartesian3(10, 10, 10));
-        verifyRender(model, false, {
+        await verifyRender(model, false, {
           zoomToModel: false,
           scene: scene2D,
         });
@@ -2627,7 +3102,7 @@ describe(
           },
           scene,
         );
-        verifyRender(model, false);
+        await verifyRender(model, false);
       });
 
       it("changing distance display condition works", async function () {
@@ -2640,49 +3115,51 @@ describe(
           },
           scene,
         );
-        verifyRender(model, true);
+        await verifyRender(model, true);
 
         model.distanceDisplayCondition = condition;
-        verifyRender(model, false);
+        await verifyRender(model, false);
 
         model.distanceDisplayCondition = undefined;
-        verifyRender(model, true);
+        await verifyRender(model, true);
       });
 
       it("distanceDisplayCondition works with camera movement", async function () {
-        const near = 10.0;
-        const far = 100.0;
-        const condition = new DistanceDisplayCondition(near, far);
-        const model = await loadAndZoomToModelAsync(
-          {
-            gltf: boxTexturedGltfUrl,
-          },
-          scene,
-        );
-        verifyRender(model, true);
+        await withWebGPUCanvasSize(scene, 65, 65, async () => {
+          const near = 10.0;
+          const far = 100.0;
+          const condition = new DistanceDisplayCondition(near, far);
+          const model = await loadAndZoomToModelAsync(
+            {
+              gltf: boxTexturedGltfUrl,
+            },
+            scene,
+          );
+          await verifyRender(model, true);
 
-        // Model distance is smaller than near value, should not render
-        model.distanceDisplayCondition = condition;
-        verifyRender(model, false);
+          // Model distance is smaller than near value, should not render
+          model.distanceDisplayCondition = condition;
+          await verifyRender(model, false);
 
-        const frameState = scene.frameState;
+          const frameState = scene.frameState;
 
-        // Model distance is between near and far values, should render
-        frameState.camera.lookAt(
-          Cartesian3.ZERO,
-          new HeadingPitchRange(0.0, 0.0, (far + near) * 0.5),
-        );
-        verifyRender(model, true, {
-          zoomToModel: false,
-        });
+          // Model distance is between near and far values, should render
+          frameState.camera.lookAt(
+            model.boundingSphere.center,
+            new HeadingPitchRange(0.0, 0.0, (far + near) * 0.5),
+          );
+          await verifyRender(model, true, {
+            zoomToModel: false,
+          });
 
-        // Model distance is greater than far value, should not render
-        frameState.camera.lookAt(
-          Cartesian3.ZERO,
-          new HeadingPitchRange(0.0, 0.0, far + 10.0),
-        );
-        verifyRender(model, false, {
-          zoomToModel: false,
+          // Model distance is greater than far value, should not render
+          frameState.camera.lookAt(
+            model.boundingSphere.center,
+            new HeadingPitchRange(0.0, 0.0, far + 10.0),
+          );
+          await verifyRender(model, false, {
+            zoomToModel: false,
+          });
         });
       });
 
@@ -2708,7 +3185,7 @@ describe(
           { gltf: boxTexturedGltfUrl, color: Color.BLACK },
           scene,
         );
-        verifyRender(model, false);
+        await verifyRender(model, false);
       });
 
       it("changing model color works", async function () {
@@ -2716,16 +3193,16 @@ describe(
           { gltf: boxTexturedGltfUrl },
           scene,
         );
-        verifyRender(model, true);
+        await verifyRender(model, true);
 
         model.color = Color.BLACK;
-        verifyRender(model, false);
+        await verifyRender(model, false);
 
         model.color = Color.RED;
-        verifyRender(model, true);
+        await verifyRender(model, true);
 
         model.color = undefined;
-        verifyRender(model, true);
+        await verifyRender(model, true);
       });
 
       it("renders with translucent color", async function () {
@@ -2746,17 +3223,21 @@ describe(
         };
 
         let result;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          result = rgba;
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            result = rgba;
+          },
+        );
 
         model.color = Color.fromAlpha(Color.WHITE, 0.5);
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba[0]).toBeLessThan(result[0]);
-          expect(rgba[1]).toBeLessThan(result[1]);
-          expect(rgba[2]).toBeLessThan(result[2]);
-          expect(rgba[3]).toBe(255);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba[0]).toBeLessThan(result[0]);
+            expect(rgba[1]).toBeLessThan(result[1]);
+            expect(rgba[2]).toBeLessThan(result[2]);
+            expect(rgba[3]).toBe(255);
+          },
+        );
       });
 
       it("doesn't render invisible model", async function () {
@@ -2772,7 +3253,7 @@ describe(
           },
           scene,
         );
-        verifyRender(model, false);
+        await verifyRender(model, false);
 
         // No commands should have been submitted
         const commands = scene.frameState.commandList;
@@ -2828,9 +3309,11 @@ describe(
           scene: scene,
           time: defaultDate,
         };
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          verifyHighlightColor(rgba);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            verifyHighlightColor(rgba);
+          },
+        );
       });
 
       it("initializes with ColorBlendMode.REPLACE", async function () {
@@ -2849,9 +3332,11 @@ describe(
           scene: scene,
           time: defaultDate,
         };
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          verifyReplaceColor(rgba);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            verifyReplaceColor(rgba);
+          },
+        );
       });
 
       it("initializes with ColorBlendMode.MIX", async function () {
@@ -2870,9 +3355,11 @@ describe(
           scene: scene,
           time: defaultDate,
         };
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          verifyMixColor(rgba);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            verifyMixColor(rgba);
+          },
+        );
       });
 
       it("toggles colorBlendMode", async function () {
@@ -2891,23 +3378,29 @@ describe(
           scene: scene,
           time: defaultDate,
         };
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          verifyReplaceColor(rgba);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            verifyReplaceColor(rgba);
+          },
+        );
 
         model.colorBlendMode = ColorBlendMode.HIGHLIGHT;
         expect(model.colorBlendMode).toEqual(ColorBlendMode.HIGHLIGHT);
 
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          verifyHighlightColor(rgba);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            verifyHighlightColor(rgba);
+          },
+        );
 
         model.colorBlendMode = ColorBlendMode.MIX;
         expect(model.colorBlendMode).toEqual(ColorBlendMode.MIX);
 
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          verifyMixColor(rgba);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            verifyMixColor(rgba);
+          },
+        );
       });
     });
 
@@ -2935,15 +3428,18 @@ describe(
         };
         // colorBlendAmount = 1.0 is visually equivalent to
         // ColorBlendMode.REPLACE
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          verifyReplaceColor(rgba);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            verifyReplaceColor(rgba);
+          },
+        );
       });
 
       it("changing colorBlendAmount works", async function () {
         const model = await loadAndZoomToModelAsync(
           {
             gltf: boxTexturedGltfUrl,
+            incrementallyLoadTextures: false,
             offset: offset,
           },
           scene,
@@ -2954,9 +3450,11 @@ describe(
         };
 
         let originalColor;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          originalColor = rgba;
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            originalColor = rgba;
+          },
+        );
 
         model.color = Color.RED;
         model.colorBlendMode = ColorBlendMode.MIX;
@@ -2965,26 +3463,32 @@ describe(
 
         // colorBlendAmount = 1.0 is visually equivalent to
         // ColorBlendMode.REPLACE
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          verifyReplaceColor(rgba);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            verifyReplaceColor(rgba);
+          },
+        );
 
         model.colorBlendAmount = 0.5;
         expect(model.colorBlendAmount).toEqual(0.5);
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          verifyMixColor(rgba);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            verifyMixColor(rgba);
+          },
+        );
 
         model.colorBlendAmount = 0.0;
         expect(model.colorBlendAmount).toEqual(0.0);
         // colorBlendAmount = 0.0 is visually equivalent to
         // having no color applied to the model.
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba[0]).toEqual(originalColor[0]);
-          expect(rgba[1]).toEqual(originalColor[1]);
-          expect(rgba[2]).toEqual(originalColor[2]);
-          expect(rgba[3]).toEqual(originalColor[3]);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba[0]).toEqual(originalColor[0]);
+            expect(rgba[1]).toEqual(originalColor[1]);
+            expect(rgba[2]).toEqual(originalColor[2]);
+            expect(rgba[3]).toEqual(originalColor[3]);
+          },
+        );
       });
     });
 
@@ -3027,6 +3531,50 @@ describe(
         expect(commands.length).toBe(1);
         expect(commands[0].renderState.stencilTest.enabled).toBe(false);
         expect(commands[0].pass).toBe(Pass.OPAQUE);
+      });
+
+      it("renders the silhouette outside the model", async function () {
+        const width = 64;
+        const height = 64;
+        const { canvas } = scene;
+        const originalWidth = canvas.width;
+        const originalHeight = canvas.height;
+        canvas.width = width;
+        canvas.height = height;
+        scene.camera.frustum.aspectRatio = 1.0;
+        try {
+          const model = await loadAndZoomToModelAsync(
+            { gltf: boxTexturedGltfUrl, silhouetteColor: Color.MAGENTA },
+            scene,
+          );
+          const region = { x: 0, y: 0, width, height };
+          const withoutOutline = await readWebGPUScenePixels(scene, region);
+          model.silhouetteSize = 8.0;
+          const withOutline = await readWebGPUScenePixels(scene, region);
+          let outlinePixels = 0;
+          for (let i = 0; i < withOutline.length; i += 4) {
+            if (
+              withoutOutline[i] === 0 &&
+              withoutOutline[i + 1] === 0 &&
+              withoutOutline[i + 2] === 0 &&
+              withOutline[i] > 240 &&
+              withOutline[i + 1] < 15 &&
+              withOutline[i + 2] > 240
+            ) {
+              outlinePixels++;
+            }
+          }
+          expect(outlinePixels).toBeGreaterThan(0);
+          const center =
+            4 * (Math.floor(height / 2) * width + Math.floor(width / 2));
+          expect(withOutline[center + 1]).toBeGreaterThan(0);
+          expect(withOutline[center + 1]).toBe(withOutline[center]);
+          expect(withOutline[center + 2]).toBe(withOutline[center]);
+          expect(withOutline[center + 3]).toBe(255);
+        } finally {
+          canvas.width = originalWidth;
+          canvas.height = originalHeight;
+        }
       });
 
       it("silhouette works with translucent color", async function () {
@@ -3176,7 +3724,7 @@ describe(
         // ignore any image-based lighting– Test directional light only
         model.imageBasedLighting.imageBasedLightingFactor = Cartesian2.ZERO;
 
-        verifyRender(model, false);
+        await verifyRender(model, false);
       });
 
       it("changing light color works", async function () {
@@ -3189,13 +3737,13 @@ describe(
         model.imageBasedLighting.imageBasedLightingFactor = Cartesian2.ZERO;
 
         model.lightColor = Cartesian3.ZERO;
-        verifyRender(model, false);
+        await verifyRender(model, false);
 
         model.lightColor = new Cartesian3(1.0, 0.0, 0.0);
-        verifyRender(model, true);
+        await verifyRender(model, true);
 
         model.lightColor = undefined;
-        verifyRender(model, true);
+        await verifyRender(model, true);
       });
 
       it("light color doesn't affect unlit models", async function () {
@@ -3208,10 +3756,10 @@ describe(
         };
         // Move the camera to face one of the two boxes.
         scene.camera.moveRight(1.0);
-        verifyRender(model, true, options);
+        await verifyRender(model, true, options);
 
         model.lightColor = Cartesian3.ZERO;
-        verifyRender(model, true, options);
+        await verifyRender(model, true, options);
       });
     });
 
@@ -3270,31 +3818,34 @@ describe(
         const model = await loadAndZoomToModelAsync(
           {
             gltf: boxTexturedGltfUrl,
+            incrementallyLoadTextures: false,
             imageBasedLighting: undefined,
           },
           scene,
         );
-        const renderOptions = {
-          scene: scene,
-          time: defaultDate,
-        };
-
-        let result;
-        verifyRender(model, true);
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          result = rgba;
-        });
+        expect(model.ready).toBeTrue();
+        zoomTo(model);
+        const result = await readWebGPUScenePixels(
+          scene,
+          undefined,
+          defaultDate,
+        );
+        expect(result).not.toEqual(new Uint8Array([0, 0, 0, 255]));
 
         model.imageBasedLighting = imageBasedLighting;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual(result);
-        });
+        const updated = await readWebGPUScenePixels(
+          scene,
+          undefined,
+          defaultDate,
+        );
+        expect(updated).not.toEqual(result);
       });
 
       it("changing imageBasedLightingFactor works", async function () {
         const model = await loadAndZoomToModelAsync(
           {
             gltf: boxTexturedGltfUrl,
+            incrementallyLoadTextures: false,
             imageBasedLighting: new ImageBasedLighting({
               imageBasedLightingFactor: Cartesian2.ZERO,
               sphericalHarmonicCoefficients: [
@@ -3312,22 +3863,23 @@ describe(
           },
           scene,
         );
-        const renderOptions = {
-          scene: scene,
-          time: defaultDate,
-        };
-
-        let result;
-        verifyRender(model, true);
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          result = rgba;
-        });
+        expect(model.ready).toBeTrue();
+        zoomTo(model);
+        const result = await readWebGPUScenePixels(
+          scene,
+          undefined,
+          defaultDate,
+        );
+        expect(result).not.toEqual(new Uint8Array([0, 0, 0, 255]));
 
         const ibl = model.imageBasedLighting;
         ibl.imageBasedLightingFactor = new Cartesian2(1, 1);
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual(result);
-        });
+        const updated = await readWebGPUScenePixels(
+          scene,
+          undefined,
+          defaultDate,
+        );
+        expect(updated).not.toEqual(result);
       });
 
       it("changing sphericalHarmonicCoefficients works", async function () {
@@ -3383,6 +3935,7 @@ describe(
         const model = await loadAndZoomToModelAsync(
           {
             gltf: boxTexturedGltfUrl,
+            incrementallyLoadTextures: false,
             imageBasedLighting: new ImageBasedLighting({
               sphericalHarmonicCoefficients: coefficients,
             }),
@@ -3391,22 +3944,23 @@ describe(
         );
         scene.highDynamicRange = true;
 
-        const renderOptions = {
-          scene: scene,
-          time: defaultDate,
-        };
-
-        let result;
-        verifyRender(model, true);
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          result = rgba;
-        });
+        expect(model.ready).toBeTrue();
+        zoomTo(model);
+        const result = await readWebGPUScenePixels(
+          scene,
+          undefined,
+          defaultDate,
+        );
+        expect(result).not.toEqual(new Uint8Array([0, 0, 0, 255]));
 
         const ibl = model.imageBasedLighting;
         ibl.sphericalHarmonicCoefficients = undefined;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual(result);
-        });
+        const updated = await readWebGPUScenePixels(
+          scene,
+          undefined,
+          defaultDate,
+        );
+        expect(updated).not.toEqual(result);
       });
 
       it("changing specularEnvironmentMaps works", async function () {
@@ -3417,6 +3971,7 @@ describe(
         const model = await loadAndZoomToModelAsync(
           {
             gltf: boomBoxUrl,
+            incrementallyLoadTextures: false,
             scale: 10.0,
             imageBasedLighting: new ImageBasedLighting({
               specularEnvironmentMaps: url,
@@ -3435,21 +3990,22 @@ describe(
         });
         scene.highDynamicRange = true;
 
-        const renderOptions = {
-          scene: scene,
-          time: defaultDate,
-        };
-
-        let result;
-        verifyRender(model, true);
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          result = rgba;
-        });
+        expect(model.ready).toBeTrue();
+        zoomTo(model);
+        const result = await readWebGPUScenePixels(
+          scene,
+          undefined,
+          defaultDate,
+        );
+        expect(result).not.toEqual(new Uint8Array([0, 0, 0, 255]));
 
         ibl.specularEnvironmentMaps = undefined;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual(result);
-        });
+        const updated = await readWebGPUScenePixels(
+          scene,
+          undefined,
+          defaultDate,
+        );
+        expect(updated).not.toEqual(result);
       });
 
       it("renders when specularEnvironmentMaps aren't supported", async function () {
@@ -3463,7 +4019,7 @@ describe(
           scene,
         );
         expect(scene.specularEnvironmentMapsSupported).toBe(false);
-        verifyRender(model, true);
+        await verifyRender(model, true);
       });
     });
 
@@ -3480,7 +4036,7 @@ describe(
         );
         scene.renderForSpecs();
 
-        verifyRender(model, false);
+        await verifyRender(model, false);
         expect(model.boundingSphere.center).toEqual(Cartesian3.ZERO);
         expect(model.boundingSphere.radius).toEqual(0.0);
       });
@@ -3498,16 +4054,16 @@ describe(
           },
           scene,
         );
-        verifyRender(model, true);
+        await verifyRender(model, true);
         model.scale = 0.0;
         scene.renderForSpecs();
         expect(updateModelMatrix).toHaveBeenCalled();
-        verifyRender(model, false);
+        await verifyRender(model, false);
 
         model.scale = 1.0;
         scene.renderForSpecs();
         expect(updateModelMatrix).toHaveBeenCalled();
-        verifyRender(model, true);
+        await verifyRender(model, true);
       });
 
       it("changing scale affects bounding sphere", async function () {
@@ -3613,7 +4169,7 @@ describe(
 
         const expectedRadius = 0.866;
         scene.renderForSpecs();
-        verifyRender(model, true, renderOptions);
+        await verifyRender(model, true, renderOptions);
 
         // Verify that minimumPixelSize didn't affect other parameters
         expect(model.scale).toEqual(1.0);
@@ -3644,17 +4200,17 @@ describe(
 
         scene.renderForSpecs();
         expect(updateModelMatrix).toHaveBeenCalled();
-        verifyRender(model, true, renderOptions);
+        await verifyRender(model, true, renderOptions);
 
         model.minimumPixelSize = 0.0;
         scene.renderForSpecs();
         expect(updateModelMatrix).toHaveBeenCalled();
-        verifyRender(model, false, renderOptions);
+        await verifyRender(model, false, renderOptions);
 
         model.minimumPixelSize = 1;
         scene.renderForSpecs();
         expect(updateModelMatrix).toHaveBeenCalled();
-        verifyRender(model, true, renderOptions);
+        await verifyRender(model, true, renderOptions);
       });
 
       it("changing minimumPixelSize doesn't affect bounding sphere or scale", async function () {
@@ -3715,7 +4271,7 @@ describe(
           scene,
         );
         scene.renderForSpecs();
-        verifyRender(model, false);
+        await verifyRender(model, false);
         expect(model.boundingSphere.center).toEqual(Cartesian3.ZERO);
         expect(model.boundingSphere.radius).toEqual(0.0);
       });
@@ -3735,17 +4291,17 @@ describe(
           scene,
         );
         scene.renderForSpecs();
-        verifyRender(model, true);
+        await verifyRender(model, true);
 
         model.maximumScale = 0.0;
         scene.renderForSpecs();
         expect(updateModelMatrix).toHaveBeenCalled();
-        verifyRender(model, false);
+        await verifyRender(model, false);
 
         model.maximumScale = 1.0;
         scene.renderForSpecs();
         expect(updateModelMatrix).toHaveBeenCalled();
-        verifyRender(model, true);
+        await verifyRender(model, true);
       });
 
       it("changing maximumScale affects bounding sphere", async function () {
@@ -3938,7 +4494,7 @@ describe(
           },
           scene,
         );
-        verifyRender(model, false, {
+        await verifyRender(model, false, {
           zoomToModel: false,
         });
       });
@@ -3952,7 +4508,7 @@ describe(
           },
           scene,
         );
-        verifyRender(model, true, {
+        await verifyRender(model, true, {
           zoomToModel: false,
         });
       });
@@ -3966,13 +4522,13 @@ describe(
           },
           scene,
         );
-        verifyRender(model, false, {
+        await verifyRender(model, false, {
           zoomToModel: false,
         });
 
         model.color = new Color(0, 0, 1.0, 0.5);
 
-        verifyRender(model, true, {
+        await verifyRender(model, true, {
           zoomToModel: false,
         });
       });
@@ -3986,13 +4542,13 @@ describe(
           },
           scene,
         );
-        verifyRender(model, true, {
+        await verifyRender(model, true, {
           zoomToModel: false,
         });
 
         model.backFaceCulling = true;
 
-        verifyRender(model, false, {
+        await verifyRender(model, false, {
           zoomToModel: false,
         });
       });
@@ -4007,19 +4563,19 @@ describe(
           },
           scene,
         );
-        verifyRender(model, true, {
+        await verifyRender(model, true, {
           zoomToModel: false,
         });
 
         model.backFaceCulling = true;
 
-        verifyRender(model, true, {
+        await verifyRender(model, true, {
           zoomToModel: false,
         });
 
         model.backFaceCulling = false;
 
-        verifyRender(model, true, {
+        await verifyRender(model, true, {
           zoomToModel: false,
         });
       });
@@ -4029,6 +4585,7 @@ describe(
       const model = await loadAndZoomToModelAsync(
         {
           gltf: boxTexturedGlbUrl,
+          incrementallyLoadTextures: false,
           modelMatrix: Matrix4.fromUniformScale(-1.0),
         },
         scene,
@@ -4041,24 +4598,42 @@ describe(
       // The model should look the same whether it has -1.0 scale or 1.0 scale.
       // The initial scale is -1.0. Test switching this at runtime.
       let initialRgba;
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        initialRgba = rgba;
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          initialRgba = rgba;
+        },
+      );
 
       model.modelMatrix = Matrix4.IDENTITY;
 
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba).toEqual(initialRgba);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba).toEqual(initialRgba);
+        },
+      );
 
       model.modelMatrix = Matrix4.fromUniformScale(-1.0);
 
-      expect(renderOptions).toRenderAndCall(function (rgba) {
-        expect(rgba).toEqual(initialRgba);
-      });
+      await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba).toEqual(initialRgba);
+        },
+      );
     });
 
     describe("clipping planes", function () {
+      const background = new Uint8Array([0, 0, 0, 255]);
+
+      async function verifyClippingRender(model, shouldRender) {
+        zoomTo(model);
+        const pixels = await readWebGPUScenePixels(scene);
+        if (shouldRender) {
+          expect(pixels).not.toEqual(background);
+        } else {
+          expect(pixels).toEqual(background);
+        }
+      }
+
       it("throws when given clipping planes attached to another model", async function () {
         const plane = new ClippingPlane(Cartesian3.UNIT_X, 0.0);
         const clippingPlanes = new ClippingPlaneCollection({
@@ -4078,27 +4653,25 @@ describe(
       });
 
       it("updates clipping planes when clipping planes are enabled", async function () {
-        const plane = new ClippingPlane(Cartesian3.UNIT_X, 0.0);
+        const plane = new ClippingPlane(Cartesian3.UNIT_X, -2.5);
         const clippingPlanes = new ClippingPlaneCollection({
           planes: [plane],
         });
         const model = await loadAndZoomToModelAsync(
-          { gltf: boxTexturedGlbUrl },
+          { gltf: boxTexturedGlbUrl, incrementallyLoadTextures: false },
           scene,
         );
-        const gl = scene.frameState.context._gl;
-        spyOn(gl, "texImage2D").and.callThrough();
-
-        scene.renderForSpecs();
-        const callsBeforeClipping = gl.texImage2D.calls.count();
-
+        const visible = await readWebGPUScenePixels(scene);
         model.clippingPlanes = clippingPlanes;
-        scene.renderForSpecs();
-        scene.renderForSpecs();
-        // When clipping planes are created, we expect two calls to texImage2D
-        // (one for initial creation, and one for copying the data in)
-        // because clipping planes is stored inside a texture.
-        expect(gl.texImage2D.calls.count() - callsBeforeClipping).toEqual(2);
+        const clipped = await readWebGPUScenePixels(scene);
+        expect(clippingPlanes.texture).toBeDefined();
+        expect(clipped).not.toEqual(visible);
+
+        const originalTexture = clippingPlanes.texture;
+        plane.distance = 10.0;
+        const restored = await readWebGPUScenePixels(scene);
+        expect(clippingPlanes.texture).toBe(originalTexture);
+        expect(restored).toEqual(visible);
       });
 
       it("initializes and updates with clipping planes", async function () {
@@ -4110,10 +4683,10 @@ describe(
           { gltf: boxTexturedGlbUrl, clippingPlanes: clippingPlanes },
           scene,
         );
-        verifyRender(model, false);
+        await verifyClippingRender(model, false);
 
         model.clippingPlanes = undefined;
-        verifyRender(model, true);
+        await verifyClippingRender(model, true);
       });
 
       it("updating clipping planes properties works", async function () {
@@ -4130,23 +4703,16 @@ describe(
           { gltf: boxTexturedGlbUrl },
           scene,
         );
-        let modelColor;
-        verifyRender(model, true);
-        expect(scene).toRenderAndCall(function (rgba) {
-          modelColor = rgba;
-        });
+        await verifyClippingRender(model, true);
+        const modelColor = await readWebGPUScenePixels(scene);
 
         // The clipping plane should cut the model in half such that
         // we see the back faces.
         model.clippingPlanes = clippingPlanes;
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual(modelColor);
-        });
+        expect(await readWebGPUScenePixels(scene)).not.toEqual(modelColor);
 
         plane.distance = 10.0; // Move the plane away from the model
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba).toEqual(modelColor);
-        });
+        expect(await readWebGPUScenePixels(scene)).toEqual(modelColor);
       });
 
       it("removing clipping plane from collection works", async function () {
@@ -4158,10 +4724,10 @@ describe(
           { gltf: boxTexturedGlbUrl, clippingPlanes: clippingPlanes },
           scene,
         );
-        verifyRender(model, false);
+        await verifyClippingRender(model, false);
 
         clippingPlanes.removeAll();
-        verifyRender(model, true);
+        await verifyClippingRender(model, true);
       });
 
       it("removing clipping planes collection works", async function () {
@@ -4173,10 +4739,10 @@ describe(
           { gltf: boxTexturedGlbUrl, clippingPlanes: clippingPlanes },
           scene,
         );
-        verifyRender(model, false);
+        await verifyClippingRender(model, false);
 
         model.clippingPlanes = undefined;
-        verifyRender(model, true);
+        await verifyClippingRender(model, true);
       });
 
       it("replacing clipping planes with another collection works", async function () {
@@ -4191,19 +4757,19 @@ describe(
           { gltf: boxTexturedGlbUrl, clippingPlanes: clippingPlanes },
           scene,
         );
-        verifyRender(model, false);
+        await verifyClippingRender(model, false);
 
         // Replace the clipping plane collection with one that makes the model visible.
         model.clippingPlanes = new ClippingPlaneCollection({
           planes: [modelVisiblePlane],
         });
-        verifyRender(model, true);
+        await verifyClippingRender(model, true);
 
         // Replace the clipping plane collection with one that clips the model.
         model.clippingPlanes = new ClippingPlaneCollection({
           planes: [modelClippedPlane],
         });
-        verifyRender(model, false);
+        await verifyClippingRender(model, false);
       });
 
       it("clipping planes apply edge styling", async function () {
@@ -4218,22 +4784,17 @@ describe(
           { gltf: boxTexturedGlbUrl },
           scene,
         );
-        let modelColor;
-        verifyRender(model, true);
-        expect(scene).toRenderAndCall(function (rgba) {
-          modelColor = rgba;
-        });
+        await verifyClippingRender(model, true);
+        const modelColor = await readWebGPUScenePixels(scene);
 
         model.clippingPlanes = clippingPlanes;
 
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba).toEqual([0, 0, 255, 255]);
-        });
+        expect(await readWebGPUScenePixels(scene)).toEqual(
+          new Uint8Array([0, 0, 255, 255]),
+        );
 
         clippingPlanes.edgeWidth = 0.0;
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba).toEqual(modelColor);
-        });
+        expect(await readWebGPUScenePixels(scene)).toEqual(modelColor);
       });
 
       it("clipping planes union regions", async function () {
@@ -4248,14 +4809,14 @@ describe(
           { gltf: boxTexturedGlbUrl },
           scene,
         );
-        verifyRender(model, true);
+        await verifyClippingRender(model, true);
 
         // These planes are defined such that the model is outside their union.
         model.clippingPlanes = clippingPlanes;
-        verifyRender(model, false);
+        await verifyClippingRender(model, false);
 
         model.clippingPlanes.unionClippingRegions = false;
-        verifyRender(model, true);
+        await verifyClippingRender(model, true);
       });
 
       it("destroys attached ClippingPlaneCollections", async function () {
@@ -4298,6 +4859,7 @@ describe(
 
     describe("clipping polygons", () => {
       let polygon;
+      const background = new Uint8Array([0, 0, 0, 255]);
       beforeEach(() => {
         const positions = Cartesian3.fromRadiansArray([
           -CesiumMath.PI_OVER_TWO,
@@ -4312,11 +4874,7 @@ describe(
         polygon = new ClippingPolygon({ positions });
       });
 
-      it("throws when given clipping planes attached to another model", async function () {
-        if (!scene.context.webgl2) {
-          return;
-        }
-
+      it("throws when given clipping polygons attached to another model", async function () {
         const collection = new ClippingPolygonCollection({
           polygons: [polygon],
         });
@@ -4337,10 +4895,6 @@ describe(
       });
 
       it("selectively hides model regions", async function () {
-        if (!scene.context.webgl2) {
-          return;
-        }
-
         const collection = new ClippingPolygonCollection({
           polygons: [polygon],
         });
@@ -4349,46 +4903,34 @@ describe(
           scene,
         );
         model.clippingPolygons = collection;
-        verifyRender(model, false);
+        zoomTo(model);
+        expect(await readWebGPUScenePixels(scene)).toEqual(background);
 
         model.clippingPolygons = undefined;
-        verifyRender(model, true);
+        zoomTo(model);
+        expect(await readWebGPUScenePixels(scene)).not.toEqual(background);
       });
 
       it("inverse works", async function () {
-        if (!scene.context.webgl2) {
-          return;
-        }
-
         const collection = new ClippingPolygonCollection({
           polygons: [polygon],
         });
         const model = await loadAndZoomToModelAsync(
-          { gltf: boxTexturedGlbUrl },
+          { gltf: boxTexturedGlbUrl, incrementallyLoadTextures: false },
           scene,
         );
-        let modelColor;
-        verifyRender(model, true);
-        expect(scene).toRenderAndCall(function (rgba) {
-          modelColor = rgba;
-        });
+        zoomTo(model);
+        const modelColor = await readWebGPUScenePixels(scene);
+        expect(modelColor).not.toEqual(background);
 
         model.clippingPolygons = collection;
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual(modelColor);
-        });
+        expect(await readWebGPUScenePixels(scene)).toEqual(background);
 
         model.clippingPolygons.inverse = true;
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba).toEqual(modelColor);
-        });
+        expect(await readWebGPUScenePixels(scene)).toEqual(modelColor);
       });
 
       it("adding polygon to collection works", async function () {
-        if (!scene.context.webgl2) {
-          return;
-        }
-
         const collection = new ClippingPolygonCollection();
         const model = await loadAndZoomToModelAsync(
           {
@@ -4397,17 +4939,15 @@ describe(
           scene,
         );
         model.clippingPolygons = collection;
-        verifyRender(model, true);
+        zoomTo(model);
+        expect(await readWebGPUScenePixels(scene)).not.toEqual(background);
 
         collection.add(polygon);
-        verifyRender(model, false);
+        zoomTo(model);
+        expect(await readWebGPUScenePixels(scene)).toEqual(background);
       });
 
       it("removing polygon from collection works", async function () {
-        if (!scene.context.webgl2) {
-          return;
-        }
-
         const collection = new ClippingPolygonCollection({
           polygons: [polygon],
         });
@@ -4418,10 +4958,12 @@ describe(
           scene,
         );
         model.clippingPolygons = collection;
-        verifyRender(model, false);
+        zoomTo(model);
+        expect(await readWebGPUScenePixels(scene)).toEqual(background);
 
         model.clippingPolygons.remove(polygon);
-        verifyRender(model, true);
+        zoomTo(model);
+        expect(await readWebGPUScenePixels(scene)).not.toEqual(background);
       });
 
       it("detaches its ClippingPolygonCollection when the model is destroyed", async function () {
@@ -4474,7 +5016,7 @@ describe(
       expect(model.classificationType).toBe(ClassificationType.CESIUM_3D_TILE);
 
       // There's nothing to classify, so the model won't render.
-      verifyRender(model, false);
+      await verifyRender(model, false);
     });
 
     describe("statistics", function () {
@@ -4502,8 +5044,11 @@ describe(
           scene,
         );
         const expectedGeometryMemory = 840;
-        // Texture is 256*256 and then is mipmapped
-        const expectedTextureMemory = Math.floor(256 * 256 * 4 * (4 / 3));
+        // Sum the uploaded RGBA levels from 256×256 down to 1×1.
+        let expectedTextureMemory = 0;
+        for (let size = 256; size >= 1; size /= 2) {
+          expectedTextureMemory += size * size * 4;
+        }
 
         const statistics = model.statistics;
         expect(statistics.geometryByteLength).toEqual(expectedGeometryMemory);
@@ -4564,23 +5109,23 @@ describe(
           },
           scene,
         );
-        verifyRender(model, true);
+        await verifyRender(model, true);
 
         model.setArticulationStage("SampleArticulation MoveX", 10.0);
         model.applyArticulations();
-        verifyRender(model, false);
+        await verifyRender(model, false);
 
         model.setArticulationStage("SampleArticulation MoveX", 0.0);
         model.applyArticulations();
-        verifyRender(model, true);
+        await verifyRender(model, true);
 
         model.setArticulationStage("SampleArticulation Size", 0.0);
         model.applyArticulations();
-        verifyRender(model, false);
+        await verifyRender(model, false);
 
         model.setArticulationStage("SampleArticulation Size", 1.0);
         model.applyArticulations();
-        verifyRender(model, true);
+        await verifyRender(model, true);
       });
     });
 
@@ -4642,12 +5187,12 @@ describe(
           },
           scene,
         );
-        verifyRender(model, true);
+        await verifyRender(model, true);
         const node = model.getNode("Root");
         expect(node.show).toEqual(true);
 
         node.show = false;
-        verifyRender(model, false);
+        await verifyRender(model, false);
       });
 
       it("changing node.matrix works", async function () {
@@ -4657,7 +5202,7 @@ describe(
           },
           scene,
         );
-        verifyRender(model, true);
+        await verifyRender(model, true);
         const node = model.getNode("Root");
         expect(node.matrix).toEqual(boxArticulationsMatrix);
         expect(node.originalMatrix).toEqual(boxArticulationsMatrix);
@@ -4665,7 +5210,7 @@ describe(
         node.matrix = Matrix4.fromTranslation(new Cartesian3(10, 0, 0));
         // The model's bounding sphere doesn't account for animations,
         // so the camera will not account for the node's new transform.
-        verifyRender(model, false);
+        await verifyRender(model, false);
       });
     });
 
@@ -4719,24 +5264,28 @@ describe(
         // First, turn off the fog to capture the original color
         let originalColor;
         scene.fog.enabled = false;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          originalColor = rgba;
-          expect(originalColor).not.toEqual([0, 0, 0, 255]);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            originalColor = rgba;
+            expect(originalColor).not.toEqual([0, 0, 0, 255]);
+          },
+        );
 
         // Now turn on fog. The result should be bluish
         // than before due to scattering.
         scene.fog.enabled = true;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-          expect(rgba).not.toEqual(originalColor);
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+            expect(rgba).not.toEqual(originalColor);
 
-          // The result should have a bluish tint
-          const [r, g, b, a] = rgba;
-          expect(b).toBeGreaterThan(r);
-          expect(b).toBeGreaterThan(g);
-          expect(a).toBe(255);
-        });
+            // The result should have a bluish tint
+            const [r, g, b, a] = rgba;
+            expect(b).toBeGreaterThan(r);
+            expect(b).toBeGreaterThan(g);
+            expect(a).toBe(255);
+          },
+        );
       });
 
       it("renders a model in fog (sunlight)", async function () {
@@ -4773,10 +5322,12 @@ describe(
           time: sunnyDate,
         };
         let originalColor;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          originalColor = rgba;
-          expect(originalColor).not.toEqual([0, 0, 0, 255]);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            originalColor = rgba;
+            expect(originalColor).not.toEqual([0, 0, 0, 255]);
+          },
+        );
 
         // switch the lighting model to sunlight
         scene.atmosphere.dynamicLighting =
@@ -4785,26 +5336,30 @@ describe(
         // Render in the sun, it should be a different color than the
         // original
         let sunnyColor;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          sunnyColor = rgba;
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-          expect(rgba).not.toEqual(originalColor);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            sunnyColor = rgba;
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+            expect(rgba).not.toEqual(originalColor);
+          },
+        );
 
         // Render in the dark, it should be a different color and
         // darker than in sun
         renderOptions.time = darkDate;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual(originalColor);
-          expect(rgba).not.toEqual(sunnyColor);
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba).not.toEqual(originalColor);
+            expect(rgba).not.toEqual(sunnyColor);
 
-          const [sunR, sunG, sunB, sunA] = sunnyColor;
-          const [r, g, b, a] = rgba;
-          expect(r).toBeLessThan(sunR);
-          expect(g).toBeLessThan(sunG);
-          expect(b).toBeLessThan(sunB);
-          expect(a).toBe(sunA);
-        });
+            const [sunR, sunG, sunB, sunA] = sunnyColor;
+            const [r, g, b, a] = rgba;
+            expect(r).toBeLessThan(sunR);
+            expect(g).toBeLessThan(sunG);
+            expect(b).toBeLessThan(sunB);
+            expect(a).toBe(sunA);
+          },
+        );
       });
 
       it("renders a model in fog (scene light)", async function () {
@@ -4834,40 +5389,48 @@ describe(
           time: sunnyDate,
         };
         let originalColor;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          originalColor = rgba;
-          expect(originalColor).not.toEqual([0, 0, 0, 255]);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            originalColor = rgba;
+            expect(originalColor).not.toEqual([0, 0, 0, 255]);
+          },
+        );
 
         // Also grab the color in sunlight for comparison
         scene.atmosphere.dynamicLighting =
           DynamicAtmosphereLightingType.SUNLIGHT;
         let sunnyColor;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          sunnyColor = rgba;
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-          expect(rgba).not.toEqual(originalColor);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            sunnyColor = rgba;
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+            expect(rgba).not.toEqual(originalColor);
+          },
+        );
 
         // Set a light on the scene, but since dynamicLighting is SUNLIGHT,
         // it should have no effect yet
         scene.light = new DirectionalLight({
           direction: new Cartesian3(0, 1, 0),
         });
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba).toEqual(sunnyColor);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba).toEqual(sunnyColor);
+          },
+        );
 
         // Set dynamic lighting to use the scene light, now it should
         // render a different color from the other light sources
         scene.atmosphere.dynamicLighting =
           DynamicAtmosphereLightingType.SCENE_LIGHT;
 
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-          expect(rgba).not.toEqual(originalColor);
-          expect(rgba).not.toEqual(sunnyColor);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+            expect(rgba).not.toEqual(originalColor);
+            expect(rgba).not.toEqual(sunnyColor);
+          },
+        );
       });
 
       it("adjusts atmosphere light intensity", async function () {
@@ -4898,31 +5461,35 @@ describe(
 
         // Grab the original color.
         let originalColor;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          originalColor = rgba;
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            originalColor = rgba;
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
 
-          // The result should have a bluish tint from the atmosphere
-          const [r, g, b, a] = rgba;
-          expect(b).toBeGreaterThan(r);
-          expect(b).toBeGreaterThan(g);
-          expect(a).toBe(255);
-        });
+            // The result should have a bluish tint from the atmosphere
+            const [r, g, b, a] = rgba;
+            expect(b).toBeGreaterThan(r);
+            expect(b).toBeGreaterThan(g);
+            expect(a).toBe(255);
+          },
+        );
 
         // Turn down the light intensity
         scene.atmosphere.lightIntensity = 5.0;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-          expect(rgba).not.toEqual(originalColor);
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+            expect(rgba).not.toEqual(originalColor);
 
-          // Check that each component (except alpha) is darker than before
-          const [oldR, oldG, oldB, oldA] = originalColor;
-          const [r, g, b, a] = rgba;
-          expect(r).toBeLessThan(oldR);
-          expect(g).toBeLessThan(oldG);
-          expect(b).toBeLessThan(oldB);
-          expect(a).toBe(oldA);
-        });
+            // Check that each component (except alpha) is darker than before
+            const [oldR, oldG, oldB, oldA] = originalColor;
+            const [r, g, b, a] = rgba;
+            expect(r).toBeLessThan(oldR);
+            expect(g).toBeLessThan(oldG);
+            expect(b).toBeLessThan(oldB);
+            expect(a).toBe(oldA);
+          },
+        );
       });
 
       it("applies a hue shift", async function () {
@@ -4952,54 +5519,62 @@ describe(
 
         // Grab the original color.
         let originalColor;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          originalColor = rgba;
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            originalColor = rgba;
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
 
-          // The result should have a bluish tint from the atmosphere
-          const [r, g, b, a] = rgba;
-          expect(b).toBeGreaterThan(r);
-          expect(b).toBeGreaterThan(g);
-          expect(a).toBe(255);
-        });
+            // The result should have a bluish tint from the atmosphere
+            const [r, g, b, a] = rgba;
+            expect(b).toBeGreaterThan(r);
+            expect(b).toBeGreaterThan(g);
+            expect(a).toBe(255);
+          },
+        );
 
         // Shift the fog color to be reddish
         scene.atmosphere.hueShift = 0.4;
         let redColor;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          redColor = rgba;
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-          expect(redColor).not.toEqual(originalColor);
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            redColor = rgba;
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+            expect(redColor).not.toEqual(originalColor);
 
-          // Check for a reddish tint
-          const [r, g, b, a] = rgba;
-          expect(r).toBeGreaterThan(g);
-          expect(r).toBeGreaterThan(b);
-          expect(a).toBe(255);
-        });
+            // Check for a reddish tint
+            const [r, g, b, a] = rgba;
+            expect(r).toBeGreaterThan(g);
+            expect(r).toBeGreaterThan(b);
+            expect(a).toBe(255);
+          },
+        );
 
         // ...now greenish
         scene.atmosphere.hueShift = 0.7;
         let greenColor;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          greenColor = rgba;
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-          expect(greenColor).not.toEqual(originalColor);
-          expect(greenColor).not.toEqual(redColor);
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            greenColor = rgba;
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+            expect(greenColor).not.toEqual(originalColor);
+            expect(greenColor).not.toEqual(redColor);
 
-          // Check for a greenish tint
-          const [r, g, b, a] = rgba;
-          expect(g).toBeGreaterThan(r);
-          expect(g).toBeGreaterThan(b);
-          expect(a).toBe(255);
-        });
+            // Check for a greenish tint
+            const [r, g, b, a] = rgba;
+            expect(g).toBeGreaterThan(r);
+            expect(g).toBeGreaterThan(b);
+            expect(a).toBe(255);
+          },
+        );
 
         // ...and all the way around the color wheel back to bluish
         scene.atmosphere.hueShift = 1.0;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-          expect(rgba).toEqual(originalColor);
-        });
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+            expect(rgba).toEqual(originalColor);
+          },
+        );
       });
 
       it("applies a brightness shift", async function () {
@@ -5026,31 +5601,35 @@ describe(
         // Grab the original color.
         let originalColor;
         scene.atmosphere.brightnessShift = 1.0;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          originalColor = rgba;
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            originalColor = rgba;
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
 
-          // The result should have a bluish tint from the atmosphere
-          const [r, g, b, a] = rgba;
-          expect(b).toBeGreaterThan(r);
-          expect(b).toBeGreaterThan(g);
-          expect(a).toBe(255);
-        });
+            // The result should have a bluish tint from the atmosphere
+            const [r, g, b, a] = rgba;
+            expect(b).toBeGreaterThan(r);
+            expect(b).toBeGreaterThan(g);
+            expect(a).toBe(255);
+          },
+        );
 
         // Turn down the brightness
         scene.atmosphere.brightnessShift = 0.5;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-          expect(rgba).not.toEqual(originalColor);
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+            expect(rgba).not.toEqual(originalColor);
 
-          // Check that each component (except alpha) is darker than before
-          const [oldR, oldG, oldB, oldA] = originalColor;
-          const [r, g, b, a] = rgba;
-          expect(r).toBeLessThan(oldR);
-          expect(g).toBeLessThan(oldG);
-          expect(b).toBeLessThan(oldB);
-          expect(a).toBe(oldA);
-        });
+            // Check that each component (except alpha) is darker than before
+            const [oldR, oldG, oldB, oldA] = originalColor;
+            const [r, g, b, a] = rgba;
+            expect(r).toBeLessThan(oldR);
+            expect(g).toBeLessThan(oldG);
+            expect(b).toBeLessThan(oldB);
+            expect(a).toBe(oldA);
+          },
+        );
       });
 
       it("applies a saturation shift", async function () {
@@ -5076,30 +5655,34 @@ describe(
 
         // Grab the original color.
         let originalColor;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          originalColor = rgba;
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            originalColor = rgba;
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
 
-          // The result should have a bluish tint from the atmosphere
-          const [r, g, b, a] = rgba;
-          expect(b).toBeGreaterThan(r);
-          expect(b).toBeGreaterThan(g);
-          expect(a).toBe(255);
-        });
+            // The result should have a bluish tint from the atmosphere
+            const [r, g, b, a] = rgba;
+            expect(b).toBeGreaterThan(r);
+            expect(b).toBeGreaterThan(g);
+            expect(a).toBe(255);
+          },
+        );
 
         // Turn down the saturation all the way
         scene.atmosphere.saturationShift = -1.0;
-        expect(renderOptions).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-          expect(rgba).not.toEqual(originalColor);
+        await expectAsync(Promise.resolve(renderOptions)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+            expect(rgba).not.toEqual(originalColor);
 
-          // Check that each component (except alpha) is the same
-          // as grey values have R = G = B
-          const [r, g, b, a] = rgba;
-          expect(g).toBe(r);
-          expect(b).toBe(g);
-          expect(a).toBe(255);
-        });
+            // Check that each component (except alpha) is the same
+            // as grey values have R = G = B
+            const [r, g, b, a] = rgba;
+            expect(g).toBe(r);
+            expect(b).toBe(g);
+            expect(a).toBe(255);
+          },
+        );
       });
     });
 
@@ -5107,7 +5690,7 @@ describe(
       const model = await loadAndZoomToModelAsync(
         {
           url: boxTexturedGltfUrl,
-          enablePick: !scene.frameState.context.webgl2,
+          enablePick: true,
         },
         scene,
       );
@@ -5143,9 +5726,7 @@ describe(
       expect(loader.isDestroyed()).toEqual(false);
       expect(model.isDestroyed()).toEqual(false);
       scene.primitives.remove(model);
-      if (!webglStub) {
-        expect(ShaderProgram.prototype.destroy).toHaveBeenCalled();
-      }
+      expect(ShaderProgram.prototype.destroy).toHaveBeenCalled();
       for (let i = 0; i < resources.length - 1; i++) {
         const resource = resources[i];
         if (defined(resource.isDestroyed)) {

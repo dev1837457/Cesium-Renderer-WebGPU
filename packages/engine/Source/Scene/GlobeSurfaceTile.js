@@ -496,12 +496,14 @@ class GlobeSurfaceTile {
     const indexBuffers = mesh.indices.indexBuffers || {};
     let indexBuffer = indexBuffers[context.id];
     if (!defined(indexBuffer) || indexBuffer.isDestroyed()) {
-      const indices = mesh.indices;
+      const indices =
+        mesh.indices instanceof Uint8Array
+          ? Uint16Array.from(mesh.indices)
+          : mesh.indices;
       indexBuffer = Buffer.createIndexBuffer({
         context: context,
         typedArray: indices,
         usage: BufferUsage.STATIC_DRAW,
-        // @ts-expect-error https://github.com/CesiumGS/cesium/issues/13420
         indexDatatype: IndexDatatype.fromSizeInBytes(indices.BYTES_PER_ELEMENT),
       });
       indexBuffer.vertexArrayDestroyable = false;
@@ -1067,7 +1069,7 @@ function getContextWaterMaskData(context) {
   if (!defined(data)) {
     const allWaterTexture = Texture.create({
       context: context,
-      pixelFormat: PixelFormat.LUMINANCE,
+      pixelFormat: PixelFormat.RED,
       pixelDatatype: PixelDatatype.UNSIGNED_BYTE,
       source: {
         arrayBufferView: new Uint8Array([255]),
@@ -1130,7 +1132,7 @@ function createWaterMaskTextureIfNeeded(context, surfaceTile) {
     const textureSize = Math.sqrt(waterMaskLength);
     texture = Texture.create({
       context: context,
-      pixelFormat: PixelFormat.LUMINANCE,
+      pixelFormat: PixelFormat.RED,
       pixelDatatype: PixelDatatype.UNSIGNED_BYTE,
       source: {
         width: textureSize,

@@ -340,6 +340,7 @@ function createLinesPrimitive(features, toLocal, frameState) {
 
   // Create GPU buffers
   const positionBuffer = Buffer.createVertexBuffer({
+    keepCpuCopy: true,
     typedArray: positionsTypedArray,
     context: frameState.context,
     usage: BufferUsage.STATIC_DRAW,
@@ -347,6 +348,7 @@ function createLinesPrimitive(features, toLocal, frameState) {
   positionBuffer.vertexArrayDestroyable = false;
 
   const featureIdBuffer = Buffer.createVertexBuffer({
+    keepCpuCopy: true,
     typedArray: featureIdsTypedArray,
     context: frameState.context,
     usage: BufferUsage.STATIC_DRAW,
@@ -354,6 +356,7 @@ function createLinesPrimitive(features, toLocal, frameState) {
   featureIdBuffer.vertexArrayDestroyable = false;
 
   const indexBuffer = Buffer.createIndexBuffer({
+    keepCpuCopy: true,
     typedArray: indicesTypedArray,
     context: frameState.context,
     usage: BufferUsage.STATIC_DRAW,
@@ -475,6 +478,7 @@ function createPointsPrimitive(features, toLocal, frameState) {
 
   // Create GPU buffers
   const positionBuffer = Buffer.createVertexBuffer({
+    keepCpuCopy: true,
     typedArray: positionsTypedArray,
     context: frameState.context,
     usage: BufferUsage.STATIC_DRAW,
@@ -482,6 +486,7 @@ function createPointsPrimitive(features, toLocal, frameState) {
   positionBuffer.vertexArrayDestroyable = false;
 
   const featureIdBuffer = Buffer.createVertexBuffer({
+    keepCpuCopy: true,
     typedArray: featureIdsTypedArray,
     context: frameState.context,
     usage: BufferUsage.STATIC_DRAW,

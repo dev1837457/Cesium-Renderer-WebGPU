@@ -2,6 +2,7 @@ import { IndexDatatype, PrimitiveType, defined } from "@cesium/core";
 import Buffer from "../../Renderer/Buffer.js";
 import BufferUsage from "../../Renderer/BufferUsage.js";
 import ModelUtility from "./ModelUtility.js";
+import ModelReader from "./ModelReader.js";
 import ShaderDestination from "../../Renderer/ShaderDestination.js";
 import VertexAttributeSemantic from "../VertexAttributeSemantic.js";
 import WireframeIndexGenerator from "../../Core/WireframeIndexGenerator.js";
@@ -77,23 +78,9 @@ function createWireframeIndexBuffer(primitive, indices, frameState) {
     VertexAttributeSemantic.POSITION,
   );
   const vertexCount = positionAttribute.count;
-  const webgl2 = frameState.context.webgl2;
-
-  let originalIndices;
-  if (defined(indices)) {
-    const indicesBuffer = indices.buffer;
-    const indicesCount = indices.count;
-    if (defined(indicesBuffer) && webgl2) {
-      const useUint8Array = indicesBuffer.sizeInBytes === indicesCount;
-      originalIndices = useUint8Array
-        ? new Uint8Array(indicesCount)
-        : IndexDatatype.createTypedArray(vertexCount, indicesCount);
-
-      indicesBuffer.getBufferData(originalIndices);
-    } else {
-      originalIndices = indices.typedArray;
-    }
-  }
+  const originalIndices = defined(indices)
+    ? ModelReader.readIndicesAsTypedArray(indices)
+    : undefined;
 
   const primitiveType = primitive.primitiveType;
   const wireframeIndices = WireframeIndexGenerator.createWireframeIndices(

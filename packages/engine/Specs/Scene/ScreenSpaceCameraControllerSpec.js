@@ -42,6 +42,7 @@ describe("Scene/ScreenSpaceCameraController", function () {
     this.screenSpaceCameraController = undefined;
     this.cameraUnderground = false;
     this.globeHeight = 0.0;
+    this._picking = { getCameraDepth: () => undefined };
   }
 
   function MockGlobe(ellipsoid) {
@@ -1211,7 +1212,7 @@ describe("Scene/ScreenSpaceCameraController", function () {
     updateController();
 
     scene.pickPositionSupported = true;
-    scene.pickPositionWorldCoordinates = () =>
+    scene._picking.getCameraDepth = () =>
       Cartesian3.fromDegrees(-72.0, 40.0, -10.0);
 
     const position = Cartesian3.clone(camera.position);
@@ -1247,7 +1248,7 @@ describe("Scene/ScreenSpaceCameraController", function () {
     updateController();
 
     scene.pickPositionSupported = true;
-    scene.pickPositionWorldCoordinates = () =>
+    scene._picking.getCameraDepth = () =>
       Cartesian3.fromDegrees(-72.0, 40.0, -10.0);
 
     const position = Cartesian3.clone(camera.position);
@@ -1287,7 +1288,7 @@ describe("Scene/ScreenSpaceCameraController", function () {
     const startPosition = new Cartesian2(0, 0);
     const endPosition = new Cartesian2(0, canvas.clientHeight / 2);
 
-    scene.pickPositionWorldCoordinates = () => undefined;
+    scene._picking.getCameraDepth = () => undefined;
     const positionNoPick = Cartesian3.clone(camera.position);
     moveMouse(MouseButtons.RIGHT, startPosition, endPosition);
     updateController();
@@ -1307,7 +1308,7 @@ describe("Scene/ScreenSpaceCameraController", function () {
     );
     updateController();
 
-    scene.pickPositionWorldCoordinates = () =>
+    scene._picking.getCameraDepth = () =>
       Cartesian3.fromDegrees(-72.0, 40.0, -10.0);
     const positionFarPick = Cartesian3.clone(camera.position);
     moveMouse(MouseButtons.RIGHT, startPosition, endPosition);

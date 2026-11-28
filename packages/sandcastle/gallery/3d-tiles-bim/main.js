@@ -37,12 +37,12 @@ function unselectFeature(feature) {
 }
 
 const handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-handler.setInputAction(function (movement) {
+handler.setInputAction(async function (movement) {
   if (!picking) {
     return;
   }
 
-  const feature = scene.pick(movement.endPosition);
+  const feature = await scene.pick(movement.endPosition);
 
   unselectFeature(selectedFeature);
 

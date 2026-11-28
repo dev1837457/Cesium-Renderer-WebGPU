@@ -126,12 +126,17 @@ if (Cesium.PostProcessStageLibrary.isSilhouetteSupported(viewer.scene)) {
   );
 
   // Silhouette a feature blue on hover.
-  viewer.screenSpaceEventHandler.setInputAction(function onMouseMove(movement) {
+  viewer.screenSpaceEventHandler.setInputAction(async function onMouseMove(
+    movement,
+  ) {
     // If a feature was previously highlighted, undo the highlight
     silhouetteBlue.selected = [];
 
     // Pick a new feature
-    const pickedFeature = viewer.scene.pick(movement.endPosition);
+    const pickedFeature =
+      /** @type {Cesium.Cesium3DTileFeature | undefined} */ (
+        await viewer.scene.pick(movement.endPosition)
+      );
 
     updateNameOverlay(pickedFeature, movement.endPosition);
 
@@ -146,12 +151,17 @@ if (Cesium.PostProcessStageLibrary.isSilhouetteSupported(viewer.scene)) {
   }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 
   // Silhouette a feature on selection and show metadata in the InfoBox.
-  viewer.screenSpaceEventHandler.setInputAction(function onLeftClick(movement) {
+  viewer.screenSpaceEventHandler.setInputAction(async function onLeftClick(
+    movement,
+  ) {
     // If a feature was previously selected, undo the highlight
     silhouetteGreen.selected = [];
 
     // Pick a new feature
-    const pickedFeature = viewer.scene.pick(movement.position);
+    const pickedFeature =
+      /** @type {Cesium.Cesium3DTileFeature | undefined} */ (
+        await viewer.scene.pick(movement.position)
+      );
     if (!Cesium.defined(pickedFeature)) {
       clickHandler(movement);
       return;
@@ -185,14 +195,19 @@ if (Cesium.PostProcessStageLibrary.isSilhouetteSupported(viewer.scene)) {
   };
 
   // Color a feature yellow on hover.
-  viewer.screenSpaceEventHandler.setInputAction(function onMouseMove(movement) {
+  viewer.screenSpaceEventHandler.setInputAction(async function onMouseMove(
+    movement,
+  ) {
     // If a feature was previously highlighted, undo the highlight
     if (Cesium.defined(highlighted.feature)) {
       highlighted.feature.color = highlighted.originalColor;
       highlighted.feature = undefined;
     }
     // Pick a new feature
-    const pickedFeature = viewer.scene.pick(movement.endPosition);
+    const pickedFeature =
+      /** @type {Cesium.Cesium3DTileFeature | undefined} */ (
+        await viewer.scene.pick(movement.endPosition)
+      );
     updateNameOverlay(pickedFeature, movement.endPosition);
 
     if (!Cesium.defined(pickedFeature)) {
@@ -208,14 +223,19 @@ if (Cesium.PostProcessStageLibrary.isSilhouetteSupported(viewer.scene)) {
   }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 
   // Color a feature on selection and show metadata in the InfoBox.
-  viewer.screenSpaceEventHandler.setInputAction(function onLeftClick(movement) {
+  viewer.screenSpaceEventHandler.setInputAction(async function onLeftClick(
+    movement,
+  ) {
     // If a feature was previously selected, undo the highlight
     if (Cesium.defined(selected.feature)) {
       selected.feature.color = selected.originalColor;
       selected.feature = undefined;
     }
     // Pick a new feature
-    const pickedFeature = viewer.scene.pick(movement.position);
+    const pickedFeature =
+      /** @type {Cesium.Cesium3DTileFeature | undefined} */ (
+        await viewer.scene.pick(movement.position)
+      );
     if (!Cesium.defined(pickedFeature)) {
       clickHandler(movement);
       return;

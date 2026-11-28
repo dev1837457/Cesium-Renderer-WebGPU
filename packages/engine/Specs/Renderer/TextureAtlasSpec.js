@@ -5,7 +5,11 @@ import {
   createGuid,
 } from "@cesium/core";
 import { Resource, TextureAtlas } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUPixels,
+} from "../../../../Specs/webgpu.js";
 import pollWhilePromise from "../../../../Specs/pollWhilePromise.js";
 
 describe("Scene/TextureAtlas", function () {
@@ -166,37 +170,43 @@ describe("Scene/TextureAtlas", function () {
   });
 
   describe(
-    "with WebGL context",
+    "with WebGPU context",
     function () {
       let scene;
-      beforeAll(function () {
-        scene = createScene();
+      beforeAll(async function () {
+        scene = await createWebGPUScene();
       });
 
       afterAll(function () {
         scene.destroyForSpecs();
       });
 
-      function createRenderResources(texture, textureCoordinates) {
-        const x = textureCoordinates.x + textureCoordinates.width / 2.0;
-        const y = textureCoordinates.y + textureCoordinates.height / 2.0;
-        const fs =
-          `${
-            "uniform sampler2D u_texture;" +
-            "void main() {" +
-            "  out_FragColor = texture(u_texture, vec2("
-          }${x}, ${y}));` + `}`;
-        const uniformMap = {
-          u_texture: function () {
-            return texture;
-          },
-        };
+      async function expectAtlasColor(texture, coordinates, expected) {
+        const x = coordinates.x + coordinates.width / 2.0;
+        const y = 1.0 - coordinates.y - coordinates.height / 2.0;
+        const context = scene.context;
+        const command = context.createViewportQuadCommand(
+          `
+          @group(0) @binding(0) var atlasTexture: texture_2d<f32>;
+          @group(0) @binding(1) var atlasSampler: sampler;
 
-        return {
-          context: scene.context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-        };
+          @fragment fn main() -> @location(0) vec4f {
+            return textureSampleLevel(atlasTexture, atlasSampler, vec2f(${x}, ${y}), 0.0);
+          }
+          `,
+          {
+            uniformMap: { atlasTexture: () => texture },
+            textureBindings: [{ texture: "atlasTexture", sampler: true }],
+          },
+        );
+        try {
+          const pixels = await readWebGPUPixels(context, () =>
+            command.execute(context),
+          );
+          expectWebGPUPixels(pixels, expected);
+        } finally {
+          command.shaderProgram.destroy();
+        }
       }
 
       it("updates and creates rendering resources", function () {
@@ -456,9 +466,7 @@ describe("Scene/TextureAtlas", function () {
         const texture = atlas.texture;
         const coords = atlas.computeTextureCoordinates(index);
 
-        expect(createRenderResources(texture, coords)).contextToRender([
-          0, 255, 0, 255,
-        ]);
+        await expectAtlasColor(texture, coords, [0, 255, 0, 255]);
       });
 
       it("renders a single image atlas with a border", async function () {
@@ -476,9 +484,7 @@ describe("Scene/TextureAtlas", function () {
         const texture = atlas.texture;
         const coords = atlas.computeTextureCoordinates(index);
 
-        expect(createRenderResources(texture, coords)).contextToRender([
-          0, 255, 0, 255,
-        ]);
+        await expectAtlasColor(texture, coords, [0, 255, 0, 255]);
       });
 
       it("renders a single non-square image atlas with a border", async function () {
@@ -496,9 +502,7 @@ describe("Scene/TextureAtlas", function () {
         const texture = atlas.texture;
         const coords = atlas.computeTextureCoordinates(index);
 
-        expect(createRenderResources(texture, coords)).contextToRender([
-          0, 255, 0, 255,
-        ]);
+        await expectAtlasColor(texture, coords, [0, 255, 0, 255]);
       });
 
       it("add image resizes the initial texture atlas if needed", async function () {
@@ -530,14 +534,10 @@ describe("Scene/TextureAtlas", function () {
         expect(drawAtlas(atlas, [index0, index1])).toBe("01");
 
         let textureCoordinates = atlas.computeTextureCoordinates(index0);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([0, 255, 0, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [0, 255, 0, 255]);
 
         textureCoordinates = atlas.computeTextureCoordinates(index1);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([0, 255, 0, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [0, 255, 0, 255]);
       });
 
       it("add image resizes the texture atlas if needed, copying existing images", async function () {
@@ -577,14 +577,10 @@ describe("Scene/TextureAtlas", function () {
         expect(drawAtlas(atlas, [index0, index1])).toBe("01");
 
         let textureCoordinates = atlas.computeTextureCoordinates(index0);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([0, 255, 0, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [0, 255, 0, 255]);
 
         textureCoordinates = atlas.computeTextureCoordinates(index1);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([0, 255, 0, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [0, 255, 0, 255]);
       });
 
       it("add image resizes the initial texture atlas for images with mixed dimensions", async function () {
@@ -644,24 +640,16 @@ describe("Scene/TextureAtlas", function () {
         );
 
         let textureCoordinates = atlas.computeTextureCoordinates(index0);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([0, 255, 0, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [0, 255, 0, 255]);
 
         textureCoordinates = atlas.computeTextureCoordinates(index1);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([0, 0, 255, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [0, 0, 255, 255]);
 
         textureCoordinates = atlas.computeTextureCoordinates(index2);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([255, 0, 0, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [255, 0, 0, 255]);
 
         textureCoordinates = atlas.computeTextureCoordinates(index3);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([0, 0, 255, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [0, 0, 255, 255]);
       });
 
       it("add image resizes the texture atlas if needed, copying existing images, with mixed dimensions", async function () {
@@ -732,24 +720,16 @@ describe("Scene/TextureAtlas", function () {
         );
 
         let textureCoordinates = atlas.computeTextureCoordinates(index0);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([0, 255, 0, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [0, 255, 0, 255]);
 
         textureCoordinates = atlas.computeTextureCoordinates(index1);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([0, 0, 255, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [0, 0, 255, 255]);
 
         textureCoordinates = atlas.computeTextureCoordinates(index3);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([255, 0, 0, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [255, 0, 0, 255]);
 
         textureCoordinates = atlas.computeTextureCoordinates(index2);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([0, 0, 255, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [0, 0, 255, 255]);
       });
 
       it("add image resizes the initial texture atlas with non-zero borderWidthInPixels", async function () {
@@ -824,24 +804,16 @@ describe("Scene/TextureAtlas", function () {
         );
 
         let textureCoordinates = atlas.computeTextureCoordinates(index0);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([0, 255, 0, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [0, 255, 0, 255]);
 
         textureCoordinates = atlas.computeTextureCoordinates(index1);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([0, 0, 255, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [0, 0, 255, 255]);
 
         textureCoordinates = atlas.computeTextureCoordinates(index2);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([255, 0, 0, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [255, 0, 0, 255]);
 
         textureCoordinates = atlas.computeTextureCoordinates(index3);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([0, 0, 255, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [0, 0, 255, 255]);
       });
 
       it("add image resizes the initial texture atlas with non-zero borderWidthInPixels, copying existing images", async function () {
@@ -948,24 +920,16 @@ describe("Scene/TextureAtlas", function () {
         );
 
         let textureCoordinates = atlas.computeTextureCoordinates(index0);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([0, 255, 0, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [0, 255, 0, 255]);
 
         textureCoordinates = atlas.computeTextureCoordinates(index1);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([0, 0, 255, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [0, 0, 255, 255]);
 
         textureCoordinates = atlas.computeTextureCoordinates(index3);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([255, 0, 0, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [255, 0, 0, 255]);
 
         textureCoordinates = atlas.computeTextureCoordinates(index2);
-        expect(
-          createRenderResources(texture, textureCoordinates),
-        ).contextToRender([0, 0, 255, 255]);
+        await expectAtlasColor(texture, textureCoordinates, [0, 0, 255, 255]);
       });
 
       it("add subregion stores a portion of an existng image in the atlas", async function () {
@@ -1039,24 +1003,16 @@ describe("Scene/TextureAtlas", function () {
         );
 
         let coordinates = atlas.computeTextureCoordinates(index1);
-        expect(
-          createRenderResources(atlas.texture, coordinates),
-        ).contextToRender([255, 0, 0, 255]);
+        await expectAtlasColor(atlas.texture, coordinates, [255, 0, 0, 255]);
 
         coordinates = atlas.computeTextureCoordinates(index2);
-        expect(
-          createRenderResources(atlas.texture, coordinates),
-        ).contextToRender([255, 0, 0, 255]);
+        await expectAtlasColor(atlas.texture, coordinates, [255, 0, 0, 255]);
 
         coordinates = atlas.computeTextureCoordinates(index3);
-        expect(
-          createRenderResources(atlas.texture, coordinates),
-        ).contextToRender([255, 0, 0, 255]);
+        await expectAtlasColor(atlas.texture, coordinates, [255, 0, 0, 255]);
 
         coordinates = atlas.computeTextureCoordinates(index4);
-        expect(
-          createRenderResources(atlas.texture, coordinates),
-        ).contextToRender([255, 0, 0, 255]);
+        await expectAtlasColor(atlas.texture, coordinates, [255, 0, 0, 255]);
       });
 
       it("caches subregions of the same image and equivalent bounds", async function () {
@@ -1193,24 +1149,16 @@ describe("Scene/TextureAtlas", function () {
         );
 
         let coordinates = atlas.computeTextureCoordinates(index2a);
-        expect(
-          createRenderResources(atlas.texture, coordinates),
-        ).contextToRender([255, 0, 0, 255]);
+        await expectAtlasColor(atlas.texture, coordinates, [255, 0, 0, 255]);
 
         coordinates = atlas.computeTextureCoordinates(index2b);
-        expect(
-          createRenderResources(atlas.texture, coordinates),
-        ).contextToRender([255, 0, 0, 255]);
+        await expectAtlasColor(atlas.texture, coordinates, [255, 0, 0, 255]);
 
         coordinates = atlas.computeTextureCoordinates(index5a);
-        expect(
-          createRenderResources(atlas.texture, coordinates),
-        ).contextToRender([0, 0, 255, 255]);
+        await expectAtlasColor(atlas.texture, coordinates, [0, 0, 255, 255]);
 
         coordinates = atlas.computeTextureCoordinates(index5b);
-        expect(
-          createRenderResources(atlas.texture, coordinates),
-        ).contextToRender([0, 0, 255, 255]);
+        await expectAtlasColor(atlas.texture, coordinates, [0, 0, 255, 255]);
       });
 
       it("computeTextureCoordinates works for subregions when texture atlas resizes", async function () {
@@ -1284,14 +1232,10 @@ describe("Scene/TextureAtlas", function () {
         );
 
         let coordinates = atlas.computeTextureCoordinates(index1);
-        expect(
-          createRenderResources(atlas.texture, coordinates),
-        ).contextToRender([0, 255, 0, 255]);
+        await expectAtlasColor(atlas.texture, coordinates, [0, 255, 0, 255]);
 
         coordinates = atlas.computeTextureCoordinates(index2);
-        expect(
-          createRenderResources(atlas.texture, coordinates),
-        ).contextToRender([0, 255, 0, 255]);
+        await expectAtlasColor(atlas.texture, coordinates, [0, 255, 0, 255]);
       });
 
       it("adds custom padding with borderWidthInPixels", async function () {

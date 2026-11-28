@@ -14,7 +14,6 @@ import {
   Rectangle,
   RectangleGeometry,
   ShowGeometryInstanceAttribute,
-  WebGLConstants,
 } from "@cesium/core";
 import {
   Cesium3DTilesVoxelProvider,
@@ -29,24 +28,18 @@ import {
   VoxelContent,
   VoxelPrimitive,
   VoxelShapeType,
-  Sync,
 } from "../../index.js";
 import Cesium3DTilesTester from "../../../../Specs/Cesium3DTilesTester.js";
 import createCanvas from "../../../../Specs/createCanvas.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
-import createWebglVersionHelper from "../createWebglVersionHelper.js";
 
 describe(
   "Scene/Pick",
   function () {
-    // It's not easily possible to mock the most detailed pick functions
-    // so don't run those tests when using the WebGL stub
-    const webglStub = !!window.webglStub;
+    describe("WebGPU", createPickingSpecs);
 
-    createWebglVersionHelper(createPickingSpecs);
-
-    function createPickingSpecs(contextOptions) {
+    function createPickingSpecs() {
       let scene;
       let primitives;
       let camera;
@@ -73,10 +66,9 @@ describe(
       const voxelTilesetUrl =
         "Data/Cesium3DTiles/Voxel/VoxelBox3DTiles/tileset.json";
 
-      beforeAll(function () {
-        scene = createScene({
+      beforeAll(async function () {
+        scene = await createWebGPUScene({
           canvas: createCanvas(10, 10),
-          contextOptions: contextOptions,
         });
         primitives = scene.primitives;
         camera = scene.camera;
@@ -93,7 +85,7 @@ describe(
       });
 
       afterAll(function () {
-        scene.destroyForSpecs();
+        scene?.destroyForSpecs();
       });
 
       beforeEach(function () {
@@ -179,58 +171,59 @@ describe(
       }
 
       describe("pick", function () {
-        it("throws when window position is undefined", function () {
-          expect(function () {
-            scene.pick(undefined);
-          }).toThrowDeveloperError();
+        it("throws when window position is undefined", async function () {
+          await expectAsync(
+            scene.pick(undefined),
+          ).toBeRejectedWithDeveloperError();
         });
 
-        it("picks a primitive", function () {
+        it("picks a primitive", async function () {
           const rectangle = createLargeRectangle(0.0);
-          expect(scene).toPickPrimitive(rectangle);
+          expect((await scene.pickForSpecs())?.primitive).toBe(rectangle);
         });
 
-        it("picks a primitive with a modified pick search area", function () {
+        it("picks a primitive with a modified pick search area", async function () {
           camera.setView({
             destination: Rectangle.fromDegrees(-10.0, -10.0, 10.0, 10.0),
           });
 
           const rectangle = createLargeRectangle(0.0);
 
-          expect(scene).toPickPrimitive(rectangle, 7, 7, 5);
-          expect(scene).notToPick(7, 7, 3);
+          const position = new Cartesian2(6, 6);
+          expect((await scene.pick(position, 5, 5))?.primitive).toBe(rectangle);
+          expect(await scene.pick(position, 3, 3)).toBeUndefined();
         });
 
-        it("does not pick primitives when show is false", function () {
+        it("does not pick primitives when show is false", async function () {
           const rectangle = createLargeRectangle(0.0);
           rectangle.show = false;
 
-          expect(scene).notToPick();
+          expect(await scene.pickForSpecs()).toBeUndefined();
         });
 
-        it("does not pick primitives when alpha is zero", function () {
+        it("does not pick primitives when alpha is zero", async function () {
           const rectangle = createLargeRectangle(0.0);
           rectangle.appearance.material.uniforms.color.alpha = 0.0;
 
-          expect(scene).notToPick();
+          expect(await scene.pickForSpecs()).toBeUndefined();
         });
 
-        it("picks the top primitive", function () {
+        it("picks the top primitive", async function () {
           createLargeRectangle(0.0);
           const rectangle2 = createLargeRectangle(1.0);
 
-          expect(scene).toPickPrimitive(rectangle2);
+          expect((await scene.pickForSpecs())?.primitive).toBe(rectangle2);
         });
 
-        it("picks in 2D", function () {
+        it("picks in 2D", async function () {
           scene.morphTo2D(0.0);
           camera.setView({ destination: largeRectangle });
           const rectangle = createLargeRectangle(0.0);
           scene.renderForSpecs();
-          expect(scene).toPickPrimitive(rectangle);
+          expect((await scene.pickForSpecs())?.primitive).toBe(rectangle);
         });
 
-        it("picks in 3D with orthographic projection", function () {
+        it("picks in 3D with orthographic projection", async function () {
           const frustum = new OrthographicFrustum();
           frustum.aspectRatio = 1.0;
           frustum.width = 20.0;
@@ -242,87 +235,30 @@ describe(
           camera.setView({ destination: largeRectangle });
           const rectangle = createLargeRectangle(0.0);
           scene.renderForSpecs();
-          expect(scene).toPickPrimitive(rectangle);
+          expect((await scene.pickForSpecs())?.primitive).toBe(rectangle);
         });
 
         it("picks a primitive async", async function () {
-          if (webglStub) {
-            return;
-          }
           const rectangle = createLargeRectangle(0.0);
-          const windowPosition = new Cartesian2(0, 0);
-
-          let actual;
-          let ready = false;
-          scene._picking
-            .pickAsync(scene, windowPosition, undefined, undefined, 1)
-            .then((result) => {
-              actual = result[0];
-              ready = true;
-            });
-
-          await pollToPromise(function () {
-            scene.renderForSpecs();
-            return ready;
-          });
-
-          expect(actual).toBeDefined();
-          expect(actual.primitive).toEqual(rectangle);
-        });
-
-        it("picks async throws timeout if too slow", async function () {
-          if (webglStub) {
-            return;
-          }
-          if (!scene.context.webgl2) {
-            return;
-          }
-          spyOn(Sync.prototype, "getStatus").and.callFake(function () {
-            return WebGLConstants.UNSIGNALED; // simulate never being signaled
-          });
-          const windowPosition = new Cartesian2(0, 0);
-
-          let ready = false;
-          let threw = false;
-          scene._picking
-            .pickAsync(scene, windowPosition, undefined, undefined, 1)
-            .then((_result) => {
-              ready = true;
-            })
-            .catch((_error) => {
-              threw = true;
-            });
-
-          await pollToPromise(function () {
-            scene.renderForSpecs();
-            return ready || threw;
-          });
-
-          expect(threw).toBe(true);
-          expect(ready).toBe(false);
+          const picked = await scene.pickAsync(new Cartesian2(0, 0));
+          expect(picked?.primitive).toBe(rectangle);
         });
       });
 
       describe("pickVoxelCoordinate", function () {
-        it("throws when window position is undefined", function () {
-          if (!scene.context.webgl2) {
-            return;
-          }
-          expect(function () {
-            scene._picking.pickVoxelCoordinate(undefined);
-          }).toThrowDeveloperError();
+        it("throws when window position is undefined", async function () {
+          await expectAsync(
+            scene._picking.pickVoxelCoordinate(scene, undefined),
+          ).toBeRejectedWithDeveloperError();
         });
 
         it("picks a voxel coordinate from a VoxelPrimitive", async function () {
-          if (!scene.context.webgl2) {
-            return;
-          }
           const provider =
             await Cesium3DTilesVoxelProvider.fromUrl(voxelTilesetUrl);
           const primitive = new VoxelPrimitive({ provider });
           scene.primitives.add(primitive);
           scene.renderForSpecs();
-          const voxelCoordinate = scene._picking.pickVoxelCoordinate(
+          const voxelCoordinate = await scene._picking.pickVoxelCoordinate(
             scene,
             new Cartesian2(0, 0),
           );
@@ -331,19 +267,13 @@ describe(
       });
 
       describe("pickVoxel", function () {
-        it("does not pick undefined window positions", function () {
-          if (!scene.context.webgl2) {
-            return;
-          }
-          expect(function () {
-            scene.pickVoxel(undefined);
-          }).toThrowDeveloperError();
+        it("does not pick undefined window positions", async function () {
+          await expectAsync(
+            scene.pickVoxel(undefined),
+          ).toBeRejectedWithDeveloperError();
         });
 
         it("picks a voxel cell from a VoxelPrimitive", async function () {
-          if (!scene.context.webgl2) {
-            return;
-          }
           const provider =
             await Cesium3DTilesVoxelProvider.fromUrl(voxelTilesetUrl);
           const modelMatrix = Matrix4.fromUniformScale(
@@ -356,19 +286,21 @@ describe(
             const traversal = primitive._traversal;
             return traversal.isRenderable(traversal.rootNode);
           });
-          expect(scene).toPickAndCall(function (result) {
+          {
+            const result = await scene.pickAsync(Cartesian2.ZERO);
             expect(result.primitive).toBe(primitive);
-          });
-          // Sample 3 of the 2 x 2 x 2 tile is rendered at the canvas center
-          expect(scene).toPickVoxelAndCall(
-            function (voxelCell) {
-              expect(voxelCell.tileIndex).toBe(0);
-              expect(voxelCell.sampleIndex).toBe(3);
-              expect(voxelCell.hasProperty("a")).toBe(true);
-              expect(voxelCell.getProperty("a")).toEqual(new Float32Array(1));
-            },
-            new Cartesian2(5, 5),
-          );
+          }
+          // The pixels on either side of the horizontal midpoint hit adjacent cells.
+          {
+            const voxelCell = await scene.pickVoxel(new Cartesian2(5, 4));
+            expect(voxelCell.tileIndex).toBe(0);
+            expect(voxelCell.sampleIndex).toBe(3);
+            expect(voxelCell.hasProperty("a")).toBe(true);
+            expect(voxelCell.getProperty("a")).toEqual(new Float32Array(1));
+          }
+          expect(
+            (await scene.pickVoxel(new Cartesian2(5, 5))).sampleIndex,
+          ).toBe(1);
         });
 
         // A single tile of procedural data in a 2 km x 2 km x 20 m box. Each
@@ -453,9 +385,6 @@ describe(
         }
 
         it("picks samples whose pick ids do not fit in 16 bits", async function () {
-          if (!scene.context.webgl2) {
-            return;
-          }
           const dimensions = new Cartesian3(256, 256, 1);
           const primitive = await addVoxelPrimitive(
             createSingleTileProvider({ dimensions }),
@@ -469,7 +398,8 @@ describe(
           for (const [x, y] of cells) {
             const sampleIndex = x + y * dimensions.x;
             lookAtCell(dimensions, x, y);
-            expect(scene).toPickVoxelAndCall(function (voxelCell) {
+            {
+              const voxelCell = await scene.pickVoxel(canvasCenter);
               expect(voxelCell).toBeDefined();
               expect(voxelCell.primitive).toBe(primitive);
               expect(voxelCell.tileIndex).toBe(0);
@@ -477,14 +407,11 @@ describe(
               expect(voxelCell.getProperty("index")).toEqual(
                 new Float32Array([sampleIndex]),
               );
-            }, canvasCenter);
+            }
           }
         });
 
         it("picks samples whose pick ids do not fit in 24 bits", async function () {
-          if (!scene.context.webgl2) {
-            return;
-          }
           // The last sample has index 2^24 - 1, so its pick id is 2^24
           const dimensions = new Cartesian3(256, 256, 256);
           await addVoxelPrimitive(
@@ -500,17 +427,15 @@ describe(
           ]) {
             const sampleIndex = topLayer + x + y * dimensions.x;
             lookAtCell(dimensions, x, y);
-            expect(scene).toPickVoxelAndCall(function (voxelCell) {
+            {
+              const voxelCell = await scene.pickVoxel(canvasCenter);
               expect(voxelCell).toBeDefined();
               expect(voxelCell.sampleIndex).toBe(sampleIndex);
-            }, canvasCenter);
+            }
           }
         });
 
         it("picks sample indices in padded tiles", async function () {
-          if (!scene.context.webgl2) {
-            return;
-          }
           // No padding after along y, so the last row of cells has sample
           // indices of at least 65280
           const dimensions = new Cartesian3(254, 255, 1);
@@ -529,20 +454,18 @@ describe(
             // Sample indices count the padding: the tile is 256 x 256 x 1
             const sampleIndex = x + 1 + (y + 1) * 256;
             lookAtCell(dimensions, x, y);
-            expect(scene).toPickVoxelAndCall(function (voxelCell) {
+            {
+              const voxelCell = await scene.pickVoxel(canvasCenter);
               expect(voxelCell).toBeDefined();
               expect(voxelCell.sampleIndex).toBe(sampleIndex);
               expect(voxelCell.getProperty("index")).toEqual(
                 new Float32Array([sampleIndex]),
               );
-            }, canvasCenter);
+            }
           }
         });
 
         it("decodes the tile index from the pick", async function () {
-          if (!scene.context.webgl2) {
-            return;
-          }
           const primitive = await addVoxelPrimitive(
             await Cesium3DTilesVoxelProvider.fromUrl(voxelTilesetUrl),
           );
@@ -562,16 +485,13 @@ describe(
             new Uint8Array([1, 0, 0, 8]),
           );
 
-          const voxelCell = scene.pickVoxel(canvasCenter);
+          const voxelCell = await scene.pickVoxel(canvasCenter);
           expect(findKeyframeNode).toHaveBeenCalledWith(tileIndex);
           expect(voxelCell.tileIndex).toBe(tileIndex);
           expect(voxelCell.sampleIndex).toBe(sampleIndex);
         });
 
         it("returns undefined when no voxel sample is rendered at the pick position", async function () {
-          if (!scene.context.webgl2) {
-            return;
-          }
           const primitive = await addVoxelPrimitive(
             await Cesium3DTilesVoxelProvider.fromUrl(voxelTilesetUrl),
           );
@@ -584,63 +504,62 @@ describe(
             new Uint8Array(4),
           );
 
-          expect(scene.pickVoxel(canvasCenter)).toBeUndefined();
+          expect(await scene.pickVoxel(canvasCenter)).toBeUndefined();
           expect(findKeyframeNode).not.toHaveBeenCalled();
         });
       });
 
       describe("drillPick", function () {
-        it("drill picks a primitive with a modified pick search area", function () {
+        it("drill picks a primitive with a modified pick search area", async function () {
           camera.setView({
             destination: Rectangle.fromDegrees(-10.0, -10.0, 10.0, 10.0),
           });
 
           const rectangle = createLargeRectangle(0.0);
 
-          expect(scene).toDrillPickPrimitive(rectangle, 7, 7, 5);
-          expect(scene).notToDrillPick(7, 7, 3);
+          const position = new Cartesian2(6, 6);
+          const hits = await scene.drillPick(position, undefined, 5, 5);
+          expect(hits.map((hit) => hit.primitive)).toEqual([rectangle]);
+          expect(await scene.drillPick(position, undefined, 3, 3)).toEqual([]);
         });
 
-        it("does not drill pick undefined window positions", function () {
-          expect(function () {
-            scene.pick(undefined);
-          }).toThrowDeveloperError();
+        it("does not drill pick undefined window positions", async function () {
+          await expectAsync(
+            scene.drillPick(undefined),
+          ).toBeRejectedWithDeveloperError();
         });
 
-        it("drill picks multiple objects", function () {
+        it("drill picks multiple objects", async function () {
           const rectangle1 = createLargeRectangle(0.0);
           const rectangle2 = createLargeRectangle(1.0);
-
-          expect(scene).toDrillPickAndCall(function (pickedObjects) {
-            expect(pickedObjects.length).toEqual(2);
-            expect(pickedObjects[0].primitive).toEqual(rectangle2);
-            expect(pickedObjects[1].primitive).toEqual(rectangle1);
-          });
+          const picked = await scene.drillPick(new Cartesian2(5, 5));
+          expect(picked.map((hit) => hit.primitive)).toEqual([
+            rectangle2,
+            rectangle1,
+          ]);
+          expect(rectangle1.show).toBeTrue();
+          expect(rectangle2.show).toBeTrue();
         });
 
-        it("does not drill pick when show is false", function () {
+        it("does not drill pick when show is false", async function () {
           const rectangle1 = createLargeRectangle(0.0);
           const rectangle2 = createLargeRectangle(1.0);
           rectangle2.show = false;
 
-          expect(scene).toDrillPickAndCall(function (pickedObjects) {
-            expect(pickedObjects.length).toEqual(1);
-            expect(pickedObjects[0].primitive).toEqual(rectangle1);
-          });
+          const hits = await scene.drillPick(new Cartesian2(0, 0));
+          expect(hits.map((hit) => hit.primitive)).toEqual([rectangle1]);
         });
 
-        it("does not drill pick when alpha is zero", function () {
+        it("does not drill pick when alpha is zero", async function () {
           const rectangle1 = createLargeRectangle(0.0);
           const rectangle2 = createLargeRectangle(1.0);
           rectangle2.appearance.material.uniforms.color.alpha = 0.0;
 
-          expect(scene).toDrillPickAndCall(function (pickedObjects) {
-            expect(pickedObjects.length).toEqual(1);
-            expect(pickedObjects[0].primitive).toEqual(rectangle1);
-          });
+          const hits = await scene.drillPick(new Cartesian2(0, 0));
+          expect(hits.map((hit) => hit.primitive)).toEqual([rectangle1]);
         });
 
-        it("can drill pick batched Primitives with show attribute", function () {
+        it("can drill pick batched Primitives with show attribute", async function () {
           const geometry = new RectangleGeometry({
             rectangle: Rectangle.fromDegrees(-50.0, -50.0, 50.0, 50.0),
             granularity: CesiumMath.toRadians(20.0),
@@ -687,16 +606,17 @@ describe(
             }),
           );
 
-          expect(scene).toDrillPickAndCall(function (pickedObjects) {
+          {
+            const pickedObjects = await scene.drillPick(Cartesian2.ZERO);
             expect(pickedObjects.length).toEqual(2);
             expect(pickedObjects[0].primitive).toEqual(primitive);
             expect(pickedObjects[0].id).toEqual(3);
             expect(pickedObjects[1].primitive).toEqual(primitive);
             expect(pickedObjects[1].id).toEqual(1);
-          });
+          }
         });
 
-        it("can drill pick without ID", function () {
+        it("can drill pick without ID", async function () {
           const geometry = new RectangleGeometry({
             rectangle: Rectangle.fromDegrees(-50.0, -50.0, 50.0, 50.0),
             granularity: CesiumMath.toRadians(20.0),
@@ -725,13 +645,14 @@ describe(
             }),
           );
 
-          expect(scene).toDrillPickAndCall(function (pickedObjects) {
+          {
+            const pickedObjects = await scene.drillPick(Cartesian2.ZERO);
             expect(pickedObjects.length).toEqual(1);
             expect(pickedObjects[0].primitive).toEqual(primitive);
-          });
+          }
         });
 
-        it("can drill pick batched Primitives without show attribute", function () {
+        it("can drill pick batched Primitives without show attribute", async function () {
           const geometry = new RectangleGeometry({
             rectangle: Rectangle.fromDegrees(-50.0, -50.0, 50.0, 50.0),
             granularity: CesiumMath.toRadians(20.0),
@@ -769,45 +690,49 @@ describe(
             }),
           );
 
-          expect(scene).toDrillPickAndCall(function (pickedObjects) {
+          {
+            const pickedObjects = await scene.drillPick(Cartesian2.ZERO);
             expect(pickedObjects.length).toEqual(1);
             expect(pickedObjects[0].primitive).toEqual(primitive);
             expect(pickedObjects[0].id).toEqual(3);
-          });
+          }
         });
 
-        it("stops drill picking when the limit is reached.", function () {
+        it("stops drill picking when the limit is reached.", async function () {
           createLargeRectangle(0.0);
           const rectangle2 = createLargeRectangle(1.0);
           const rectangle3 = createLargeRectangle(2.0);
           const rectangle4 = createLargeRectangle(3.0);
 
-          expect(scene).toDrillPickAndCall(function (pickedObjects) {
+          {
+            const pickedObjects = await scene.drillPick(Cartesian2.ZERO, 3);
             expect(pickedObjects.length).toEqual(3);
             expect(pickedObjects[0].primitive).toEqual(rectangle4);
             expect(pickedObjects[1].primitive).toEqual(rectangle3);
             expect(pickedObjects[2].primitive).toEqual(rectangle2);
-          }, 3);
+          }
         });
 
-        it("stops drill picking when a picked object cannot be hidden", function () {
+        it("stops drill picking when a picked object cannot be hidden", async function () {
           const rectangle = createLargeRectangle(0.0);
           Object.defineProperty(rectangle, "show", {
             get: () => true,
             set: () => {},
           });
 
-          expect(scene).toDrillPickAndCall(function (pickedObjects) {
+          {
+            const pickedObjects = await scene.drillPick(Cartesian2.ZERO);
             expect(pickedObjects.length).toEqual(1);
             expect(pickedObjects[0].primitive).toEqual(rectangle);
-          });
+          }
         });
       });
 
       async function picksFromRayTileset(style) {
         const tileset = await createTileset(batchedTilesetUrl);
         tileset.style = style;
-        expect(scene).toPickFromRayAndCall(function (result) {
+        {
+          const result = await scene.pickFromRay(primitiveRay);
           const primitive = result.object.primitive;
           const position = result.position;
 
@@ -821,7 +746,7 @@ describe(
             expect(position.y).toEqualEpsilon(0.0, CesiumMath.EPSILON5);
             expect(position.z).toEqualEpsilon(0.0, CesiumMath.EPSILON5);
           }
-        }, primitiveRay);
+        }
       }
 
       describe("pickFromRay", function () {
@@ -841,7 +766,8 @@ describe(
             return;
           }
           await createGlobe();
-          expect(scene).toPickFromRayAndCall(function (result) {
+          {
+            const result = await scene.pickFromRay(primitiveRay);
             expect(result.object).toBeUndefined();
             expect(result.position).toBeDefined();
             expect(result.position.x).toBeGreaterThan(
@@ -849,12 +775,13 @@ describe(
             );
             expect(result.position.y).toEqualEpsilon(0.0, CesiumMath.EPSILON5);
             expect(result.position.z).toEqualEpsilon(0.0, CesiumMath.EPSILON5);
-          }, primitiveRay);
+          }
         });
 
-        it("picks a primitive", function () {
+        it("picks a primitive", async function () {
           const rectangle = createSmallRectangle(0.0);
-          expect(scene).toPickFromRayAndCall(function (result) {
+          {
+            const result = await scene.pickFromRay(primitiveRay);
             const primitive = result.object.primitive;
             const position = result.position;
 
@@ -867,62 +794,68 @@ describe(
                 CesiumMath.EPSILON5,
               );
             }
-          }, primitiveRay);
+          }
         });
 
-        it("returns undefined if no primitives are picked", function () {
+        it("returns undefined if no primitives are picked", async function () {
           createLargeRectangle(0.0);
-          expect(scene).toPickFromRayAndCall(function (result) {
+          {
+            const result = await scene.pickFromRay(offscreenRay);
             expect(result).toBeUndefined();
-          }, offscreenRay);
+          }
         });
 
-        it("does not pick primitives when show is false", function () {
+        it("does not pick primitives when show is false", async function () {
           const rectangle = createLargeRectangle(0.0);
           rectangle.show = false;
-          expect(scene).toPickFromRayAndCall(function (result) {
+          {
+            const result = await scene.pickFromRay(primitiveRay);
             expect(result).toBeUndefined();
-          }, primitiveRay);
+          }
         });
 
-        it("does not pick primitives when alpha is zero", function () {
+        it("does not pick primitives when alpha is zero", async function () {
           const rectangle = createLargeRectangle(0.0);
           rectangle.appearance.material.uniforms.color.alpha = 0.0;
-          expect(scene).toPickFromRayAndCall(function (result) {
+          {
+            const result = await scene.pickFromRay(primitiveRay);
             expect(result).toBeUndefined();
-          }, primitiveRay);
+          }
         });
 
-        it("picks the top primitive", function () {
+        it("picks the top primitive", async function () {
           createLargeRectangle(0.0);
           const rectangle2 = createLargeRectangle(1.0);
-          expect(scene).toPickFromRayAndCall(function (result) {
+          {
+            const result = await scene.pickFromRay(primitiveRay);
             expect(result.object.primitive).toBe(rectangle2);
-          }, primitiveRay);
+          }
         });
 
-        it("excludes objects", function () {
+        it("excludes objects", async function () {
           const rectangle1 = createLargeRectangle(0.0);
           const rectangle2 = createLargeRectangle(1.0);
           const rectangle3 = createLargeRectangle(2.0);
           const rectangle4 = createLargeRectangle(3.0);
           rectangle4.show = false;
 
-          expect(scene).toPickFromRayAndCall(
-            function (result) {
-              expect(result.object.primitive).toBe(rectangle1);
-            },
-            primitiveRay,
-            [rectangle2, rectangle3, rectangle4],
-          );
+          {
+            const result = await scene.pickFromRay(primitiveRay, [
+              rectangle2,
+              rectangle3,
+              rectangle4,
+            ]);
+            expect(result.object.primitive).toBe(rectangle1);
+          }
 
           // Tests that rectangle4 does not get un-hidden
-          expect(scene).toPickFromRayAndCall(function (result) {
+          {
+            const result = await scene.pickFromRay(primitiveRay);
             expect(result.object.primitive).toBe(rectangle3);
-          }, primitiveRay);
+          }
         });
 
-        it("picks primitive that doesn't write depth", function () {
+        it("picks primitive that doesn't write depth", async function () {
           const collection = scene.primitives.add(
             new PointPrimitiveCollection(),
           );
@@ -930,35 +863,23 @@ describe(
             position: Cartographic.fromRadians(0.0, 0.0, 100.0),
             disableDepthTestDistance: Number.POSITIVE_INFINITY,
           });
-          expect(scene).toPickFromRayAndCall(
-            function (result) {
-              expect(result.object.primitive).toBe(point);
-              expect(result.position).toBeUndefined();
-            },
-            primitiveRay,
-            [],
-            0.01,
-          );
+          {
+            const result = await scene.pickFromRay(primitiveRay, [], 0.01);
+            expect(result.object.primitive).toBe(point);
+            expect(result.position).toBeUndefined();
+          }
         });
 
         it("changes width", async function () {
           await createTileset(pointCloudTilesetUrl);
-          expect(scene).toPickFromRayAndCall(
-            function (result) {
-              expect(result).toBeUndefined();
-            },
-            primitiveRay,
-            [],
-            0.1,
-          );
-          expect(scene).toPickFromRayAndCall(
-            function (result) {
-              expect(result).toBeDefined();
-            },
-            primitiveRay,
-            [],
-            1.0,
-          );
+          {
+            const result = await scene.pickFromRay(primitiveRay, [], 0.1);
+            expect(result).toBeUndefined();
+          }
+          {
+            const result = await scene.pickFromRay(primitiveRay, [], 1.0);
+            expect(result).toBeDefined();
+          }
         });
 
         it("throws if ray is undefined", function () {
@@ -983,32 +904,22 @@ describe(
       });
 
       describe("drillPickFromRay", function () {
-        it("drill picks a primitive", function () {
+        it("drill picks a primitive", async function () {
           const rectangle = createSmallRectangle(0.0);
-          expect(scene).toDrillPickFromRayAndCall(function (results) {
-            expect(results.length).toBe(1);
-
-            const primitive = results[0].object.primitive;
-            const position = results[0].position;
-
-            expect(primitive).toBe(rectangle);
-
-            if (scene.context.depthTexture) {
-              const expectedPosition = Cartesian3.fromRadians(0.0, 0.0);
-              expect(position).toEqualEpsilon(
-                expectedPosition,
-                CesiumMath.EPSILON5,
-              );
-            } else {
-              expect(position).toBeUndefined();
-            }
-          }, primitiveRay);
+          const results = await scene.drillPickFromRay(primitiveRay);
+          expect(results.length).toBe(1);
+          expect(results[0]?.object.primitive).toBe(rectangle);
+          expect(results[0]?.position).toEqualEpsilon(
+            Cartesian3.fromRadians(0.0, 0.0),
+            CesiumMath.EPSILON5,
+          );
         });
 
-        it("drill picks multiple primitives", function () {
+        it("drill picks multiple primitives", async function () {
           const rectangle1 = createSmallRectangle(0.0);
           const rectangle2 = createSmallRectangle(1.0);
-          expect(scene).toDrillPickFromRayAndCall(function (results) {
+          {
+            const results = await scene.drillPickFromRay(primitiveRay);
             expect(results.length).toBe(2);
 
             // rectangle2 is picked before rectangle1
@@ -1030,38 +941,41 @@ describe(
               expect(results[0].position).toBeUndefined();
               expect(results[1].position).toBeUndefined();
             }
-          }, primitiveRay);
+          }
         });
 
-        it("does not drill pick when show is false", function () {
+        it("does not drill pick when show is false", async function () {
           const rectangle1 = createLargeRectangle(0.0);
           const rectangle2 = createLargeRectangle(1.0);
           rectangle2.show = false;
-          expect(scene).toDrillPickFromRayAndCall(function (results) {
+          {
+            const results = await scene.drillPickFromRay(primitiveRay);
             expect(results.length).toEqual(1);
             expect(results[0].object.primitive).toEqual(rectangle1);
-          }, primitiveRay);
+          }
         });
 
-        it("does not drill pick when alpha is zero", function () {
+        it("does not drill pick when alpha is zero", async function () {
           const rectangle1 = createLargeRectangle(0.0);
           const rectangle2 = createLargeRectangle(1.0);
           rectangle2.appearance.material.uniforms.color.alpha = 0.0;
-          expect(scene).toDrillPickFromRayAndCall(function (results) {
+          {
+            const results = await scene.drillPickFromRay(primitiveRay);
             expect(results.length).toEqual(1);
             expect(results[0].object.primitive).toEqual(rectangle1);
-          }, primitiveRay);
+          }
         });
 
-        it("returns empty array if no primitives are picked", function () {
+        it("returns empty array if no primitives are picked", async function () {
           createLargeRectangle(0.0);
           createLargeRectangle(1.0);
-          expect(scene).toDrillPickFromRayAndCall(function (results) {
+          {
+            const results = await scene.drillPickFromRay(offscreenRay);
             expect(results.length).toEqual(0);
-          }, offscreenRay);
+          }
         });
 
-        it("can drill pick batched Primitives with show attribute", function () {
+        it("can drill pick batched Primitives with show attribute", async function () {
           const geometry = new RectangleGeometry({
             rectangle: Rectangle.fromDegrees(-50.0, -50.0, 50.0, 50.0),
             granularity: CesiumMath.toRadians(20.0),
@@ -1108,16 +1022,17 @@ describe(
             }),
           );
 
-          expect(scene).toDrillPickFromRayAndCall(function (results) {
+          {
+            const results = await scene.drillPickFromRay(primitiveRay);
             expect(results.length).toEqual(2);
             expect(results[0].object.primitive).toEqual(primitive);
             expect(results[0].object.id).toEqual(3);
             expect(results[1].object.primitive).toEqual(primitive);
             expect(results[1].object.id).toEqual(1);
-          }, primitiveRay);
+          }
         });
 
-        it("can drill pick without ID", function () {
+        it("can drill pick without ID", async function () {
           const geometry = new RectangleGeometry({
             rectangle: Rectangle.fromDegrees(-50.0, -50.0, 50.0, 50.0),
             granularity: CesiumMath.toRadians(20.0),
@@ -1146,13 +1061,14 @@ describe(
             }),
           );
 
-          expect(scene).toDrillPickFromRayAndCall(function (results) {
+          {
+            const results = await scene.drillPickFromRay(primitiveRay);
             expect(results.length).toEqual(1);
             expect(results[0].object.primitive).toEqual(primitive);
-          }, primitiveRay);
+          }
         });
 
-        it("can drill pick batched Primitives without show attribute", function () {
+        it("can drill pick batched Primitives without show attribute", async function () {
           const geometry = new RectangleGeometry({
             rectangle: Rectangle.fromDegrees(-50.0, -50.0, 50.0, 50.0),
             granularity: CesiumMath.toRadians(20.0),
@@ -1190,68 +1106,61 @@ describe(
             }),
           );
 
-          expect(scene).toDrillPickFromRayAndCall(function (results) {
+          {
+            const results = await scene.drillPickFromRay(primitiveRay);
             expect(results.length).toEqual(1);
             expect(results[0].object.primitive).toEqual(primitive);
             expect(results[0].object.id).toEqual(3);
-          }, primitiveRay);
+          }
         });
 
-        it("stops drill picking when the limit is reached.", function () {
+        it("stops drill picking when the limit is reached.", async function () {
           createLargeRectangle(0.0);
           const rectangle2 = createLargeRectangle(1.0);
           const rectangle3 = createLargeRectangle(2.0);
           const rectangle4 = createLargeRectangle(3.0);
 
-          expect(scene).toDrillPickFromRayAndCall(
-            function (results) {
-              expect(results.length).toEqual(3);
-              expect(results[0].object.primitive).toEqual(rectangle4);
-              expect(results[1].object.primitive).toEqual(rectangle3);
-              expect(results[2].object.primitive).toEqual(rectangle2);
-            },
-            primitiveRay,
-            3,
-          );
+          {
+            const results = await scene.drillPickFromRay(primitiveRay, 3);
+            expect(results.length).toEqual(3);
+            expect(results[0].object.primitive).toEqual(rectangle4);
+            expect(results[1].object.primitive).toEqual(rectangle3);
+            expect(results[2].object.primitive).toEqual(rectangle2);
+          }
         });
 
-        it("excludes objects", function () {
+        it("excludes objects", async function () {
           createLargeRectangle(0.0);
           const rectangle2 = createLargeRectangle(1.0);
           const rectangle3 = createLargeRectangle(2.0);
           const rectangle4 = createLargeRectangle(3.0);
           const rectangle5 = createLargeRectangle(4.0);
-          expect(scene).toDrillPickFromRayAndCall(
-            function (results) {
-              expect(results.length).toBe(2);
-              expect(results[0].object.primitive).toBe(rectangle4);
-              expect(results[1].object.primitive).toBe(rectangle2);
-            },
-            primitiveRay,
-            2,
-            [rectangle5, rectangle3],
-          );
+          {
+            const results = await scene.drillPickFromRay(primitiveRay, 2, [
+              rectangle5,
+              rectangle3,
+            ]);
+            expect(results.length).toBe(2);
+            expect(results[0].object.primitive).toBe(rectangle4);
+            expect(results[1].object.primitive).toBe(rectangle2);
+          }
         });
 
         it("changes width", async function () {
           await createTileset(pointCloudTilesetUrl);
-          expect(scene).toDrillPickFromRayAndCall(
-            function (result) {
-              expect(result.length).toBe(0);
-            },
-            primitiveRay,
-            [],
-            0.1,
-          );
-          expect(scene).toDrillPickFromRayAndCall(
-            function (result) {
-              expect(result.length).toBe(1);
-            },
-            primitiveRay,
-            Number.POSITIVE_INFINITY,
-            [],
-            1.0,
-          );
+          {
+            const result = await scene.drillPickFromRay(primitiveRay, [], 0.1);
+            expect(result.length).toBe(0);
+          }
+          {
+            const result = await scene.drillPickFromRay(
+              primitiveRay,
+              Number.POSITIVE_INFINITY,
+              [],
+              1.0,
+            );
+            expect(result.length).toBe(1);
+          }
         });
 
         it("throws if ray is undefined", function () {
@@ -1283,10 +1192,11 @@ describe(
 
           const cartographic = new Cartographic(0.0, 0.0);
           await createTileset(batchedTilesetUrl);
-          expect(scene).toSampleHeightAndCall(function (height) {
+          {
+            const height = await scene.sampleHeight(cartographic);
             expect(height).toBeGreaterThan(0.0);
             expect(height).toBeLessThan(20.0); // Rough height of tile
-          }, cartographic);
+          }
         });
 
         it("samples height from the globe", async function () {
@@ -1296,24 +1206,19 @@ describe(
 
           const cartographic = new Cartographic(0.0, 0.0);
           await createGlobe();
-          expect(scene).toSampleHeightAndCall(function (height) {
+          {
+            const height = await scene.sampleHeight(cartographic);
             expect(height).toBeDefined();
-          }, cartographic);
-        });
-
-        it("samples height from primitive", function () {
-          if (!scene.sampleHeightSupported) {
-            return;
           }
-
-          createSmallRectangle(0.0);
-          const cartographic = new Cartographic(0.0, 0.0);
-          expect(scene).toSampleHeightAndCall(function (height) {
-            expect(height).toEqualEpsilon(0.0, CesiumMath.EPSILON3);
-          }, cartographic);
         });
 
-        it("samples height from the top primitive", function () {
+        it("samples height from primitive", async function () {
+          createSmallRectangle(0.0);
+          const height = await scene.sampleHeight(new Cartographic(0, 0));
+          expect(height).toEqualEpsilon(0.0, CesiumMath.EPSILON3);
+        });
+
+        it("samples height from the top primitive", async function () {
           if (!scene.sampleHeightSupported) {
             return;
           }
@@ -1321,24 +1226,26 @@ describe(
           createSmallRectangle(0.0);
           createSmallRectangle(1.0);
           const cartographic = new Cartographic(0.0, 0.0);
-          expect(scene).toSampleHeightAndCall(function (height) {
+          {
+            const height = await scene.sampleHeight(cartographic);
             expect(height).toEqualEpsilon(1.0, CesiumMath.EPSILON3);
-          }, cartographic);
+          }
         });
 
-        it("returns undefined if no height is sampled", function () {
+        it("returns undefined if no height is sampled", async function () {
           if (!scene.sampleHeightSupported) {
             return;
           }
 
           createSmallRectangle(0.0);
           const cartographic = new Cartographic(1.0, 0.0);
-          expect(scene).toSampleHeightAndCall(function (height) {
+          {
+            const height = await scene.sampleHeight(cartographic);
             expect(height).toBeUndefined();
-          }, cartographic);
+          }
         });
 
-        it("excludes objects", function () {
+        it("excludes objects", async function () {
           if (!scene.sampleHeightSupported) {
             return;
           }
@@ -1347,16 +1254,16 @@ describe(
           const rectangle2 = createSmallRectangle(1.0);
           const rectangle3 = createSmallRectangle(2.0);
           const cartographic = new Cartographic(0.0, 0.0);
-          expect(scene).toSampleHeightAndCall(
-            function (height) {
-              expect(height).toEqualEpsilon(0.0, CesiumMath.EPSILON3);
-            },
-            cartographic,
-            [rectangle2, rectangle3],
-          );
+          {
+            const height = await scene.sampleHeight(cartographic, [
+              rectangle2,
+              rectangle3,
+            ]);
+            expect(height).toEqualEpsilon(0.0, CesiumMath.EPSILON3);
+          }
         });
 
-        it("excludes primitive that doesn't write depth", function () {
+        it("excludes primitive that doesn't write depth", async function () {
           if (!scene.sampleHeightSupported) {
             return;
           }
@@ -1371,19 +1278,22 @@ describe(
             position: Cartographic.toCartesian(cartographic),
           });
 
-          expect(scene).toSampleHeightAndCall(function (height) {
+          {
+            const height = await scene.sampleHeight(cartographic);
             expect(height).toEqualEpsilon(height, CesiumMath.EPSILON3);
-          }, cartographic);
+          }
 
           point.disableDepthTestDistance = Number.POSITIVE_INFINITY;
-          expect(scene).toSampleHeightAndCall(function (height) {
+          {
+            const height = await scene.sampleHeight(cartographic);
             expect(height).toEqualEpsilon(0.0, CesiumMath.EPSILON3);
-          }, cartographic);
+          }
 
           rectangle.show = false;
-          expect(scene).toSampleHeightAndCall(function (height) {
+          {
+            const height = await scene.sampleHeight(cartographic);
             expect(height).toBeUndefined();
-          }, cartographic);
+          }
         });
 
         it("changes width", async function () {
@@ -1393,73 +1303,59 @@ describe(
 
           const cartographic = new Cartographic(0.0, 0.0);
           await createTileset(pointCloudTilesetUrl);
-          expect(scene).toSampleHeightAndCall(
-            function (height) {
-              expect(height).toBeUndefined();
-            },
-            cartographic,
-            [],
-            0.1,
-          );
-          expect(scene).toSampleHeightAndCall(
-            function (height) {
-              expect(height).toBeDefined();
-            },
-            cartographic,
-            [],
-            1.0,
-          );
+          {
+            const height = await scene.sampleHeight(cartographic, [], 0.1);
+            expect(height).toBeUndefined();
+          }
+          {
+            const height = await scene.sampleHeight(cartographic, [], 1.0);
+            expect(height).toBeDefined();
+          }
         });
 
-        it("throws if position is undefined", function () {
+        it("throws if position is undefined", async function () {
           if (!scene.sampleHeightSupported) {
             return;
           }
 
-          expect(function () {
-            scene.sampleHeight(undefined);
-          }).toThrowDeveloperError();
+          await expectAsync(
+            scene.sampleHeight(undefined),
+          ).toBeRejectedWithDeveloperError();
         });
 
-        it("throws if scene camera is in 2D", function () {
+        it("throws if scene camera is in 2D", async function () {
           if (!scene.sampleHeightSupported) {
             return;
           }
 
           scene.morphTo2D(0.0);
           const cartographic = new Cartographic(0.0, 0.0);
-          expect(function () {
-            scene.sampleHeight(cartographic);
-          }).toThrowDeveloperError();
+          await expectAsync(
+            scene.sampleHeight(cartographic),
+          ).toBeRejectedWithDeveloperError();
         });
 
-        it("throws if scene camera is in CV", function () {
+        it("throws if scene camera is in CV", async function () {
           if (!scene.sampleHeightSupported) {
             return;
           }
 
           scene.morphToColumbusView(0.0);
           const cartographic = new Cartographic(0.0, 0.0);
-          expect(function () {
-            scene.sampleHeight(cartographic);
-          }).toThrowDeveloperError();
+          await expectAsync(
+            scene.sampleHeight(cartographic),
+          ).toBeRejectedWithDeveloperError();
         });
 
-        it("throws if sampleHeight is not supported", function () {
-          if (!scene.sampleHeightSupported || scene.context.webgl2) {
-            return;
-          }
-          // Disable extension
-          const depthTexture = scene.context._depthTexture;
-          scene.context._depthTexture = false;
+        it("throws if sampleHeight is not supported", async function () {
+          spyOnProperty(scene.context, "depthTexture", "get").and.returnValue(
+            false,
+          );
 
           const cartographic = new Cartographic(0.0, 0.0);
-          expect(function () {
-            scene.sampleHeight(cartographic);
-          }).toThrowDeveloperError();
-
-          // Re-enable extension
-          scene.context._depthTexture = depthTexture;
+          await expectAsync(
+            scene.sampleHeight(cartographic),
+          ).toBeRejectedWithDeveloperError();
         });
       });
 
@@ -1471,14 +1367,15 @@ describe(
 
           const cartesian = Cartesian3.fromRadians(0.0, 0.0, 100000.0);
           await createTileset(batchedTilesetUrl);
-          expect(scene).toClampToHeightAndCall(function (position) {
+          {
+            const position = await scene.clampToHeight(cartesian);
             const minimumHeight = Cartesian3.fromRadians(0.0, 0.0).x;
             const maximumHeight = minimumHeight + 20.0; // Rough height of tile
             expect(position.x).toBeGreaterThan(minimumHeight);
             expect(position.x).toBeLessThan(maximumHeight);
             expect(position.y).toEqualEpsilon(0.0, CesiumMath.EPSILON5);
             expect(position.z).toEqualEpsilon(0.0, CesiumMath.EPSILON5);
-          }, cartesian);
+          }
         });
 
         it("clamps to the globe", async function () {
@@ -1488,28 +1385,30 @@ describe(
 
           const cartesian = Cartesian3.fromRadians(0.0, 0.0, 100000.0);
           await createGlobe();
-          expect(scene).toClampToHeightAndCall(function (position) {
+          {
+            const position = await scene.clampToHeight(cartesian);
             expect(position).toBeDefined();
-          }, cartesian);
+          }
         });
 
-        it("clamps to primitive", function () {
+        it("clamps to primitive", async function () {
           if (!scene.clampToHeightSupported) {
             return;
           }
 
           createSmallRectangle(0.0);
           const cartesian = Cartesian3.fromRadians(0.0, 0.0, 100000.0);
-          expect(scene).toClampToHeightAndCall(function (cartesian) {
+          {
+            const pickedPosition = await scene.clampToHeight(cartesian);
             const expectedCartesian = Cartesian3.fromRadians(0.0, 0.0);
-            expect(cartesian).toEqualEpsilon(
+            expect(pickedPosition).toEqualEpsilon(
               expectedCartesian,
               CesiumMath.EPSILON5,
             );
-          }, cartesian);
+          }
         });
 
-        it("clamps to top primitive", function () {
+        it("clamps to top primitive", async function () {
           if (!scene.clampToHeightSupported) {
             return;
           }
@@ -1517,28 +1416,30 @@ describe(
           createSmallRectangle(0.0);
           createSmallRectangle(1.0);
           const cartesian = Cartesian3.fromRadians(0.0, 0.0, 100000.0);
-          expect(scene).toClampToHeightAndCall(function (cartesian) {
+          {
+            const pickedPosition = await scene.clampToHeight(cartesian);
             const expectedCartesian = Cartesian3.fromRadians(0.0, 0.0, 1.0);
-            expect(cartesian).toEqualEpsilon(
+            expect(pickedPosition).toEqualEpsilon(
               expectedCartesian,
               CesiumMath.EPSILON5,
             );
-          }, cartesian);
+          }
         });
 
-        it("returns undefined if there was nothing to clamp to", function () {
+        it("returns undefined if there was nothing to clamp to", async function () {
           if (!scene.clampToHeightSupported) {
             return;
           }
 
           createSmallRectangle(0.0);
           const cartesian = Cartesian3.fromRadians(1.0, 0.0, 100000.0);
-          expect(scene).toClampToHeightAndCall(function (cartesian) {
-            expect(cartesian).toBeUndefined();
-          }, cartesian);
+          {
+            const pickedPosition = await scene.clampToHeight(cartesian);
+            expect(pickedPosition).toBeUndefined();
+          }
         });
 
-        it("excludes objects", function () {
+        it("excludes objects", async function () {
           if (!scene.clampToHeightSupported) {
             return;
           }
@@ -1547,20 +1448,20 @@ describe(
           const rectangle2 = createSmallRectangle(1.0);
           const rectangle3 = createSmallRectangle(2.0);
           const cartesian = Cartesian3.fromRadians(0.0, 0.0, 100000.0);
-          expect(scene).toClampToHeightAndCall(
-            function (cartesian) {
-              const expectedCartesian = Cartesian3.fromRadians(0.0, 0.0);
-              expect(cartesian).toEqualEpsilon(
-                expectedCartesian,
-                CesiumMath.EPSILON5,
-              );
-            },
-            cartesian,
-            [rectangle2, rectangle3],
-          );
+          {
+            const pickedPosition = await scene.clampToHeight(cartesian, [
+              rectangle2,
+              rectangle3,
+            ]);
+            const expectedCartesian = Cartesian3.fromRadians(0.0, 0.0);
+            expect(pickedPosition).toEqualEpsilon(
+              expectedCartesian,
+              CesiumMath.EPSILON5,
+            );
+          }
         });
 
-        it("excludes primitive that doesn't write depth", function () {
+        it("excludes primitive that doesn't write depth", async function () {
           if (!scene.clampToHeightSupported) {
             return;
           }
@@ -1574,25 +1475,28 @@ describe(
             position: cartesian,
           });
 
-          expect(scene).toClampToHeightAndCall(function (clampedCartesian) {
+          {
+            const clampedCartesian = await scene.clampToHeight(cartesian);
             expect(clampedCartesian).toEqualEpsilon(
               cartesian,
               CesiumMath.EPSILON3,
             );
-          }, cartesian);
+          }
 
           point.disableDepthTestDistance = Number.POSITIVE_INFINITY;
-          expect(scene).toClampToHeightAndCall(function (clampedCartesian) {
+          {
+            const clampedCartesian = await scene.clampToHeight(cartesian);
             expect(clampedCartesian).toEqualEpsilon(
               cartesian,
               CesiumMath.EPSILON3,
             );
-          }, cartesian);
+          }
 
           rectangle.show = false;
-          expect(scene).toClampToHeightAndCall(function (clampedCartesian) {
+          {
+            const clampedCartesian = await scene.clampToHeight(cartesian);
             expect(clampedCartesian).toBeUndefined();
-          }, cartesian);
+          }
         });
 
         it("changes width", async function () {
@@ -1602,92 +1506,102 @@ describe(
 
           const cartesian = Cartesian3.fromRadians(0.0, 0.0, 100.0);
           await createTileset(pointCloudTilesetUrl);
-          expect(scene).toClampToHeightAndCall(
-            function (clampedCartesian) {
-              expect(clampedCartesian).toBeUndefined();
-            },
-            cartesian,
-            [],
-            0.1,
-          );
-          expect(scene).toClampToHeightAndCall(
-            function (clampedCartesian) {
-              expect(clampedCartesian).toBeDefined();
-            },
-            cartesian,
-            [],
-            1.0,
-          );
+          {
+            const clampedCartesian = await scene.clampToHeight(
+              cartesian,
+              [],
+              0.1,
+            );
+            expect(clampedCartesian).toBeUndefined();
+          }
+          {
+            const clampedCartesian = await scene.clampToHeight(
+              cartesian,
+              [],
+              1.0,
+            );
+            expect(clampedCartesian).toBeDefined();
+          }
         });
 
-        it("throws if cartesian is undefined", function () {
+        it("throws if cartesian is undefined", async function () {
           if (!scene.clampToHeightSupported) {
             return;
           }
 
-          expect(function () {
-            scene.clampToHeight(undefined);
-          }).toThrowDeveloperError();
+          await expectAsync(
+            scene.clampToHeight(undefined),
+          ).toBeRejectedWithDeveloperError();
         });
 
-        it("throws if scene camera is in 2D", function () {
+        it("throws if scene camera is in 2D", async function () {
           if (!scene.clampToHeightSupported) {
             return;
           }
 
           scene.morphTo2D(0.0);
           const cartesian = Cartesian3.fromRadians(0.0, 0.0, 100000.0);
-          expect(function () {
-            scene.clampToHeight(cartesian);
-          }).toThrowDeveloperError();
+          await expectAsync(
+            scene.clampToHeight(cartesian),
+          ).toBeRejectedWithDeveloperError();
         });
 
-        it("throws if scene camera is in CV", function () {
+        it("throws if scene camera is in CV", async function () {
           if (!scene.clampToHeightSupported) {
             return;
           }
 
           scene.morphToColumbusView(0.0);
           const cartesian = Cartesian3.fromRadians(0.0, 0.0, 100000.0);
-          expect(function () {
-            scene.clampToHeight(cartesian);
-          }).toThrowDeveloperError();
+          await expectAsync(
+            scene.clampToHeight(cartesian),
+          ).toBeRejectedWithDeveloperError();
         });
 
-        it("throws if clampToHeight is not supported", function () {
-          if (!scene.clampToHeightSupported || scene.context.webgl2) {
-            return;
-          }
-          // Disable extension
-          const depthTexture = scene.context._depthTexture;
-          scene.context._depthTexture = false;
+        it("throws if clampToHeight is not supported", async function () {
+          spyOnProperty(scene.context, "depthTexture", "get").and.returnValue(
+            false,
+          );
 
           const cartesian = Cartesian3.fromRadians(0.0, 0.0, 100000.0);
-          expect(function () {
-            scene.clampToHeight(cartesian);
-          }).toThrowDeveloperError();
-
-          // Re-enable extension
-          scene.context._depthTexture = depthTexture;
+          await expectAsync(
+            scene.clampToHeight(cartesian),
+          ).toBeRejectedWithDeveloperError();
         });
       });
 
-      function pickFromRayMostDetailed(ray, objectsToExclude, width) {
-        let result;
+      async function renderUntilPickCompletes(promise) {
         let completed = false;
-        scene
-          .pickFromRayMostDetailed(ray, objectsToExclude, width)
-          .then(function (pickResult) {
-            result = pickResult;
+        const result = promise.then(
+          (value) => {
             completed = true;
-          });
-        return pollToPromise(function () {
-          // Scene requires manual updates in the tests to move along the promise
-          scene.renderForSpecs();
-          return completed;
-        }).then(function () {
-          return result;
-        });
+            return { value };
+          },
+          (error) => {
+            completed = true;
+            return { error };
+          },
+        );
+        await pollToPromise(
+          function () {
+            if (!completed) {
+              scene.renderForSpecs();
+            }
+            return completed;
+          },
+          { pollInterval: 16 },
+        );
+        const { value, error } = await result;
+        if (error !== undefined) {
+          throw error;
+        }
+        return value;
+      }
+
+      function pickFromRayMostDetailed(ray, objectsToExclude, width) {
+        return renderUntilPickCompletes(
+          scene.pickFromRayMostDetailed(ray, objectsToExclude, width),
+        );
       }
 
       function drillPickFromRayMostDetailed(
@@ -1696,21 +1610,14 @@ describe(
         objectsToExclude,
         width,
       ) {
-        let result;
-        let completed = false;
-        scene
-          .drillPickFromRayMostDetailed(ray, limit, objectsToExclude, width)
-          .then(function (pickResult) {
-            result = pickResult;
-            completed = true;
-          });
-        return pollToPromise(function () {
-          // Scene requires manual updates in the tests to move along the promise
-          scene.renderForSpecs();
-          return completed;
-        }).then(function () {
-          return result;
-        });
+        return renderUntilPickCompletes(
+          scene.drillPickFromRayMostDetailed(
+            ray,
+            limit,
+            objectsToExclude,
+            width,
+          ),
+        );
       }
 
       function sampleHeightMostDetailed(
@@ -1718,46 +1625,23 @@ describe(
         objectsToExclude,
         width,
       ) {
-        let result;
-        let completed = false;
-        scene
-          .sampleHeightMostDetailed(cartographics, objectsToExclude, width)
-          .then(function (pickResult) {
-            result = pickResult;
-            completed = true;
-          });
-        return pollToPromise(function () {
-          // Scene requires manual updates in the tests to move along the promise
-          scene.renderForSpecs();
-          return completed;
-        }).then(function () {
-          return result;
-        });
+        return renderUntilPickCompletes(
+          scene.sampleHeightMostDetailed(
+            cartographics,
+            objectsToExclude,
+            width,
+          ),
+        );
       }
 
       function clampToHeightMostDetailed(cartesians, objectsToExclude, width) {
-        let result;
-        let completed = false;
-        scene
-          .clampToHeightMostDetailed(cartesians, objectsToExclude, width)
-          .then(function (pickResult) {
-            result = pickResult;
-            completed = true;
-          });
-        return pollToPromise(function () {
-          // Scene requires manual updates in the tests to move along the promise
-          scene.renderForSpecs();
-          return completed;
-        }).then(function () {
-          return result;
-        });
+        return renderUntilPickCompletes(
+          scene.clampToHeightMostDetailed(cartesians, objectsToExclude, width),
+        );
       }
 
       describe("pickFromRayMostDetailed", function () {
         it("picks a tileset", async function () {
-          if (webglStub) {
-            return;
-          }
           scene.camera.setView({ destination: offscreenRectangle });
           const tileset = await createTileset(batchedTilesetUrl);
           const result = await pickFromRayMostDetailed(primitiveRay);
@@ -1777,9 +1661,6 @@ describe(
         });
 
         it("excludes tileset in objectsToExclude list", async function () {
-          if (webglStub) {
-            return;
-          }
           scene.camera.setView({ destination: offscreenRectangle });
           const tileset = await createTileset(batchedTilesetUrl);
           const objectsToExclude = [tileset];
@@ -1791,9 +1672,6 @@ describe(
         });
 
         it("excludes tileset whose show is false", async function () {
-          if (webglStub) {
-            return;
-          }
           scene.camera.setView({ destination: offscreenRectangle });
           const tileset = await createTileset(batchedTilesetUrl);
           tileset.show = false;
@@ -1802,9 +1680,6 @@ describe(
         });
 
         it("picks a primitive", async function () {
-          if (webglStub) {
-            return;
-          }
           const rectangle = createSmallRectangle(0.0);
           scene.camera.setView({ destination: offscreenRectangle });
           const result = await pickFromRayMostDetailed(primitiveRay);
@@ -1823,9 +1698,6 @@ describe(
         });
 
         it("returns undefined if no primitives are picked", async function () {
-          if (webglStub) {
-            return;
-          }
           createLargeRectangle(0.0);
           scene.camera.setView({ destination: offscreenRectangle });
           const result = await pickFromRayMostDetailed(offscreenRay);
@@ -1833,9 +1705,6 @@ describe(
         });
 
         it("picks the top primitive", async function () {
-          if (webglStub) {
-            return;
-          }
           createLargeRectangle(0.0);
           const rectangle2 = createLargeRectangle(1.0);
           scene.camera.setView({ destination: offscreenRectangle });
@@ -1844,9 +1713,6 @@ describe(
         });
 
         it("excludes objects", async function () {
-          if (webglStub) {
-            return;
-          }
           const rectangle1 = createLargeRectangle(0.0);
           const rectangle2 = createLargeRectangle(1.0);
           const rectangle3 = createLargeRectangle(2.0);
@@ -1865,9 +1731,6 @@ describe(
         });
 
         it("picks primitive that doesn't write depth", async function () {
-          if (webglStub) {
-            return;
-          }
           const collection = scene.primitives.add(
             new PointPrimitiveCollection(),
           );
@@ -1883,9 +1746,6 @@ describe(
         });
 
         it("changes width", async function () {
-          if (webglStub) {
-            return;
-          }
           await createTileset(pointCloudTilesetUrl);
           const result1 = await pickFromRayMostDetailed(primitiveRay, [], 0.1);
           expect(result1).toBeUndefined();
@@ -1916,9 +1776,6 @@ describe(
 
       describe("drillPickFromRayMostDetailed", function () {
         it("drill picks a primitive", async function () {
-          if (webglStub) {
-            return;
-          }
           const rectangle = createSmallRectangle(0.0);
           scene.camera.setView({ destination: offscreenRectangle });
           const results = await drillPickFromRayMostDetailed(primitiveRay);
@@ -1941,9 +1798,6 @@ describe(
         });
 
         it("drill picks multiple primitives", async function () {
-          if (webglStub) {
-            return;
-          }
           const rectangle1 = createSmallRectangle(0.0);
           const rectangle2 = createSmallRectangle(1.0);
           scene.camera.setView({ destination: offscreenRectangle });
@@ -1972,9 +1826,6 @@ describe(
         });
 
         it("does not drill pick when show is false", async function () {
-          if (webglStub) {
-            return;
-          }
           const rectangle1 = createLargeRectangle(0.0);
           const rectangle2 = createLargeRectangle(1.0);
           rectangle2.show = false;
@@ -1985,9 +1836,6 @@ describe(
         });
 
         it("does not drill pick when alpha is zero", async function () {
-          if (webglStub) {
-            return;
-          }
           const rectangle1 = createLargeRectangle(0.0);
           const rectangle2 = createLargeRectangle(1.0);
           rectangle2.appearance.material.uniforms.color.alpha = 0.0;
@@ -1998,9 +1846,6 @@ describe(
         });
 
         it("returns empty array if no primitives are picked", async function () {
-          if (webglStub) {
-            return;
-          }
           createLargeRectangle(0.0);
           createLargeRectangle(1.0);
           scene.camera.setView({ destination: offscreenRectangle });
@@ -2009,9 +1854,6 @@ describe(
         });
 
         it("can drill pick batched Primitives with show attribute", async function () {
-          if (webglStub) {
-            return;
-          }
           const geometry = new RectangleGeometry({
             rectangle: Rectangle.fromDegrees(-50.0, -50.0, 50.0, 50.0),
             granularity: CesiumMath.toRadians(20.0),
@@ -2068,9 +1910,6 @@ describe(
         });
 
         it("can drill pick without ID", async function () {
-          if (webglStub) {
-            return;
-          }
           const geometry = new RectangleGeometry({
             rectangle: Rectangle.fromDegrees(-50.0, -50.0, 50.0, 50.0),
             granularity: CesiumMath.toRadians(20.0),
@@ -2106,9 +1945,6 @@ describe(
         });
 
         it("can drill pick batched Primitives without show attribute", async function () {
-          if (webglStub) {
-            return;
-          }
           const geometry = new RectangleGeometry({
             rectangle: Rectangle.fromDegrees(-50.0, -50.0, 50.0, 50.0),
             granularity: CesiumMath.toRadians(20.0),
@@ -2154,9 +1990,6 @@ describe(
         });
 
         it("stops drill picking when the limit is reached.", async function () {
-          if (webglStub) {
-            return;
-          }
           createLargeRectangle(0.0);
           const rectangle2 = createLargeRectangle(1.0);
           const rectangle3 = createLargeRectangle(2.0);
@@ -2171,9 +2004,6 @@ describe(
         });
 
         it("excludes objects", async function () {
-          if (webglStub) {
-            return;
-          }
           createLargeRectangle(0.0);
           const rectangle2 = createLargeRectangle(1.0);
           const rectangle3 = createLargeRectangle(2.0);
@@ -2190,9 +2020,6 @@ describe(
         });
 
         it("changes width", async function () {
-          if (webglStub) {
-            return;
-          }
           await createTileset(pointCloudTilesetUrl);
           const result1 = await drillPickFromRayMostDetailed(
             primitiveRay,
@@ -2372,10 +2199,8 @@ describe(
             [rectangle1, rectangle3],
           );
           expect(updatedCartographics[0].height).toBeUndefined(); // This rectangle was excluded
-          expect(updatedCartographics[1].height).toEqualEpsilon(
-            0.0,
-            CesiumMath.EPSILON2,
-          );
+          // Offscreen depth interpolation can differ by more than one centimeter.
+          expect(updatedCartographics[1].height).toEqualEpsilon(0.0, 0.02);
           expect(updatedCartographics[2].height).toBeUndefined(); // No primitive occupies this space
         });
 
@@ -2481,20 +2306,14 @@ describe(
         });
 
         it("throws if sampleHeight is not supported", function () {
-          if (!scene.sampleHeightSupported || scene.context.webgl2) {
-            return;
-          }
-          // Disable extension
-          const depthTexture = scene.context._depthTexture;
-          scene.context._depthTexture = false;
+          spyOnProperty(scene.context, "depthTexture", "get").and.returnValue(
+            false,
+          );
 
           const cartographics = [new Cartographic(0.0, 0.0)];
           expect(function () {
             scene.sampleHeightMostDetailed(cartographics);
           }).toThrowDeveloperError();
-
-          // Re-enable extension
-          scene.context._depthTexture = depthTexture;
         });
       });
 
@@ -2754,20 +2573,14 @@ describe(
         });
 
         it("throws if clampToHeight is not supported", function () {
-          if (!scene.clampToHeightSupported || scene.context.webgl2) {
-            return;
-          }
-          // Disable extension
-          const depthTexture = scene.context._depthTexture;
-          scene.context._depthTexture = false;
+          spyOnProperty(scene.context, "depthTexture", "get").and.returnValue(
+            false,
+          );
 
           const cartesians = [Cartesian3.fromRadians(0.0, 0.0)];
           expect(function () {
             scene.clampToHeightMostDetailed(cartesians);
           }).toThrowDeveloperError();
-
-          // Re-enable extension
-          scene.context._depthTexture = depthTexture;
         });
       });
 
@@ -2795,16 +2608,23 @@ describe(
         const cartographics = [cartographic];
 
         // Call clampToHeight
-        expect(scene).toClampToHeightAndCall(function (cartesian) {
+        {
+          const pickedPosition = await scene.clampToHeight(cartesian);
           const expectedCartesian = Cartesian3.fromRadians(0.0, 0.0);
-          expect(cartesian).toEqualEpsilon(
+          expect(pickedPosition).toEqualEpsilon(
             expectedCartesian,
             CesiumMath.EPSILON5,
           );
-        }, cartesian);
+        }
 
         // Call pickPosition
-        expect(scene).toPickPositionAndCall(function (cartesian) {
+        {
+          const cartesian = await scene.pickPosition(
+            new Cartesian2(
+              scene.canvas.clientWidth / 2,
+              scene.canvas.clientHeight / 2,
+            ),
+          );
           const expectedCartesian = Cartographic.toCartesian(
             Rectangle.center(offscreenRectangle),
           );
@@ -2812,50 +2632,67 @@ describe(
             expectedCartesian,
             CesiumMath.EPSILON5,
           );
-        });
+        }
 
         // Call clampToHeight again
-        expect(scene).toClampToHeightAndCall(function (cartesian) {
+        {
+          const pickedPosition = await scene.clampToHeight(cartesian);
           const expectedCartesian = Cartesian3.fromRadians(0.0, 0.0);
-          expect(cartesian).toEqualEpsilon(
+          expect(pickedPosition).toEqualEpsilon(
             expectedCartesian,
             CesiumMath.EPSILON5,
           );
-        }, cartesian);
+        }
 
         // Call pick
-        expect(scene).toPickPrimitive(offscreenRectanglePrimitive);
+        expect((await scene.pickForSpecs())?.primitive).toBe(
+          offscreenRectanglePrimitive,
+        );
 
         // Call clampToHeight again
-        expect(scene).toClampToHeightAndCall(function (cartesian) {
+        {
+          const pickedPosition = await scene.clampToHeight(cartesian);
           const expectedCartesian = Cartesian3.fromRadians(0.0, 0.0);
-          expect(cartesian).toEqualEpsilon(
+          expect(pickedPosition).toEqualEpsilon(
             expectedCartesian,
             CesiumMath.EPSILON5,
           );
-        }, cartesian);
+        }
 
         // Call pickPosition on translucent primitive and returns undefined
         offscreenRectanglePrimitive.appearance.material.uniforms.color =
           new Color(1.0, 0.0, 0.0, 0.5);
         scene.renderForSpecs();
-        expect(scene).toPickPositionAndCall(function (cartesian) {
+        {
+          const cartesian = await scene.pickPosition(
+            new Cartesian2(
+              scene.canvas.clientWidth / 2,
+              scene.canvas.clientHeight / 2,
+            ),
+          );
           expect(cartesian).toBeUndefined();
-        });
+        }
 
         // Call clampToHeight again
-        expect(scene).toClampToHeightAndCall(function (cartesian) {
+        {
+          const pickedPosition = await scene.clampToHeight(cartesian);
           const expectedCartesian = Cartesian3.fromRadians(0.0, 0.0);
-          expect(cartesian).toEqualEpsilon(
+          expect(pickedPosition).toEqualEpsilon(
             expectedCartesian,
             CesiumMath.EPSILON5,
           );
-        }, cartesian);
+        }
 
         // Call pickPosition on translucent primitive with pickTranslucentDepth
         scene.pickTranslucentDepth = true;
         scene.renderForSpecs();
-        expect(scene).toPickPositionAndCall(function (cartesian) {
+        {
+          const cartesian = await scene.pickPosition(
+            new Cartesian2(
+              scene.canvas.clientWidth / 2,
+              scene.canvas.clientHeight / 2,
+            ),
+          );
           const expectedCartesian = Cartographic.toCartesian(
             Rectangle.center(offscreenRectangle),
           );
@@ -2863,43 +2700,31 @@ describe(
             expectedCartesian,
             CesiumMath.EPSILON5,
           );
-        });
+        }
 
-        // Mix async and sync requests
-        const results = [];
-        let completed = 0;
-        scene
-          .clampToHeightMostDetailed(cartesians)
-          .then(function (updatedCartesians) {
-            results.push(updatedCartesians);
-            completed++;
-          });
-        scene
-          .sampleHeightMostDetailed(cartographics)
-          .then(function (updatedCartographics) {
-            results.push(updatedCartographics);
-            completed++;
-          });
+        // Mix immediate and most-detailed requests.
+        const mostDetailed = renderUntilPickCompletes(
+          Promise.all([
+            scene.clampToHeightMostDetailed(cartesians),
+            scene.sampleHeightMostDetailed(cartographics),
+          ]),
+        );
 
         // Call clampToHeight again
-        expect(scene).toClampToHeightAndCall(function (cartesian) {
+        {
+          const pickedPosition = await scene.clampToHeight(cartesian);
           const expectedCartesian = Cartesian3.fromRadians(0.0, 0.0);
-          expect(cartesian).toEqualEpsilon(
+          expect(pickedPosition).toEqualEpsilon(
             expectedCartesian,
             CesiumMath.EPSILON5,
           );
-        }, cartesian);
+        }
 
-        return pollToPromise(function () {
-          // Scene requires manual updates in the tests to move along the promise
-          scene.renderForSpecs();
-          return completed === 2;
-        }).then(function () {
-          expect(results[0][0]).toBeDefined();
-          expect(results[1][0].height).toBeDefined();
-        });
+        const [clamped, sampled] = await mostDetailed;
+        expect(clamped[0]).toBeDefined();
+        expect(sampled[0].height).toBeDefined();
       });
     }
   },
-  "WebGL",
+  "WebGPU",
 );

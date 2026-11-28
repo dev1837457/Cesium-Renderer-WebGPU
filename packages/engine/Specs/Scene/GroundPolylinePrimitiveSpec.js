@@ -24,7 +24,8 @@ import {
   Primitive,
 } from "../../index.js";
 import createCanvas from "../../../../Specs/createCanvas.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import { readWebGPUScenePixels } from "../../../../Specs/webgpu.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 
 describe(
@@ -51,9 +52,9 @@ describe(
     const canvasWidth = 4;
     const canvasHeight = 4;
 
-    beforeAll(function () {
+    beforeAll(async function () {
       const canvas = createCanvas(canvasWidth, canvasHeight);
-      scene = createScene({
+      scene = await createWebGPUScene({
         canvas: canvas,
       });
       scene.postProcessStages.fxaa.enabled = false;
@@ -319,7 +320,7 @@ describe(
       expect(groundPolylinePrimitive.ready).toBeTrue();
     });
 
-    it("does not render other than for the color or pick pass", function () {
+    it("does not render other than for the color or pick pass", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -347,13 +348,25 @@ describe(
             color[2] === rgba[i + 2] &&
             color[3] === rgba[i + 3]
           ) {
-            return new Cartesian2(x, canvasHeight - y);
+            return new Cartesian2(x, canvasHeight - 1 - y);
           }
         }
       }
     }
 
-    function verifyGroundPolylinePrimitiveRender(
+    async function renderAndCall(check) {
+      check(await readWebGPUScenePixels(scene));
+    }
+
+    async function pickAndCall(check, coordinate) {
+      check(
+        await (coordinate === undefined
+          ? scene.pickForSpecs()
+          : scene.pick(coordinate)),
+      );
+    }
+
+    async function verifyGroundPolylinePrimitiveRender(
       lookPosition,
       primitive,
       color,
@@ -361,20 +374,20 @@ describe(
       scene.camera.lookAt(lookPosition, Cartesian3.UNIT_Z);
 
       scene.groundPrimitives.add(depthRectanglePrimitive);
-      expect(scene).toRenderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(coordinateOfPixelColor(rgba, depthColor)).toBeDefined();
       });
 
       scene.groundPrimitives.add(primitive);
       let coordinate;
-      expect(scene).toRenderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         coordinate = coordinateOfPixelColor(rgba, color);
         expect(coordinate).toBeDefined();
       });
       return coordinate;
     }
 
-    it("renders in 3D", function () {
+    it("renders in 3D", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -385,14 +398,14 @@ describe(
         appearance: new PolylineColorAppearance(),
       });
 
-      verifyGroundPolylinePrimitiveRender(
+      await verifyGroundPolylinePrimitiveRender(
         lookPosition,
         groundPolylinePrimitive,
         polylineColor,
       );
     });
 
-    it("renders in Columbus view when scene3DOnly is false", function () {
+    it("renders in Columbus view when scene3DOnly is false", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -404,14 +417,14 @@ describe(
       });
 
       scene.morphToColumbusView(0);
-      verifyGroundPolylinePrimitiveRender(
+      await verifyGroundPolylinePrimitiveRender(
         lookPosition,
         groundPolylinePrimitive,
         polylineColor,
       );
     });
 
-    it("renders in 2D when scene3DOnly is false", function () {
+    it("renders in 2D when scene3DOnly is false", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -423,14 +436,14 @@ describe(
       });
 
       scene.morphTo2D(0);
-      verifyGroundPolylinePrimitiveRender(
+      await verifyGroundPolylinePrimitiveRender(
         lookPosition,
         groundPolylinePrimitive,
         polylineColor,
       );
     });
 
-    it("renders during morph when scene3DOnly is false", function () {
+    it("renders during morph when scene3DOnly is false", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -465,14 +478,14 @@ describe(
       // * GroundPolylinePrimitive renders its volume instead of using the
       //   volume as a stencil for sampling the depth texture
       // So just check that the ground polyline primitive rendered.
-      expect(scene).toRenderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(coordinateOfPixelColor(rgba, polylineColor)).toBeDefined();
       });
 
       scene.completeMorph();
     });
 
-    it("renders batched instances", function () {
+    it("renders batched instances", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -515,14 +528,14 @@ describe(
         appearance: new PolylineColorAppearance(),
       });
 
-      verifyGroundPolylinePrimitiveRender(
+      await verifyGroundPolylinePrimitiveRender(
         lookPosition,
         groundPolylinePrimitive,
         [192, 192, 255, 255],
       );
     });
 
-    it("renders bounding volume with debugShowBoundingVolume", function () {
+    it("renders bounding volume with debugShowBoundingVolume", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -537,7 +550,7 @@ describe(
       scene.groundPrimitives.add(groundPolylinePrimitive);
 
       scene.camera.lookAt(lookPosition, Cartesian3.UNIT_Z);
-      expect(scene).toRenderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(rgba[1]).toBeGreaterThanOrEqual(0);
         expect(rgba[1]).toBeGreaterThanOrEqual(0);
         expect(rgba[2]).toBeGreaterThanOrEqual(0);
@@ -545,7 +558,7 @@ describe(
       });
     });
 
-    it("renders shadow volume with debugShowShadowVolume", function () {
+    it("renders shadow volume with debugShowShadowVolume", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -560,7 +573,7 @@ describe(
       scene.groundPrimitives.add(groundPolylinePrimitive);
 
       scene.camera.lookAt(lookPosition, Cartesian3.UNIT_Z);
-      expect(scene).toRenderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(rgba[1]).toBeGreaterThanOrEqual(0);
         expect(rgba[1]).toBeGreaterThanOrEqual(0);
         expect(rgba[2]).toBeGreaterThanOrEqual(0);
@@ -568,7 +581,7 @@ describe(
       });
     });
 
-    it("get per instance attributes", function () {
+    it("get per instance attributes", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -579,7 +592,7 @@ describe(
         appearance: new PolylineColorAppearance(),
       });
 
-      verifyGroundPolylinePrimitiveRender(
+      await verifyGroundPolylinePrimitiveRender(
         lookPosition,
         groundPolylinePrimitive,
         polylineColor,
@@ -591,7 +604,7 @@ describe(
       expect(attributes.color).toBeDefined();
     });
 
-    it("modify color instance attribute", function () {
+    it("modify color instance attribute", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -602,7 +615,7 @@ describe(
         appearance: new PolylineColorAppearance(),
       });
 
-      verifyGroundPolylinePrimitiveRender(
+      await verifyGroundPolylinePrimitiveRender(
         lookPosition,
         groundPolylinePrimitive,
         polylineColor,
@@ -620,14 +633,14 @@ describe(
       expect(attributes.color).toBeDefined();
       attributes.color = newColor;
 
-      verifyGroundPolylinePrimitiveRender(
+      await verifyGroundPolylinePrimitiveRender(
         lookPosition,
         groundPolylinePrimitive,
         newColor,
       );
     });
 
-    it("adds width instance attribute", function () {
+    it("adds width instance attribute", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -638,7 +651,7 @@ describe(
         appearance: new PolylineColorAppearance(),
       });
 
-      verifyGroundPolylinePrimitiveRender(
+      await verifyGroundPolylinePrimitiveRender(
         lookPositionOffset,
         groundPolylinePrimitive,
         polylineColor,
@@ -654,14 +667,14 @@ describe(
       expect(attributes.width).toBeDefined();
       attributes.width = [0];
 
-      verifyGroundPolylinePrimitiveRender(
+      await verifyGroundPolylinePrimitiveRender(
         lookPositionOffset,
         groundPolylinePrimitive,
         depthColor,
       );
     });
 
-    it("modify show instance attribute", function () {
+    it("modify show instance attribute", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -675,7 +688,7 @@ describe(
         appearance: new PolylineColorAppearance(),
       });
 
-      verifyGroundPolylinePrimitiveRender(
+      await verifyGroundPolylinePrimitiveRender(
         lookPosition,
         groundPolylinePrimitive,
         polylineColor,
@@ -691,14 +704,14 @@ describe(
       expect(attributes.show).toBeDefined();
       attributes.show = [0];
 
-      verifyGroundPolylinePrimitiveRender(
+      await verifyGroundPolylinePrimitiveRender(
         lookPosition,
         groundPolylinePrimitive,
         depthColor,
       );
     });
 
-    xit("renders with distance display condition per instance attribute", function () {
+    xit("renders with distance display condition per instance attribute", async function () {
       if (!context.floatingPointTexture) {
         return;
       }
@@ -747,7 +760,7 @@ describe(
         center,
         new HeadingPitchRange(0.0, -CesiumMath.PI_OVER_TWO, radius),
       );
-      expect(scene).toRenderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(coordinateOfPixelColor(rgba, depthColor)).toBeDefined();
       });
 
@@ -759,7 +772,7 @@ describe(
           radius + near + 1.0,
         ),
       );
-      expect(scene).toRenderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(coordinateOfPixelColor(rgba, depthColor)).toBeUndefined();
       });
 
@@ -767,12 +780,12 @@ describe(
         center,
         new HeadingPitchRange(0.0, -CesiumMath.PI_OVER_TWO, radius + far + 1.0),
       );
-      expect(scene).toRenderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         expect(coordinateOfPixelColor(rgba, depthColor)).toBeDefined();
       });
     });
 
-    it("getGeometryInstanceAttributes returns same object each time", function () {
+    it("getGeometryInstanceAttributes returns same object each time", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -786,7 +799,7 @@ describe(
         appearance: new PolylineColorAppearance(),
       });
 
-      verifyGroundPolylinePrimitiveRender(
+      await verifyGroundPolylinePrimitiveRender(
         lookPosition,
         groundPolylinePrimitive,
         polylineColor,
@@ -801,7 +814,7 @@ describe(
       expect(attributes).toBe(attributes2);
     });
 
-    it("picking in 3D", function () {
+    it("picking in 3D", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -812,18 +825,18 @@ describe(
         appearance: new PolylineColorAppearance(),
       });
 
-      const polylineColorCoordinate = verifyGroundPolylinePrimitiveRender(
+      const polylineColorCoordinate = await verifyGroundPolylinePrimitiveRender(
         lookPosition,
         groundPolylinePrimitive,
         polylineColor,
       );
 
-      expect(scene).toPickAndCall(function (result) {
+      await pickAndCall(function (result) {
         expect(result.id).toEqual("polyline on terrain");
       }, polylineColorCoordinate);
     });
 
-    it("picking in 2D", function () {
+    it("picking in 2D", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -835,18 +848,18 @@ describe(
       });
 
       scene.morphTo2D(0);
-      const polylineColorCoordinate = verifyGroundPolylinePrimitiveRender(
+      const polylineColorCoordinate = await verifyGroundPolylinePrimitiveRender(
         lookPosition,
         groundPolylinePrimitive,
         polylineColor,
       );
 
-      expect(scene).toPickAndCall(function (result) {
+      await pickAndCall(function (result) {
         expect(result.id).toEqual("polyline on terrain");
       }, polylineColorCoordinate);
     });
 
-    it("picking in Columbus View", function () {
+    it("picking in Columbus View", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -858,19 +871,19 @@ describe(
       });
 
       scene.morphToColumbusView(0);
-      const polylineColorCoordinate = verifyGroundPolylinePrimitiveRender(
+      const polylineColorCoordinate = await verifyGroundPolylinePrimitiveRender(
         lookPosition,
         groundPolylinePrimitive,
         polylineColor,
       );
 
       scene.camera.lookAt(lookPosition, Cartesian3.UNIT_Z);
-      expect(scene).toPickAndCall(function (result) {
+      await pickAndCall(function (result) {
         expect(result.id).toEqual("polyline on terrain");
       }, polylineColorCoordinate);
     });
 
-    it("picking in Morph", function () {
+    it("picking in Morph", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -907,19 +920,18 @@ describe(
       scene.groundPrimitives.add(groundPolylinePrimitive);
 
       let polylineColorCoordinate;
-      expect(scene).toRenderAndCall(function (rgba) {
+      await renderAndCall(function (rgba) {
         polylineColorCoordinate = coordinateOfPixelColor(rgba, polylineColor);
       });
 
-      scene.renderForSpecs();
-      expect(scene).toPickAndCall(function (result) {
+      await pickAndCall(function (result) {
         expect(result.id).toEqual("big polyline on terrain");
       }, polylineColorCoordinate);
 
       scene.completeMorph();
     });
 
-    it("does not pick when allowPicking is false", function () {
+    it("does not pick when allowPicking is false", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -931,13 +943,13 @@ describe(
         appearance: new PolylineColorAppearance(),
       });
 
-      verifyGroundPolylinePrimitiveRender(
+      await verifyGroundPolylinePrimitiveRender(
         lookPosition,
         groundPolylinePrimitive,
         polylineColor,
       );
 
-      expect(scene).toPickAndCall(function (result) {
+      await pickAndCall(function (result) {
         expect(result.id).toEqual("depth rectangle");
       });
     });
@@ -956,16 +968,13 @@ describe(
         asynchronous: false,
       });
 
+      scene.groundPrimitives.add(groundPolylinePrimitive);
       expect(function () {
-        verifyGroundPolylinePrimitiveRender(
-          lookPosition,
-          groundPolylinePrimitive,
-          polylineColor,
-        );
+        scene.renderForSpecs();
       }).toThrowDeveloperError();
     });
 
-    it("setting per instance attribute throws when value is undefined", function () {
+    it("setting per instance attribute throws when value is undefined", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -976,7 +985,7 @@ describe(
         appearance: new PolylineColorAppearance(),
       });
 
-      verifyGroundPolylinePrimitiveRender(
+      await verifyGroundPolylinePrimitiveRender(
         lookPosition,
         groundPolylinePrimitive,
         polylineColor,
@@ -1019,7 +1028,7 @@ describe(
       });
     });
 
-    it("getGeometryInstanceAttributes throws without id", function () {
+    it("getGeometryInstanceAttributes throws without id", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -1030,7 +1039,7 @@ describe(
         appearance: new PolylineColorAppearance(),
       });
 
-      verifyGroundPolylinePrimitiveRender(
+      await verifyGroundPolylinePrimitiveRender(
         lookPosition,
         groundPolylinePrimitive,
         polylineColor,
@@ -1064,7 +1073,7 @@ describe(
       expect(groundPolylinePrimitive.isDestroyed()).toEqual(true);
     });
 
-    it("renders when using asynchronous pipeline", function () {
+    it("renders when using asynchronous pipeline", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
@@ -1080,13 +1089,13 @@ describe(
       return pollToPromise(function () {
         scene.renderForSpecs();
         return groundPolylinePrimitive.ready;
-      }).then(function () {
+      }).then(async function () {
         // verifyGroundPolylinePrimitiveRender adds the primitive, so remove it to avoid being added twice.
         scene.groundPrimitives.destroyPrimitives = false;
         scene.groundPrimitives.removeAll();
         scene.groundPrimitives.destroyPrimitives = true;
 
-        verifyGroundPolylinePrimitiveRender(
+        await verifyGroundPolylinePrimitiveRender(
           lookPosition,
           groundPolylinePrimitive,
           polylineColor,

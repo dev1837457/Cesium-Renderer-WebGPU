@@ -1,5 +1,6 @@
 import {
   BoxGeometry,
+  Cartesian2,
   Cartesian3,
   Color,
   ColorGeometryInstanceAttribute,
@@ -23,7 +24,11 @@ import {
   Primitive,
   StencilConstants,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUScenePixels,
+} from "../../../../Specs/webgpu.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 
 describe(
@@ -108,8 +113,8 @@ describe(
       return destroyObject(this);
     };
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
       scene.postProcessStages.fxaa.enabled = false;
 
       ellipsoid = Ellipsoid.WGS84;
@@ -304,7 +309,7 @@ describe(
       });
     });
 
-    it("does not render other than for the color or pick pass", function () {
+    it("does not render other than for the color or pick pass", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -322,56 +327,57 @@ describe(
       expect(frameState.commandList.length).toEqual(0);
     });
 
-    function expectRender(color) {
-      expect(scene).toRender(color);
+    async function expectRender(color) {
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), color);
     }
 
-    function expectRenderBlank() {
-      expect(scene).toRenderAndCall(function (rgba) {
+    async function expectRenderBlank() {
+      {
+        const rgba = Array.from(await readWebGPUScenePixels(scene));
         expect(rgba).not.toEqual([0, 0, 0, 255]);
         expect(rgba[0]).toEqual(0);
-      });
+      }
     }
 
-    function verifyClassificationPrimitiveRender(primitive, color) {
+    async function verifyClassificationPrimitiveRender(primitive, color) {
       scene.camera.setView({ destination: rectangle });
 
       scene.primitives.add(globePrimitive);
       scene.primitives.add(tilesetPrimitive);
 
-      expectRenderBlank();
+      await expectRenderBlank();
 
       scene.primitives.add(primitive);
 
       primitive.classificationType = ClassificationType.BOTH;
       globePrimitive.show = false;
       tilesetPrimitive.show = true;
-      expectRender(color);
+      await expectRender(color);
       globePrimitive.show = true;
       tilesetPrimitive.show = false;
-      expectRender(color);
+      await expectRender(color);
 
       primitive.classificationType = ClassificationType.CESIUM_3D_TILE;
       globePrimitive.show = false;
       tilesetPrimitive.show = true;
-      expectRender(color);
+      await expectRender(color);
       globePrimitive.show = true;
       tilesetPrimitive.show = false;
-      expectRenderBlank();
+      await expectRenderBlank();
 
       primitive.classificationType = ClassificationType.TERRAIN;
       globePrimitive.show = false;
       tilesetPrimitive.show = true;
-      expectRenderBlank();
+      await expectRenderBlank();
       globePrimitive.show = true;
       tilesetPrimitive.show = false;
-      expectRender(color);
+      await expectRender(color);
 
       globePrimitive.show = true;
       tilesetPrimitive.show = true;
     }
 
-    it("renders in 3D", function () {
+    it("renders in 3D", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -381,12 +387,12 @@ describe(
         asynchronous: false,
       });
 
-      verifyClassificationPrimitiveRender(primitive, boxColor);
+      await verifyClassificationPrimitiveRender(primitive, boxColor);
     });
 
     // Rendering in 2D/CV is broken:
     // https://github.com/CesiumGS/cesium/issues/6308
-    xit("renders in Columbus view when scene3DOnly is false", function () {
+    xit("renders in Columbus view when scene3DOnly is false", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -397,10 +403,10 @@ describe(
       });
 
       scene.morphToColumbusView(0);
-      verifyClassificationPrimitiveRender(primitive, boxColor);
+      await verifyClassificationPrimitiveRender(primitive, boxColor);
     });
 
-    xit("renders in 2D when scene3DOnly is false", function () {
+    xit("renders in 2D when scene3DOnly is false", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -411,10 +417,10 @@ describe(
       });
 
       scene.morphTo2D(0);
-      verifyClassificationPrimitiveRender(primitive, boxColor);
+      await verifyClassificationPrimitiveRender(primitive, boxColor);
     });
 
-    it("renders batched instances", function () {
+    it("renders batched instances", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -471,10 +477,13 @@ describe(
         geometryInstances: [boxInstance1, boxInstance2],
         asynchronous: false,
       });
-      verifyClassificationPrimitiveRender(primitive, boxColorAttribute.value);
+      await verifyClassificationPrimitiveRender(
+        primitive,
+        boxColorAttribute.value,
+      );
     });
 
-    it("renders with invert classification and an opaque color", function () {
+    it("renders with invert classification and an opaque color", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -505,18 +514,18 @@ describe(
       invertedColor[3] = 255;
 
       scene.primitives.add(tilesetPrimitive);
-      expect(scene).toRender(invertedColor);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), invertedColor);
 
       scene.primitives.add(primitive);
-      expect(scene).toRender(boxColor);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), boxColor);
 
       primitive.getGeometryInstanceAttributes("box").show = [0];
-      expect(scene).toRender(depthColor);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), depthColor);
 
       scene.invertClassification = false;
     });
 
-    it("renders with invert classification and a translucent color", function () {
+    it("renders with invert classification and a translucent color", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -556,18 +565,18 @@ describe(
       invertedColor[3] = 255;
 
       scene.primitives.add(tilesetPrimitive);
-      expect(scene).toRender(invertedColor);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), invertedColor);
 
       scene.primitives.add(primitive);
-      expect(scene).toRender(boxColor);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), boxColor);
 
       primitive.getGeometryInstanceAttributes("box").show = [0];
-      expect(scene).toRender(depthColor);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), depthColor);
 
       scene.invertClassification = false;
     });
 
-    it("renders bounding volume with debugShowBoundingVolume", function () {
+    it("renders bounding volume with debugShowBoundingVolume", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -580,15 +589,16 @@ describe(
 
       scene.primitives.add(primitive);
       scene.camera.setView({ destination: rectangle });
-      expect(scene).toRenderAndCall(function (rgba) {
+      {
+        const rgba = Array.from(await readWebGPUScenePixels(scene));
         expect(rgba[1]).toBeGreaterThanOrEqual(0);
         expect(rgba[1]).toBeGreaterThanOrEqual(0);
         expect(rgba[2]).toBeGreaterThanOrEqual(0);
         expect(rgba[3]).toEqual(255);
-      });
+      }
     });
 
-    it("renders shadow volume with debugShowShadowVolume", function () {
+    it("renders shadow volume with debugShowShadowVolume", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -601,15 +611,16 @@ describe(
 
       scene.primitives.add(primitive);
       scene.camera.setView({ destination: rectangle });
-      expect(scene).toRenderAndCall(function (rgba) {
+      {
+        const rgba = Array.from(await readWebGPUScenePixels(scene));
         expect(rgba[1]).toBeGreaterThanOrEqual(0);
         expect(rgba[1]).toBeGreaterThanOrEqual(0);
         expect(rgba[2]).toBeGreaterThanOrEqual(0);
         expect(rgba[3]).toEqual(255);
-      });
+      }
     });
 
-    it("get per instance attributes", function () {
+    it("get per instance attributes", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -619,13 +630,13 @@ describe(
         asynchronous: false,
       });
 
-      verifyClassificationPrimitiveRender(primitive, boxColor);
+      await verifyClassificationPrimitiveRender(primitive, boxColor);
 
       const attributes = primitive.getGeometryInstanceAttributes("box");
       expect(attributes.color).toBeDefined();
     });
 
-    it("modify color instance attribute", function () {
+    it("modify color instance attribute", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -635,7 +646,7 @@ describe(
         asynchronous: false,
       });
 
-      verifyClassificationPrimitiveRender(primitive, boxColor);
+      await verifyClassificationPrimitiveRender(primitive, boxColor);
 
       scene.primitives.destroyPrimitives = false;
       scene.primitives.removeAll();
@@ -650,10 +661,10 @@ describe(
       expect(attributes.color).toBeDefined();
       attributes.color = newColor;
 
-      verifyClassificationPrimitiveRender(primitive, newColor);
+      await verifyClassificationPrimitiveRender(primitive, newColor);
     });
 
-    it("modify show instance attribute", function () {
+    it("modify show instance attribute", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -665,7 +676,7 @@ describe(
         asynchronous: false,
       });
 
-      verifyClassificationPrimitiveRender(primitive, boxColor);
+      await verifyClassificationPrimitiveRender(primitive, boxColor);
 
       scene.primitives.destroyPrimitives = false;
       scene.primitives.removeAll();
@@ -679,10 +690,10 @@ describe(
       expect(attributes.show).toBeDefined();
       attributes.show = [0];
 
-      verifyClassificationPrimitiveRender(primitive, depthColor);
+      await verifyClassificationPrimitiveRender(primitive, depthColor);
     });
 
-    it("get bounding sphere from per instance attribute", function () {
+    it("get bounding sphere from per instance attribute", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -692,13 +703,13 @@ describe(
         asynchronous: false,
       });
 
-      verifyClassificationPrimitiveRender(primitive, boxColor);
+      await verifyClassificationPrimitiveRender(primitive, boxColor);
 
       const attributes = primitive.getGeometryInstanceAttributes("box");
       expect(attributes.boundingSphere).toBeDefined();
     });
 
-    it("getGeometryInstanceAttributes returns same object each time", function () {
+    it("getGeometryInstanceAttributes returns same object each time", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -708,14 +719,14 @@ describe(
         asynchronous: false,
       });
 
-      verifyClassificationPrimitiveRender(primitive, boxColor);
+      await verifyClassificationPrimitiveRender(primitive, boxColor);
 
       const attributes = primitive.getGeometryInstanceAttributes("box");
       const attributes2 = primitive.getGeometryInstanceAttributes("box");
       expect(attributes).toBe(attributes2);
     });
 
-    it("picking", function () {
+    it("picking", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -725,14 +736,15 @@ describe(
         asynchronous: false,
       });
 
-      verifyClassificationPrimitiveRender(primitive, boxColor);
+      await verifyClassificationPrimitiveRender(primitive, boxColor);
 
-      expect(scene).toPickAndCall(function (result) {
+      {
+        const result = await scene.pickAsync(Cartesian2.ZERO);
         expect(result.id).toEqual("box");
-      });
+      }
     });
 
-    it("drill picking", function () {
+    it("drill picking", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -742,17 +754,18 @@ describe(
         asynchronous: false,
       });
 
-      verifyClassificationPrimitiveRender(primitive, boxColor);
+      await verifyClassificationPrimitiveRender(primitive, boxColor);
 
-      expect(scene).toDrillPickAndCall(function (pickedObjects) {
+      {
+        const pickedObjects = await scene.drillPick(Cartesian2.ZERO);
         expect(pickedObjects.length).toEqual(3);
         expect(pickedObjects[0].primitive).toEqual(primitive);
         expect(pickedObjects[1].primitive).toEqual(globePrimitive._primitive);
         expect(pickedObjects[2].primitive).toEqual(tilesetPrimitive._primitive);
-      });
+      }
     });
 
-    it("does not pick when allowPicking is false", function () {
+    it("does not pick when allowPicking is false", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -763,9 +776,10 @@ describe(
         asynchronous: false,
       });
 
-      verifyClassificationPrimitiveRender(primitive, boxColor);
+      await verifyClassificationPrimitiveRender(primitive, boxColor);
 
-      expect(scene).notToPick();
+      const picked = await scene.pickAsync(Cartesian2.ZERO);
+      expect(picked?.primitive).toBe(globePrimitive._primitive);
     });
 
     it("internally invalid asynchronous geometry resolves promise and sets ready", async function () {
@@ -846,9 +860,6 @@ describe(
 
       const dimensions = new Cartesian3(500000.0, 1000000.0, 1000000.0);
 
-      const boxColorAttribute = ColorGeometryInstanceAttribute.fromColor(
-        new Color(0.0, 1.0, 1.0, 1.0),
-      );
       const boxInstance1 = new GeometryInstance({
         geometry: BoxGeometry.fromDimensions({
           dimensions: dimensions,
@@ -884,8 +895,9 @@ describe(
         asynchronous: false,
       });
 
+      scene.frameState.passes.render = true;
       expect(function () {
-        verifyClassificationPrimitiveRender(primitive, boxColorAttribute.value);
+        primitive.update(scene.frameState);
       }).toThrowDeveloperError();
     });
 
@@ -913,9 +925,6 @@ describe(
 
       const dimensions = new Cartesian3(500000.0, 1000000.0, 1000000.0);
 
-      const boxColorAttribute = ColorGeometryInstanceAttribute.fromColor(
-        new Color(0.0, 1.0, 1.0, 1.0),
-      );
       const boxInstance1 = new GeometryInstance({
         geometry: BoxGeometry.fromDimensions({
           dimensions: dimensions,
@@ -946,8 +955,9 @@ describe(
         asynchronous: false,
       });
 
+      scene.frameState.passes.render = true;
       expect(function () {
-        verifyClassificationPrimitiveRender(primitive, boxColorAttribute.value);
+        primitive.update(scene.frameState);
       }).toThrowDeveloperError();
     });
 
@@ -989,12 +999,9 @@ describe(
         appearance: new PerInstanceColorAppearance(),
       });
 
-      const boxColorAttribute = ColorGeometryInstanceAttribute.fromColor(
-        new Color(0.0, 1.0, 1.0, 1.0),
-      );
-
+      scene.frameState.passes.render = true;
       expect(function () {
-        verifyClassificationPrimitiveRender(primitive, boxColorAttribute.value);
+        primitive.update(scene.frameState);
       }).toThrowDeveloperError();
     });
 
@@ -1009,12 +1016,13 @@ describe(
         appearance: new MaterialAppearance(),
       });
 
+      scene.frameState.passes.render = true;
       expect(function () {
-        verifyClassificationPrimitiveRender(primitive, [255, 255, 255, 255]);
+        primitive.update(scene.frameState);
       }).toThrowDeveloperError();
     });
 
-    it("update throws when an incompatible Appearance is set", function () {
+    it("update throws when an incompatible Appearance is set", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -1027,23 +1035,28 @@ describe(
 
       scene.camera.setView({ destination: rectangle });
       scene.primitives.add(globePrimitive);
-      expect(scene).toRenderAndCall(function (rgba) {
+      {
+        const rgba = Array.from(await readWebGPUScenePixels(scene));
         expect(rgba).not.toEqual([0, 0, 0, 255]);
         expect(rgba[0]).toEqual(0);
-      });
+      }
 
       scene.primitives.add(primitive);
-      expect(scene).toRender([255, 255, 0, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 255, 0, 255],
+      );
 
       // become incompatible
       primitive.appearance = new MaterialAppearance();
 
+      scene.frameState.passes.render = true;
       expect(function () {
-        expect(scene).toRender([255, 255, 255, 255]);
+        primitive.update(scene.frameState);
       }).toThrowDeveloperError();
     });
 
-    it("setting per instance attribute throws when value is undefined", function () {
+    it("setting per instance attribute throws when value is undefined", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -1053,7 +1066,7 @@ describe(
         asynchronous: false,
       });
 
-      verifyClassificationPrimitiveRender(primitive, boxColor);
+      await verifyClassificationPrimitiveRender(primitive, boxColor);
 
       const attributes = primitive.getGeometryInstanceAttributes("box");
 
@@ -1086,7 +1099,7 @@ describe(
       });
     });
 
-    it("getGeometryInstanceAttributes throws without id", function () {
+    it("getGeometryInstanceAttributes throws without id", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -1096,7 +1109,7 @@ describe(
         asynchronous: false,
       });
 
-      verifyClassificationPrimitiveRender(primitive, boxColor);
+      await verifyClassificationPrimitiveRender(primitive, boxColor);
 
       expect(function () {
         primitive.getGeometryInstanceAttributes();
@@ -1114,7 +1127,7 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("getGeometryInstanceAttributes returns undefined if id does not exist", function () {
+    it("getGeometryInstanceAttributes returns undefined if id does not exist", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -1124,7 +1137,7 @@ describe(
         asynchronous: false,
       });
 
-      verifyClassificationPrimitiveRender(primitive, boxColor);
+      await verifyClassificationPrimitiveRender(primitive, boxColor);
 
       expect(
         primitive.getGeometryInstanceAttributes("unknown"),
@@ -1138,7 +1151,7 @@ describe(
       expect(primitive.isDestroyed()).toEqual(true);
     });
 
-    it("renders when using asynchronous pipeline", function () {
+    it("renders when using asynchronous pipeline", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -1152,13 +1165,13 @@ describe(
       return pollToPromise(function () {
         scene.renderForSpecs();
         return primitive.ready;
-      }).then(function () {
+      }).then(async function () {
         // verifyClassificationPrimitiveRender adds the primitive, so remove it to avoid being added twice.
         scene.primitives.destroyPrimitives = false;
         scene.primitives.removeAll();
         scene.primitives.destroyPrimitives = true;
 
-        verifyClassificationPrimitiveRender(primitive, boxColor);
+        await verifyClassificationPrimitiveRender(primitive, boxColor);
       });
     });
 

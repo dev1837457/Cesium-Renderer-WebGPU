@@ -11,9 +11,10 @@ import KTX2Transcoder from "./KTX2Transcoder.js";
  * @param {boolean} etc Whether or not ETC is supported
  * @param {boolean} etc1 Whether or not ETC1 is supported
  * @param {boolean} bc7 Whether or not BC7 is supported
+ * @param {boolean} [rgba=false] Whether or not to allow RGBA8 transcoding.
  * @private
  */
-let supportedTranscoderFormats;
+let supportedTranscoderFormats = {};
 
 loadKTX2.setKTX2SupportedFormats = function (
   s3tc,
@@ -22,6 +23,7 @@ loadKTX2.setKTX2SupportedFormats = function (
   etc,
   etc1,
   bc7,
+  rgba = false,
 ) {
   supportedTranscoderFormats = {
     s3tc: s3tc,
@@ -30,6 +32,7 @@ loadKTX2.setKTX2SupportedFormats = function (
     etc: etc,
     etc1: etc1,
     bc7: bc7,
+    rgba: rgba,
   };
 };
 

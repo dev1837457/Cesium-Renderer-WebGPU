@@ -22,7 +22,12 @@ import {
   TimeDynamicPointCloud,
 } from "../../index.js";
 import createCanvas from "../../../../Specs/createCanvas.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUScenePixels,
+  withWebGPUValidation,
+} from "../../../../Specs/webgpu.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 
 describe(
@@ -132,18 +137,33 @@ describe(
       scene.camera.lookAt(center, new HeadingPitchRange(0.0, -1.57, 5.0));
     }
 
-    function loadFrame(pointCloud, index) {
+    async function loadFrame(pointCloud, index) {
       index = index ?? 0;
       goToFrame(index);
-      return pollToPromise(function () {
-        scene.renderForSpecs();
-        const frame = pointCloud._frames[index];
-        const ready = defined(frame) && frame.ready;
-        if (ready) {
-          scene.renderForSpecs();
-        }
-        return ready;
-      });
+      let frameFailure;
+      const removeListener = pointCloud.frameFailed.addEventListener(
+        ({ message }) => {
+          frameFailure = new Error(message);
+        },
+      );
+      try {
+        await withWebGPUValidation(scene.context, () =>
+          pollToPromise(function () {
+            scene.renderForSpecs();
+            if (frameFailure !== undefined) {
+              throw frameFailure;
+            }
+            const frame = pointCloud._frames[index];
+            const ready = defined(frame) && frame.ready;
+            if (ready) {
+              scene.renderForSpecs();
+            }
+            return ready;
+          }),
+        );
+      } finally {
+        removeListener();
+      }
     }
 
     function getLoadFrameFunction(pointCloud, index) {
@@ -179,8 +199,8 @@ describe(
       goToFrame(0);
     }
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
     });
 
     afterAll(function () {
@@ -214,37 +234,55 @@ describe(
 
     it("renders in 3D", function () {
       const pointCloud = createTimeDynamicPointCloud();
-      return loadFrame(pointCloud).then(function () {
+      return loadFrame(pointCloud).then(async function () {
         scene.morphTo3D(0.0);
-        expect(scene).toRender([255, 0, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
         goToFrame(1);
-        expect(scene).toRender([255, 0, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
         scene.camera.moveRight(10.0);
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       });
     });
 
     it("renders in 2D", function () {
       const pointCloud = createTimeDynamicPointCloud();
-      return loadFrame(pointCloud).then(function () {
+      return loadFrame(pointCloud).then(async function () {
         scene.morphTo2D(0.0);
-        expect(scene).toRender([255, 0, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
         goToFrame(1);
-        expect(scene).toRender([255, 0, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
         scene.camera.moveRight(10.0);
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       });
     });
 
     it("renders in CV", function () {
       const pointCloud = createTimeDynamicPointCloud();
-      return loadFrame(pointCloud).then(function () {
+      return loadFrame(pointCloud).then(async function () {
         scene.morphToColumbusView(0.0);
-        expect(scene).toRender([255, 0, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
         goToFrame(1);
-        expect(scene).toRender([255, 0, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
         scene.camera.moveRight(10.0);
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       });
     });
 
@@ -269,10 +307,13 @@ describe(
     it("sets show", function () {
       const pointCloud = createTimeDynamicPointCloud();
 
-      return loadFrame(pointCloud).then(function () {
-        expect(scene).toRender([255, 0, 0, 255]);
+      return loadFrame(pointCloud).then(async function () {
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
         pointCloud.show = false;
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       });
     });
 
@@ -283,14 +324,20 @@ describe(
       const pointCloud = createTimeDynamicPointCloud({
         modelMatrix: modelMatrix,
       });
-      return loadFrame(pointCloud).then(function () {
-        expect(scene).toRender([0, 0, 0, 255]); // Out of view
+      return loadFrame(pointCloud).then(async function () {
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]); // Out of view
         zoomTo(newCenter);
-        expect(scene).toRender([255, 0, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
         pointCloud.modelMatrix = Matrix4.IDENTITY;
-        expect(scene).toRender([0, 0, 0, 255]); // Out of view
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]); // Out of view
         zoomTo(center);
-        expect(scene).toRender([255, 0, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
       });
     });
 
@@ -312,8 +359,9 @@ describe(
     it("honors maximumMemoryUsage by unloading all frames not currently being loaded or rendered", function () {
       const pointCloud = createTimeDynamicPointCloud();
       return loadAllFrames(pointCloud).then(function () {
-        const singleFrameMemoryUsage = 33000;
         const frames = pointCloud._frames;
+        const singleFrameMemoryUsage = frames[0].pointCloud.geometryByteLength;
+        expect(singleFrameMemoryUsage).toBeGreaterThan(0);
         const framesLength = frames.length;
         expect(pointCloud.totalMemoryUsageInBytes).toBe(
           singleFrameMemoryUsage * framesLength,
@@ -324,7 +372,7 @@ describe(
         scene.renderForSpecs();
         expect(pointCloud.totalMemoryUsageInBytes).toBe(singleFrameMemoryUsage);
         expect(frames[0].ready).toBe(true);
-        for (let i = 1; i < length; ++i) {
+        for (let i = 1; i < framesLength; ++i) {
           expect(frames[i]).toBeUndefined();
         }
 
@@ -346,36 +394,38 @@ describe(
       });
     });
 
-    it("enables attenuation and eye dome lighting", function () {
+    it("enables attenuation and eye dome lighting", async function () {
       const oldScene = scene;
-      scene = createScene({
+      scene = await createWebGPUScene({
         canvas: createCanvas(100, 100),
       });
       initializeScene();
 
-      const pointCloud = createTimeDynamicPointCloud({
-        shading: {
-          attenuation: true,
-          eyeDomeLighting: false,
-        },
-        style: new Cesium3DTileStyle(),
-      });
+      function countPoints(pixels) {
+        return pixels.filter((value, index) => index % 4 === 0 && value > 0)
+          .length;
+      }
 
-      return loadFrame(pointCloud).then(function () {
-        let attenuationPixelCount;
-        expect(scene).toRenderPixelCountAndCall(function (pixelCount) {
-          attenuationPixelCount = pixelCount;
+      try {
+        const pointCloud = createTimeDynamicPointCloud({
+          shading: {
+            attenuation: true,
+            eyeDomeLighting: false,
+          },
+          style: new Cesium3DTileStyle(),
         });
+        await loadFrame(pointCloud);
 
-        // Disable attenuation and expect less pixels to be drawn
+        const attenuated = countPoints(await readWebGPUScenePixels(scene));
         pointCloud.shading.attenuation = false;
-        expect(scene).toRenderPixelCountAndCall(function (pixelCount) {
-          expect(pixelCount).toBeLessThan(attenuationPixelCount);
-        });
+        const unattenuated = countPoints(await readWebGPUScenePixels(scene));
 
+        expect(unattenuated).toBeGreaterThan(0);
+        expect(unattenuated).toBeLessThan(attenuated);
+      } finally {
         scene.destroyForSpecs();
         scene = oldScene;
-      });
+      }
     });
 
     it("enabled eye dome lighting", function () {
@@ -400,16 +450,25 @@ describe(
           pointSize: 10,
         }),
       });
-      return loadAllFrames(pointCloud).then(function () {
-        expect(scene).toRender([0, 0, 255, 255]);
+      return loadAllFrames(pointCloud).then(async function () {
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 0, 255, 255],
+        );
         pointCloud.style = new Cesium3DTileStyle({
           color: 'color("lime")',
           pointSize: 10,
         });
 
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
         goToFrame(1); // Also check that the style is updated for the next frame
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
     });
 
@@ -420,13 +479,22 @@ describe(
           pointSize: 10,
         }),
       });
-      return loadAllFrames(pointCloud).then(function () {
-        expect(scene).toRender([0, 0, 255, 255]);
+      return loadAllFrames(pointCloud).then(async function () {
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 0, 255, 255],
+        );
         pointCloud.style.color = 'color("lime")';
         pointCloud.makeStyleDirty();
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
         goToFrame(1); // Also check that the style is updated for the next frame
-        expect(scene).toRender([0, 255, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
       });
     });
 
@@ -447,27 +515,39 @@ describe(
       const pointCloud = createTimeDynamicPointCloud({
         clippingPlanes: clippingPlanesX,
       });
-      return loadAllFrames(pointCloud).then(function () {
+      return loadAllFrames(pointCloud).then(async function () {
         // Go to unclipped area (right half)
         scene.camera.moveRight(0.1);
         goToFrame(0);
-        expect(scene).toRender([255, 0, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
         goToFrame(1);
-        expect(scene).toRender([255, 0, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
 
         // Go to clipped area (left half)
         scene.camera.moveLeft(0.2);
         goToFrame(0);
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
         goToFrame(1);
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
         // Same area no longer clipped. Responds to clipping planes updates.
         pointCloud.clippingPlanes.enabled = false;
         goToFrame(0);
-        expect(scene).toRender([255, 0, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
         goToFrame(1);
-        expect(scene).toRender([255, 0, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
 
         // Sets a new clipping plane that uses a different axis
         // Go to unclipped area (bottom left)
@@ -475,16 +555,22 @@ describe(
         scene.camera.moveRight(0.2);
         scene.camera.moveUp(0.1);
         goToFrame(0);
-        expect(scene).toRender([255, 0, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
         goToFrame(1);
-        expect(scene).toRender([255, 0, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
 
         // Go to clipped area (bottom right)
         scene.camera.moveDown(0.2);
         goToFrame(0);
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
         goToFrame(1);
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       });
     });
 
@@ -492,14 +578,20 @@ describe(
       const pointCloud = createTimeDynamicPointCloud({
         useTransforms: true,
       });
-      return loadAllFrames(pointCloud).then(function () {
+      return loadAllFrames(pointCloud).then(async function () {
         goToFrame(0);
-        expect(scene).toRender([255, 0, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
         // The transform shifted the point cloud to the right
         goToFrame(1);
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
         scene.camera.moveRight(10.0);
-        expect(scene).toRender([255, 0, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
       });
     });
 
@@ -518,18 +610,21 @@ describe(
       const pointCloud = createTimeDynamicPointCloud({
         useDraco: true,
       });
-      return loadFrame(pointCloud).then(function () {
-        expect(scene).toRender([255, 0, 0, 255]);
+      return loadFrame(pointCloud).then(async function () {
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
       });
     });
 
     it("picks", function () {
       const pointCloud = createTimeDynamicPointCloud();
-      return loadFrame(pointCloud).then(function () {
+      return loadFrame(pointCloud).then(async function () {
         pointCloud.show = false;
-        expect(scene).toPickPrimitive(undefined);
+        expect(await scene.pickForSpecs()).toBeUndefined();
         pointCloud.show = true;
-        expect(scene).toPickPrimitive(pointCloud);
+        expect((await scene.pickForSpecs()).primitive).toBe(pointCloud);
       });
     });
 

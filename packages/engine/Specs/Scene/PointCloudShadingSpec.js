@@ -45,12 +45,12 @@ describe("Scene/PointCloudShading", function () {
 
   it("provides a method for checking if point cloud shading is supported", function () {
     const scene = createScene();
-    const context = scene.context;
-    const expectedSupport =
-      context.floatingPointTexture &&
-      context.drawBuffers &&
-      context.fragmentDepth;
-    expect(PointCloudShading.isSupported(scene)).toEqual(expectedSupport);
+    expect(PointCloudShading.isSupported(scene)).toBe(true);
+    expect(
+      PointCloudShading.isSupported({
+        context: { depthTexture: false, fragmentDepth: true },
+      }),
+    ).toBe(false);
     scene.destroyForSpecs();
   });
 });

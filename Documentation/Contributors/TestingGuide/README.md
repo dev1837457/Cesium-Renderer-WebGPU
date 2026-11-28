@@ -10,20 +10,15 @@ All new code should have 100% code coverage and should pass all tests. Always ru
   - [Running the Tests](#running-the-tests)
     - [Running Tests on the Command Line with Karma](#running-tests-on-the-command-line-with-karma)
       - [Run Tests with a Specific Browser or Browsers](#run-tests-with-a-specific-browser-or-browsers)
-      - [Run All Tests with WebGL Validation](#run-all-tests-with-webgl-validation)
-      - [Run All Tests with WebGL Stub](#run-all-tests-with-webgl-stub)
-      - [Run Only WebGL Tests](#run-only-webgl-tests)
-      - [Run Only Non-WebGL Tests](#run-only-non-webgl-tests)
+      - [Run Only WebGPU Tests](#run-only-webgpu-tests)
+      - [Run Only Non-WebGPU Tests](#run-only-non-webgpu-tests)
       - [Run All Tests Against the Minified Release Version of CesiumJS](#run-all-tests-against-the-minified-release-version-of-cesiumjs)
       - [Filter and Run Specific Tests or Suites](#filter-and-run-specific-tests-or-suites)
       - [Debugging Tests in the Browser or IDE](#debugging-tests-in-the-browser-or-ide)
     - [Running the Tests in the Browser](#running-the-tests-in-the-browser)
       - [Run All Tests](#run-all-tests)
-      - [Run with WebGL validation](#run-with-webgl-validation)
-      - [Run with WebGL stub](#run-with-webgl-stub)
       - [Select a Test to Run](#select-a-test-to-run)
-      - [Run Only WebGL Category Tests](#run-only-webgl-category-tests)
-      - [Run Only Non-WebGL Category Tests](#run-only-non-webgl-category-tests)
+      - [Run Graphics Tests](#run-graphics-tests)
       - [Run All Tests against Combined File (Run All Tests against Combined File with Debug Code Removed)](#run-all-tests-against-combined-file-run-all-tests-against-combined-file-with-debug-code-removed)
     - [Run Coverage](#run-coverage)
     - [Run End to End Tests](#run-end-to-end-tests)
@@ -38,7 +33,7 @@ All new code should have 100% code coverage and should pass all tests. Always ru
     - [Before and After Tests and Suites](#before-and-after-tests-and-suites)
     - [Rendering Tests](#rendering-tests)
       - [Debugging Rendering Tests](#debugging-rendering-tests)
-    - [GLSL](#glsl)
+    - [WGSL](#wgsl)
     - [Spies](#spies)
     - [Test Data and Services](#test-data-and-services)
     - [Promises](#promises)
@@ -78,33 +73,17 @@ When running CesiumJS locally, first [build the code](https://github.com/CesiumG
 
 `npm run test -- --browsers Firefox,Chrome,Edge`
 
-#### Run All Tests with WebGL Validation
+#### Run Only WebGPU Tests
 
-This option enables extra low-level WebGL validation such as calling `gl.getError()` after each WebGL call.
+Run the graphics specs in a browser with a WebGPU adapter. The shared helpers in `Specs/webgpu.js` initialize the device, check WebGPU validation errors, and await rendered pixel readback.
 
-`npm run test-webgl-validation`
+`npm run test-webgpu`
 
-#### Run All Tests with WebGL Stub
+#### Run Only Non-WebGPU Tests
 
-This makes all WebGL calls a noop and ignores test expectations that rely on reading back from WebGL. This allows running the tests on CI where a reasonable WebGL implementation is not available and still getting full code coverage albeit not all verification.
+Run the specs outside the graphics category, such as math, geometry, and imagery provider tests.
 
-`npm run test-webgl-stub`
-
-#### Run Only WebGL Tests
-
-Suites can have a category associated with them. This option runs all tests in the `WebGL` category, which includes all tests that use WebGL (basically anything that requires creating a `Viewer`, `CesiumWidget`, `Scene`, or `Context`).
-
-`npm run test-webgl`
-
-#### Run Only Non-WebGL Tests
-
-Likewise, this option runs all tests not in the WebGL category.
-
-Perhaps surprisingly, this is the bulk of CesiumJS tests, which include math and geometry tests, imagery provider tests, data source tests, etc.
-
-These tests run quickly (for example, 15 seconds compared to 60) and are very reliable across systems since they do not rely on the underlying WebGL implementation, which can vary based on the browser, OS, driver, and GPU.
-
-`npm run test-non-webgl`
+`npm run test-non-webgpu`
 
 #### Run All Tests Against the Minified Release Version of CesiumJS
 
@@ -170,14 +149,6 @@ In this case, the number of failing tests is listed at the top, and details on e
 
 Click on the failed test to rerun just that test. This is useful for saving time when fixing an issue as it avoids rerunning all the tests. Always rerun _all_ the tests before opening a pull request.
 
-#### Run with WebGL validation
-
-The link to **Run with WebGL validation** passes a query parameter to the tests to enable extra low-level WebGL validation such as calling `gl.getError()` after each WebGL call.
-
-#### Run with WebGL stub
-
-The **Run with WebGL stub** link passes a query parameter to the tests to use CesiumJS's WebGL stub. This makes all WebGL calls a noop and ignores test expectations that rely on reading back from WebGL. This allows running the tests on CI where a reasonable WebGL implementation is not available and still getting full code coverage albeit not all verification.
-
 #### Select a Test to Run
 
 This option loads the test page without running any tests.
@@ -192,17 +163,9 @@ This uses a query parameter to select the test/suite to run so refreshing the pa
 
 Often when developing, it is useful to run only one suite to save time, instead of all the tests, and then run all the tests before opening a pull request.
 
-#### Run Only WebGL Category Tests
+#### Run Graphics Tests
 
-Suites can have a category associated with them. This option runs all tests in the `WebGL` category, which includes all tests that use WebGL (basically anything that requires creating a `Viewer`, `CesiumWidget`, `Scene`, or `Context`).
-
-#### Run Only Non-WebGL Category Tests
-
-Likewise, this option runs all tests not in the WebGL category.
-
-Perhaps surprisingly, this is the bulk of CesiumJS tests, which include math and geometry tests, imagery provider tests, data source tests, etc.
-
-These tests run quickly (for example, 15 seconds compared to 60) and are very reliable across systems since they do not rely on the underlying WebGL implementation, which can vary based on the browser, OS, driver, and GPU.
+This link runs the rendering suites in a browser with a WebGPU adapter. The category filter still uses the existing `WebGL` suite label.
 
 #### Run All Tests against Combined File (Run All Tests against Combined File with Debug Code Removed)
 
@@ -315,73 +278,11 @@ npm run test-e2e-update -- -g "3D Tiles Clipping Planes"
 
 The vast majority of our end to end tests should run in about 2-5 seconds across any machine (a few may still be above 15 seconds but most should not). If they are taking longer than that you should look to speed them up. We've previously noticed certain browsers not using the GPU under Playwright resulting in slower tests.
 
-The first step to checking for WebGL related issues should be to add an extra test or two to load the WebGL report under the Playwright environment to see if anything (like the wrong GPU) pops out. Expand the details below for an example of these tests
+In Chromium, open `chrome://gpu` to inspect WebGPU support and the active adapter. The two offline Viewer cases exercise depth, imagery, and feature picking with both alpha blending and weighted translucency.
 
-<details><summary>WebGL check example</summary>
-
-```js
-// Specs/e2e/webgl-report.spec.js
-
-import { test, expect } from "./test.js";
-
-function waitFor(delay) {
-  return new Promise((resolve) => setTimeout(resolve, delay));
-}
-
-const screenshotPath = "Specs/e2e/webgl-report.spec.js-snapshots";
-
-/**
- * This is used to check how WebGL is running in the testing environment to spot things like
- * not using the correct gpu that may affect performance and run time of the tests themselves
- * Based off of https://www.createit.com/blog/headless-chrome-testing-webgl-using-playwright/
- */
-test.describe("WebGL verification", () => {
-  // Check if hardware acceleration is enabled. Without it, our tests will be much slower.
-  test("Hardware acceleration check - Chrome", async ({ page }, testInfo) => {
-    if (testInfo.project.name !== "chromium") {
-      testInfo.skip();
-      return;
-    }
-
-    // A similar test could be made for firefox navigating to `about:support` and checking the Compositor
-    await page.goto("chrome://gpu");
-
-    await waitFor(2000);
-    await page.screenshot({
-      path: `${screenshotPath}/screenshot_hardware-chromium.png`,
-      fullPage: true,
-    });
-  });
-
-  test("webgl report v1", async ({ page }, testInfo) => {
-    await page.goto("https://webglreport.com/?v=1");
-    await waitFor(2000);
-    await page.screenshot({
-      path: `${screenshotPath}/screenshot_webgl1-${testInfo.project.name}.png`,
-      fullPage: true,
-    });
-    const selector =
-      "#output > div.report > table > tbody > tr:nth-child(9) > td";
-    const renderer = page.locator(selector);
-    await expect(renderer).toContainText("NVIDIA", { timeout: 100 });
-  });
-
-  test("webgl report v2", async ({ page }, testInfo) => {
-    await page.goto("https://webglreport.com/?v=2");
-    await waitFor(2000);
-    await page.screenshot({
-      path: `${screenshotPath}/screenshot_webgl2-${testInfo.project.name}.png`,
-      fullPage: true,
-    });
-    const selector =
-      "#output > div.report > table > tbody > tr:nth-child(9) > td";
-    const renderer = page.locator(selector);
-    await expect(renderer).toContainText("NVIDIA", { timeout: 100 });
-  });
-});
+```bash
+npm run test-e2e -- webgpu.spec.js
 ```
-
-</details>
 
 #### End to End test platform issues
 
@@ -517,12 +418,12 @@ The Jasmine functions `beforeAll` and `afterAll` are used to run a function befo
 ```javascript
 let scene;
 
-beforeAll(function () {
-  scene = createScene();
+beforeAll(async function () {
+  scene = await createWebGPUScene();
 });
 
 afterAll(function () {
-  scene.destroyForSpecs();
+  scene?.destroyForSpecs();
 });
 
 afterEach(function () {
@@ -533,9 +434,9 @@ afterEach(function () {
 Above, `scene` is scoped at the suite-level, so all tests in the file have access to it. Before the suite is run, `beforeAll` is used to assign to `scene` (see below), and after the suite is run, `afterAll` is used to destroy the scene. Using `afterEach`, after each test is run, all the primitives are removed from the scene. `scene` is typically used in a test like this:
 
 ```javascript
-it("renders", function () {
-  const p = scene.primitives.add(new DebugModelMatrixPrimitive());
-  expect(scene).notToRender([0, 0, 0, 255]);
+it("renders", async function () {
+  scene.primitives.add(new DebugModelMatrixPrimitive());
+  await expectAsync(scene).notToRender([0, 0, 0, 255]);
 });
 ```
 
@@ -543,164 +444,31 @@ The test knows `scene` will be defined and does not need to worry about cleaning
 
 We strive to write isolated isolated tests so that a test can be run individually and produce the same results as when running the suite containing the test or all CesiumJS tests. Therefore, a test should not depend, for example, on a previous test setting global state.
 
-The tests in the `'WebGL'` category do not strictly follow this pattern. Creating a WebGL context (which is implicit, for example, in `createScene`) is slow. Because it creates a lot of contexts, e.g., one per test, it is not well supported in browsers. So the tests use the pattern in the code example below where a `scene` (or `viewer` or `context`) has the lifetime of the suite using `beforeAll` and `afterAll`.
-
-Due to side-effects, a WebGL context should never be created in the global scope, that is, outside of a `it`, `beforeAll`, `afterAll`, `beforeEach`, or `afterEach` block. Since they create a context, this applies to helper functions `createContext`, `createScene`, and `createViewer`.
+Create a WebGPU scene or context in a setup hook and destroy it in teardown. A suite can reuse that device and canvas while resetting its primitives and camera between tests.
 
 ### Rendering Tests
 
-Unlike the `Cartesian3` tests we first saw, many tests need to construct the main CesiumJS `Viewer` widget or one of its major components. Low-level renderer tests construct just `Context` (which, itself, has a canvas and WebGL context), and primitive tests construct a `Scene` (which contains a `Context`).
+Use `createWebGPUContext` from `Specs/createContext.js` for renderer specs and `createWebGPUScene` from `Specs/createScene.js` for scene specs. The async helpers initialize native WebGPU and attach fixture cleanup methods.
 
-As shown above, these tests use CesiumJS test utility functions: `createViewer`, `createScene`, or `createContext`. These functions honor query parameters passed to the tests (e.g., enabling WebGL validation or the WebGL stub) and add a few utility functions to the returned object. For example, `createScene` creates a 1x1 pixel canvas with a CesiumJS Scene and adds `renderForSpecs` (to initialize and render a frame) and `destroyForSpecs` to the returned `Scene` object.
-
-> Most CesiumJS apps do not render the scene directly; instead, the `Viewer` object's default render loop renders the scene implicit to the user. The tests are an exception; most tests explicitly render the scene.
-
-CesiumJS adds several custom Jasmine matchers to make the rendering tests more concise and to support running tests with the WebGL stub. When using the WebGL stub, the WebGL implementation is a noop, and test expectations that rely on reading back from WebGL are ignored. The rendering custom matchers are:
-
-- `toRender`
-- `notToRender`
-- `toRenderAndCall`
-- `toPickPrimitive`
-- `notToPick`
-- `toPickAndCall`
-- `toPickVoxelAndCall`
-- `toDrillPickAndCall`
-- `toReadPixels`
-- `notToReadPixels`
-- `contextToRender`
-- `notContextToRender`
-
-`toRender` and `notToRender` clear a 1x1 viewport to black, renders the scene into it, and verifies the RGBA value of the pixel, e.g.:
+Scene matchers such as `toRender`, `notToRender`, `toRenderAndCall`, `toPickPrimitive`, and `toDrillPickAndCall` return promises. Await them so Jasmine observes GPU readback and reports failures in the correct test.
 
 ```javascript
-it("renders", function () {
-  const p = scene.primitives.add(new DebugModelMatrixPrimitive());
-  expect(scene).notToRender([0, 0, 0, 255]);
+await expectAsync(scene).toPickPrimitive(billboard);
+
+billboard.show = false;
+await expectAsync(scene).notToPick();
+```
+
+Use `readWebGPUPixels` for a renderer command and its optional framebuffer. The shared helper starts a frame, captures validation errors, and returns the mapped pixels.
+
+```javascript
+const pixels = await readWebGPUPixels(context, () => command.execute(context), {
+  framebuffer,
 });
-
-it("does not render when show is false", function () {
-  scene.primitives.add(
-    new DebugModelMatrixPrimitive({
-      show: false,
-    }),
-  );
-  expect(scene).toRender([0, 0, 0, 255]);
-});
+expectWebGPUPixels(pixels, [255, 0, 0, 255]);
 ```
 
-Like most rendering tests, the first example uses a coarse-grained expectation to check that the pixel is not the default value of black. Although an expectation this coarse-grained may not catch all subtle errors, it is reliable across platforms, and we rarely have bugs a more fine-grained test would have caught, especially with some manual testing (see below).
-
-The second test verifies that the pixel value is the same as the default background color since the primitive's `show` property is `false`.
-
-`toRender` and `notToRender` can also render the scene at a given CesiumJS simulation time, e.g.,:
-
-```javascript
-expect({
-  scene: scene,
-  time: t,
-}).toRender([0, 0, 0, 255]);
-```
-
-For more complicated expectations, which will still be ignored with the WebGL stub, `toRenderAndCall` takes a callback function:
-
-```javascript
-expect(scene).toRenderAndCall(function (rgba) {
-  expect(rgba[0]).not.toEqual(0);
-  expect(rgba[1]).toBeGreaterThanOrEqualTo(0);
-  expect(rgba[2]).toBeGreaterThanOrEqualTo(0);
-  expect(rgba[3]).toEqual(255);
-});
-```
-
-For reliability across WebGL implementations, use complex expectations in `toRenderAndCall` sparingly.
-
-Similar custom matchers are used for picking tests:
-
-```javascript
-const b = billboards.add(/* ... */);
-expect(scene).toPickPrimitive(b); // Can also use toPickAndCall() and toDrillPickAndCall()
-
-b.show = false;
-expect(scene).notToPick();
-```
-
-For tests that render the scene themselves, `toReadPixels` and `notToReadPixels` are used to verify the RGBA value. In the simplest case, pass an RGBA array, e.g.:
-
-```javascript
-expect(context).toReadPixels([0, 0, 0, 255]);
-
-expect(context).notToReadPixels([0, 0, 0, 255]);
-```
-
-`toReadPixels` can also read from a given framebuffer and use an epsilon for the RGBA comparison test, e.g.:
-
-```javascript
-expect({
-  context: context,
-  framebuffer: framebuffer,
-  epsilon: 1,
-}).toReadPixels([0, 0, 0, 255]);
-```
-
-Low-level CesiumJS renderer tests use just a `Context` without a CesiumJS `Scene`, and use the `contextToRender` and `notContextToRender` custom matchers to render a WebGL point primitive to the context's 1x1 viewport and verify the RGBA value, e.g.:
-
-```javascript
-expect({
-  context: context,
-  shaderProgram: sp,
-}).contextToRender(expected);
-
-expect(/* ... */).notContextToRender();
-```
-
-Uniforms, the model matrix, and various depth options can be provided. In addition, instead of providing a full shader program, just the fragment shader's source can be provided, e.g.,
-
-```javascript
-it("can declare automatic uniforms", function () {
-  const fs =
-    "void main() { " +
-    "  out_FragColor = vec4((czm_viewport.x == 0.0) && (czm_viewport.y == 0.0) && (czm_viewport.z == 1.0) && (czm_viewport.w == 1.0)); " +
-    "}";
-  expect({
-    context: context,
-    fragmentShader: fs,
-  }).contextToRender();
-});
-```
-
-#### Test in WebGL 1 and WebGL 2
-
-Sometimes, it's helpful to run rendering test in both WebGL 1 and WebGL 2 contexts to verify code works in either case. `createWebglVersionHelper` is a helper function that duplicates a block of specs in each context, and only runs WebGL 2 if supported by the environment.
-
-For example, the following code will execute the spec `"can create a vertex buffer from a size in bytes"` twice, once in a WebGL 1 context and once in a WebGL 2 context.
-
-```js
-createWebglVersionHelper(createBufferSpecs);
-
-function createBufferSpecs(contextOptions) {
-  let buffer;
-  let buffer2;
-  let context;
-
-  beforeAll(function () {
-    context = createContext(contextOptions);
-  });
-
-  afterAll(function () {
-    context.destroyForSpecs();
-  });
-
-  it("can create a vertex buffer from a size in bytes", function () {
-    buffer = Buffer.createVertexBuffer({
-      context: context,
-      sizeInBytes: 4,
-      usage: BufferUsage.STATIC_DRAW,
-    });
-    expect(buffer.sizeInBytes).toEqual(4);
-    expect(buffer.usage).toEqual(BufferUsage.STATIC_DRAW);
-  });
-}
-```
+Use `readWebGPUScenePixels(scene)` for direct scene readback. Use `renderWebGPUFrame(scene)` in polling fixtures that depend on GPU work completing before the next frame.
 
 #### Debugging Rendering Tests
 
@@ -752,40 +520,9 @@ fit("test that is failing", function () {
 });
 ```
 
-### GLSL
+### WGSL
 
-GLSL is the shading language used by WebGL to run small graphics programs in parallel on the GPU. Under-the-hood, CesiumJS contains a library of GLSL identifiers and functions. These are unit tested by writing a simple fragment shader that outputs white if the test passes. For example, here is an excerpt from [BuiltinFunctionsSpec.js](https://github.com/CesiumGS/cesium/blob/main/Specs/Renderer/BuiltinFunctionsSpec.js);
-
-```javascript
-let context;
-
-beforeAll(function () {
-  context = createContext();
-});
-
-afterAll(function () {
-  context.destroyForSpecs();
-});
-
-it("has czm_transpose (2x2)", function () {
-  const fs =
-    "void main() { " +
-    "  mat2 m = mat2(1.0, 2.0, 3.0, 4.0); " +
-    "  mat2 mt = mat2(1.0, 3.0, 2.0, 4.0); " +
-    "  out_FragColor = vec4(czm_transpose(m) == mt); " +
-    "}";
-
-  context.verifyDrawForSpecs(fs);
-});
-```
-
-`createContext` returns a `Context` object with a test function, `verifyDrawForSpecs`, that renders a point to the 1x1 canvas and verifies the pixel value is white, e.g.,
-
-```javascript
-expect(context.readPixels()).toEqual([255, 255, 255, 255]);
-```
-
-In the test above, the expectation is implicit in the GLSL string for the fragment shader, `fs`, which assigns white to `out_FragColor` if `czm_transpose` correctly transposes the matrix.
+WebGPU shader math specs run small WGSL programs and compare their output with expected values. See [BuiltinFunctionsSpec.js](../../../packages/engine/Specs/Renderer/BuiltinFunctionsSpec.js) for tests that exercise the same shader functions used by the renderer.
 
 ### Spies
 

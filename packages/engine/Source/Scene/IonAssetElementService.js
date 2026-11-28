@@ -301,7 +301,7 @@ class IonAssetElementService extends ElementService {
    * @returns {string|undefined} The element id as a decimal string, e.g. <code>"3298534886898"</code>, or <code>undefined</code> if the feature has no element id.
    *
    * @example
-   * const feature = viewer.scene.pick(movement.position);
+   * const feature = await viewer.scene.pick(movement.position);
    * const elementId = Cesium.IonAssetElementService.getElementId(feature);
    * if (Cesium.defined(elementId)) {
    *   const element = await elements.getElement(elementId);

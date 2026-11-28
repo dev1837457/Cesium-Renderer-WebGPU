@@ -5,8 +5,8 @@ test("renders procedural voxel in perspective camera", async ({
 }) => {
   await cesiumPage.goto();
 
-  await cesiumPage.page.evaluate(() => {
-    const viewer = new Cesium.Viewer("cesiumContainer", {
+  await cesiumPage.page.evaluate(async () => {
+    const viewer = await Cesium.Viewer.create("cesiumContainer", {
       baseLayer: Cesium.ImageryLayer.fromProviderAsync(
         Cesium.TileMapServiceImageryProvider.fromUrl(
           Cesium.buildModuleUrl("Assets/Textures/NaturalEarthII"),
@@ -105,14 +105,13 @@ test("renders procedural voxel in perspective camera", async ({
     );
 
     const customShader = new Cesium.CustomShader({
-      fragmentShaderText: `void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
-  {
-      material.diffuse = fsInput.metadata.color.rgb;
-      float transparency = 1.0 - fsInput.metadata.color.a;
+      fragmentShaderText: `fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+      (*material).diffuse = fsInput.metadata.color.rgb;
+      let transparency = 1.0 - fsInput.metadata.color.a;
 
       // To mimic light scattering, use exponential decay
-      float thickness = fsInput.voxel.travelDistance * 16.0;
-      material.alpha = 1.0 - pow(transparency, thickness);
+      let thickness = fsInput.voxel.travelDistance * 16.0;
+      (*material).alpha = 1.0 - pow(transparency, thickness);
   }`,
     });
 
@@ -131,8 +130,8 @@ test("renders procedural voxel in orthographic camera", async ({
 }) => {
   await cesiumPage.goto();
 
-  await cesiumPage.page.evaluate(() => {
-    const viewer = new Cesium.Viewer("cesiumContainer", {
+  await cesiumPage.page.evaluate(async () => {
+    const viewer = await Cesium.Viewer.create("cesiumContainer", {
       baseLayer: Cesium.ImageryLayer.fromProviderAsync(
         Cesium.TileMapServiceImageryProvider.fromUrl(
           Cesium.buildModuleUrl("Assets/Textures/NaturalEarthII"),
@@ -232,14 +231,13 @@ test("renders procedural voxel in orthographic camera", async ({
     );
 
     const customShader = new Cesium.CustomShader({
-      fragmentShaderText: `void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
-  {
-      material.diffuse = fsInput.metadata.color.rgb;
-      float transparency = 1.0 - fsInput.metadata.color.a;
+      fragmentShaderText: `fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+      (*material).diffuse = fsInput.metadata.color.rgb;
+      let transparency = 1.0 - fsInput.metadata.color.a;
 
       // To mimic light scattering, use exponential decay
-      float thickness = fsInput.voxel.travelDistance * 16.0;
-      material.alpha = 1.0 - pow(transparency, thickness);
+      let thickness = fsInput.voxel.travelDistance * 16.0;
+      (*material).alpha = 1.0 - pow(transparency, thickness);
   }`,
     });
 

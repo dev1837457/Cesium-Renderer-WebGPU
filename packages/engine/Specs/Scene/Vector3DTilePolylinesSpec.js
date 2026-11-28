@@ -146,12 +146,14 @@ describe(
           keepDecodedPositions: false,
         }),
       );
-      return loadPolylines(polylines).then(function () {
+      return loadPolylines(polylines).then(async function () {
         scene.camera.lookAt(
           Cartesian3.fromDegrees(0.5, 0.0, 1.5),
           new Cartesian3(0.0, 0.0, 1.0),
         );
-        expect(scene).toRender([255, 255, 255, 255]);
+        await expectAsync(Promise.resolve(scene)).toRender([
+          255, 255, 255, 255,
+        ]);
       });
     });
 
@@ -197,7 +199,7 @@ describe(
           keepDecodedPositions: false,
         }),
       );
-      return loadPolylines(polylines).then(function () {
+      return loadPolylines(polylines).then(async function () {
         for (let i = 0; i < cartoPositions.length; i += 2) {
           const p1 = cartoPositions[i];
           const p2 = cartoPositions[i + 1];
@@ -207,7 +209,9 @@ describe(
           const height = CesiumMath.lerp(p1.height, p2.height, 0.5);
           const target = Cartesian3.fromRadians(longitude, latitude, height);
           scene.camera.lookAt(target, new Cartesian3(0.0, 0.0, 1.0));
-          expect(scene).toRender([255, 255, 255, 255]);
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
         }
       });
     });
@@ -247,7 +251,7 @@ describe(
           keepDecodedPositions: false,
         }),
       );
-      return loadPolylines(polylines).then(function () {
+      return loadPolylines(polylines).then(async function () {
         scene.camera.lookAt(
           Cartesian3.fromDegrees(0.5, 0.0, 1.5),
           new Cartesian3(0.0, 0.0, 1.0),
@@ -263,9 +267,11 @@ describe(
 
         scene.frameState.passes.pick = true;
         batchTable.update(mockTileset, scene.frameState);
-        expect(scene).toPickAndCall(function (result) {
-          expect(result).toBe(features[0]);
-        });
+        await expectAsync(Promise.resolve(scene)).toPickAndCall(
+          function (result) {
+            expect(result).toBe(features[0]);
+          },
+        );
 
         mockTileset.getFeature = getFeature;
       });

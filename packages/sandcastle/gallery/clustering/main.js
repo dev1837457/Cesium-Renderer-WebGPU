@@ -106,13 +106,15 @@ dataSourcePromise.then(function (dataSource) {
   });
 
   const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
-  handler.setInputAction(function (movement) {
-    const pickedLabel = viewer.scene.pick(movement.position);
+  handler.setInputAction(async function (movement) {
+    const pickedLabel = /** @type {{id: Cesium.Entity[]} | undefined} */ (
+      await viewer.scene.pick(movement.position)
+    );
     if (Cesium.defined(pickedLabel)) {
       const ids = pickedLabel.id;
       if (Array.isArray(ids)) {
         for (let i = 0; i < ids.length; ++i) {
-          ids[i].billboard.color = Cesium.Color.RED;
+          ids[i].billboard.color = new Cesium.ConstantProperty(Cesium.Color.RED);
         }
       }
     }

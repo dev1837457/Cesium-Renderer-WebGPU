@@ -67,8 +67,8 @@ Sandcastle.addToolbarButton("Pick Entity", function () {
 
   // If the mouse is over the billboard, change its scale and color
   handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-  handler.setInputAction(function (movement) {
-    const pickedObject = scene.pick(movement.endPosition);
+  handler.setInputAction(async function (movement) {
+    const pickedObject = await scene.pick(movement.endPosition);
     if (Cesium.defined(pickedObject) && pickedObject.id === entity) {
       entity.billboard.scale = 2.0;
       entity.billboard.color = Cesium.Color.YELLOW;
@@ -125,9 +125,9 @@ Sandcastle.addToolbarButton("Drill-Down Picking", function () {
 
   // Move the primitive that the mouse is over to the top.
   handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-  handler.setInputAction(function (movement) {
+  handler.setInputAction(async function (movement) {
     // get an array of all primitives at the mouse position
-    const pickedObjects = scene.drillPick(movement.endPosition);
+    const pickedObjects = await scene.drillPick(movement.endPosition);
     if (Cesium.defined(pickedObjects)) {
       //Update the collection of picked entities.
       pickedEntities.removeAll();
@@ -162,13 +162,13 @@ Sandcastle.addToolbarButton("Pick position", function () {
 
   // Mouse over the globe to see the cartographic position
   handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-  handler.setInputAction(function (movement) {
+  handler.setInputAction(async function (movement) {
     let foundPosition = false;
 
     const scene = viewer.scene;
     if (scene.mode !== Cesium.SceneMode.MORPHING) {
       if (scene.pickPositionSupported) {
-        const cartesian = viewer.scene.pickPosition(movement.endPosition);
+        const cartesian = await viewer.scene.pickPosition(movement.endPosition);
 
         if (Cesium.defined(cartesian)) {
           const cartographic = Cesium.Cartographic.fromCartesian(cartesian);

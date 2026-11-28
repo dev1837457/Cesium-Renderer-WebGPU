@@ -64,10 +64,8 @@ async function pruneScriptsForZip(packageJsonPath) {
   scripts["start-public"] = "node server.js --public --production";
   scripts["test"] = "gulp test --production";
   scripts["test-all"] = "gulp test --all --production";
-  scripts["test-webgl"] = "gulp test --include WebGL --production";
-  scripts["test-non-webgl"] = "gulp test --exclude WebGL --production";
-  scripts["test-webgl-validation"] = "gulp test --webglValidation --production";
-  scripts["test-webgl-stub"] = "gulp test --webglStub --production";
+  scripts["test-webgpu"] = "gulp test --include WebGL --production";
+  scripts["test-non-webgpu"] = "gulp test --exclude WebGL --production";
   scripts["test-release"] = "gulp test --release --production";
 
   // Write to a temporary package.json file.

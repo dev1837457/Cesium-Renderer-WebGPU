@@ -4,7 +4,7 @@ import {
   RenderbufferFormat,
 } from "../../index.js";
 
-import createContext from "../../../../Specs/createContext.js";
+import { createWebGPUContext } from "../../../../Specs/createContext.js";
 
 describe(
   "Renderer/Renderbuffer",
@@ -12,12 +12,12 @@ describe(
     let context;
     let renderbuffer;
 
-    beforeAll(function () {
-      context = createContext();
+    beforeAll(async function () {
+      context = await createWebGPUContext();
     });
 
     afterAll(function () {
-      context.destroyForSpecs();
+      context?.destroyForSpecs();
     });
 
     afterEach(function () {
@@ -32,7 +32,7 @@ describe(
         height: 32,
       });
 
-      expect(renderbuffer.format).toEqual(RenderbufferFormat.DEPTH_COMPONENT16);
+      expect(renderbuffer.format).toEqual("depth16unorm");
       expect(renderbuffer.width).toEqual(64);
       expect(renderbuffer.height).toEqual(32);
     });
@@ -42,7 +42,7 @@ describe(
         context: context,
       });
 
-      expect(renderbuffer.format).toEqual(RenderbufferFormat.RGBA4);
+      expect(renderbuffer.format).toEqual("rgba8unorm");
       expect(renderbuffer.width).toEqual(context.canvas.clientWidth);
       expect(renderbuffer.height).toEqual(context.canvas.clientHeight);
     });

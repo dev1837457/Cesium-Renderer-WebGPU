@@ -238,10 +238,6 @@ describe(
     });
 
     it("reads interleaved data", async function () {
-      if (!scene.context.webgl2) {
-        return;
-      }
-
       const expectedName = "unitSquare11x11_plain.glb";
       const actualName = "unitSquare11x11_plain_interleaved.glb";
 
@@ -264,10 +260,6 @@ describe(
     });
 
     it("reads draco data", async function () {
-      if (!scene.context.webgl2) {
-        return;
-      }
-
       const expectedName = "unitSquare11x11_plain.glb";
       const actualName = "unitSquare11x11_draco.glb";
 
@@ -290,10 +282,6 @@ describe(
     });
 
     it("reads meshopt data", async function () {
-      if (!scene.context.webgl2) {
-        return;
-      }
-
       const expectedName = "unitSquare11x11_plain.glb";
       const actualName = "unitSquare11x11_meshopt.glb";
 
@@ -316,10 +304,6 @@ describe(
     });
 
     it("reads KHR_meshopt_compression data", async function () {
-      if (!scene.context.webgl2) {
-        return;
-      }
-
       const url =
         "./Data/Models/glTF-2.0/MeshoptCubeTest/glTF-Meshopt/MeshoptCubeTest.gltf";
       const model = await loadAsModel(scene, url);
@@ -329,10 +313,6 @@ describe(
     });
 
     it("reads quantized_interleaved data", async function () {
-      if (!scene.context.webgl2) {
-        return;
-      }
-
       const expectedName = "unitSquare11x11_plain.glb";
       const actualName = "unitSquare11x11_quantized_interleaved.glb";
 
@@ -355,10 +335,6 @@ describe(
     });
 
     it("reads unsignedShortTexCoords data", async function () {
-      if (!scene.context.webgl2) {
-        return;
-      }
-
       const expectedName = "unitSquare11x11_plain.glb";
       const actualName = "unitSquare11x11_unsignedShortTexCoords.glb";
 
@@ -381,10 +357,6 @@ describe(
     });
 
     it("reads unsignedShortTexCoords_interleaved data", async function () {
-      if (!scene.context.webgl2) {
-        return;
-      }
-
       const expectedName = "unitSquare11x11_plain.glb";
       const actualName =
         "unitSquare11x11_unsignedShortTexCoords_interleaved.glb";
@@ -408,10 +380,6 @@ describe(
     });
 
     it("reads unsignedShortTexCoords_quantized data", async function () {
-      if (!scene.context.webgl2) {
-        return;
-      }
-
       const expectedName = "unitSquare11x11_plain.glb";
       const actualName = "unitSquare11x11_unsignedShortTexCoords_quantized.glb";
 
@@ -434,10 +402,6 @@ describe(
     });
 
     it("reads unsignedShortTexCoords_quantized_interleaved data", async function () {
-      if (!scene.context.webgl2) {
-        return;
-      }
-
       const expectedName = "unitSquare11x11_plain.glb";
       const actualName =
         "unitSquare11x11_unsignedShortTexCoords_quantized_interleaved.glb";
@@ -462,7 +426,7 @@ describe(
 
     describe("readAttributeAsTypedArray", function () {
       /**
-       * Creates a mock buffer that serves the given data from getBufferData.
+       * Creates a mock buffer that serves the given data from copyCpuData.
        * @param {TypedArray} data The backing data
        * @returns {object} A mock buffer object
        */
@@ -474,7 +438,7 @@ describe(
         );
         return {
           sizeInBytes: bytes.byteLength,
-          getBufferData: function (outputArray, srcByteOffset) {
+          copyCpuData: function (outputArray, srcByteOffset) {
             srcByteOffset = srcByteOffset ?? 0;
             if (outputArray instanceof Uint8Array) {
               outputArray.set(bytes);
@@ -998,21 +962,19 @@ describe(
         );
       }
 
-      // A buffer whose getBufferData must never be called.
+      // A buffer whose copyCpuData must never be called.
       // Provided alongside typedArray to verify typedArray is preferred.
       function createUnreachableBuffer() {
         return {
           sizeInBytes: 0,
-          getBufferData: function () {
-            fail(
-              "getBufferData should not be called when typedArray is defined",
-            );
+          copyCpuData: function () {
+            fail("copyCpuData should not be called when typedArray is defined");
           },
         };
       }
 
       /**
-       * Creates a mock buffer that serves the given data from getBufferData.
+       * Creates a mock buffer that serves the given data from copyCpuData.
        * @param {TypedArray} data The backing data
        * @returns {object} A mock buffer object
        */
@@ -1024,7 +986,7 @@ describe(
         );
         return {
           sizeInBytes: bytes.byteLength,
-          getBufferData: function (outputArray, srcByteOffset) {
+          copyCpuData: function (outputArray, srcByteOffset) {
             srcByteOffset = srcByteOffset ?? 0;
             if (outputArray instanceof Uint8Array) {
               outputArray.set(bytes);
@@ -1188,7 +1150,7 @@ describe(
         expect(result).toBe(typedArray);
       });
 
-      // --- Tests for getBufferData (typedArray is undefined) ---
+      // --- Tests for copyCpuData (typedArray is undefined) ---
 
       it("reads VEC3 FLOAT from buffer when typedArray is undefined", function () {
         const data = new Float32Array([1, 2, 3, 4, 5, 6]);
@@ -1359,7 +1321,7 @@ describe(
     describe("readIndicesAsTypedArray", function () {
       function createMockIndicesBuffer(data) {
         return {
-          getBufferData: function (outputArray) {
+          copyCpuData: function (outputArray) {
             for (let i = 0; i < data.length; i++) {
               outputArray[i] = data[i];
             }
@@ -1842,7 +1804,7 @@ describe(
           1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,
         ]);
         const mockBuffer = {
-          getBufferData: function (outputArray) {
+          copyCpuData: function (outputArray) {
             for (let i = 0; i < readbackData.length; i++) {
               outputArray[i] = readbackData[i];
             }
@@ -2057,7 +2019,7 @@ describe(
         const stride = 40; // 10 floats * 4 bytes
         const mockBuffer = {
           sizeInBytes: interleavedData.byteLength,
-          getBufferData: function (outputArray, srcByteOffset) {
+          copyCpuData: function (outputArray, srcByteOffset) {
             srcByteOffset = srcByteOffset ?? 0;
             const src = new Uint8Array(
               interleavedData.buffer,

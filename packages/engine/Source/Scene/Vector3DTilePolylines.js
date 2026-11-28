@@ -16,10 +16,11 @@ import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import VertexArray from "../Renderer/VertexArray.js";
-import PolylineCommon from "../Shaders/PolylineCommon.js";
-import Vector3DTilePolylinesVS from "../Shaders/Vector3DTilePolylinesVS.js";
+import polylineJoin from "../Shaders/WebGPU/PolylineJoin.js";
+import vectorTileFeature from "../Shaders/WebGPU/VectorTileFeature.js";
+import vectorTilePolyline from "../Shaders/WebGPU/VectorTilePolyline.js";
+import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
 import BlendingState from "./BlendingState.js";
 import Cesium3DTileFeature from "./Cesium3DTileFeature.js";
 
@@ -306,7 +307,7 @@ function finishVertexArray(polylines, context) {
     });
     const idBuffer = Buffer.createVertexBuffer({
       context: context,
-      typedArray: vertexBatchIds,
+      typedArray: Uint32Array.from(vertexBatchIds),
       usage: BufferUsage.STATIC_DRAW,
     });
 
@@ -348,7 +349,7 @@ function finishVertexArray(polylines, context) {
       {
         index: attributeLocations.a_batchId,
         vertexBuffer: idBuffer,
-        componentDatatype: ComponentDatatype.UNSIGNED_SHORT,
+        componentDatatype: ComponentDatatype.UNSIGNED_INT,
         componentsPerAttribute: 1,
       },
     ];
@@ -431,53 +432,66 @@ function createRenderStates(primitive) {
   });
 }
 
-const PolylineFS =
-  "uniform vec4 u_highlightColor; \n" +
-  "void main()\n" +
-  "{\n" +
-  "    out_FragColor = u_highlightColor;\n" +
-  "}\n";
+const polylineSource = `${polylineJoin}\n${vectorTileFeature}\n${weightedTranslucency}\n${vectorTilePolyline}`;
+const polylineUniforms = new Float32Array(44);
+
+function bindPolyline(pipeline, command, context) {
+  const values = polylineUniforms;
+  const state = context.uniformState;
+  const uniforms = command.uniformMap;
+  Matrix4.pack(uniforms.u_modifiedModelView(), values, 0);
+  Matrix4.pack(state.projection, values, 16);
+  values[32] = state.viewport.width;
+  values[33] = state.viewport.height;
+  values[34] = state.pixelRatio;
+  values[35] = command.owner._batchTable.featuresLength;
+  values[36] = state.currentFrustum.x;
+  values[37] = state.farDepthFromNearPlusOne;
+  values[38] = state.oneOverLog2FarDepthFromNearPlusOne;
+  values[39] = state.frameState.useLogDepth ? 1.0 : 0.0;
+  Color.pack(uniforms.u_highlightColor(), values, 40);
+  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
+  context.destroyAfterFrame(buffer);
+  const style = uniforms.tile_batchTexture?.() ?? context.defaultTexture;
+  const entries = [
+    { binding: 0, resource: { buffer: buffer._getBuffer() } },
+    { binding: 1, resource: style.view },
+  ];
+  if (command.shaderProgram.fragmentShaderEntryPoint === "pick") {
+    const pick = uniforms.tile_pickTexture?.() ?? context.defaultTexture;
+    entries.push({ binding: 2, resource: pick.view });
+  }
+  return [
+    context.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries,
+    }),
+  ];
+}
 
 function createShaders(primitive, context) {
   if (defined(primitive._sp)) {
     return;
   }
 
-  const batchTable = primitive._batchTable;
-
-  const vsSource = batchTable.getVertexShaderCallback(
-    false,
-    "a_batchId",
-    undefined,
-  )(Vector3DTilePolylinesVS);
-  const fsSource = batchTable.getFragmentShaderCallback(
-    false,
-    undefined,
-    false,
-  )(PolylineFS);
-
-  const vs = new ShaderSource({
-    defines: ["VECTOR_TILE", "CLIP_POLYLINE"],
-    sources: [PolylineCommon, vsSource],
-  });
-  const fs = new ShaderSource({
-    defines: ["VECTOR_TILE"],
-    sources: [fsSource],
-  });
-
   primitive._sp = ShaderProgram.fromCache({
-    context: context,
-    vertexShaderSource: vs,
-    fragmentShaderSource: fs,
-    attributeLocations: attributeLocations,
+    context,
+    vertexShaderSource: polylineSource,
+    fragmentShaderSource: polylineSource,
+    vertexShaderEntryPoint: "vertex",
+    fragmentShaderEntryPoint: "fragment",
+    pickFragmentEntryPoint: "pick",
+    oitFragmentEntryPoint: "oit",
+    getBindGroups: bindPolyline,
+    bindingKey: "vector-tile-polyline",
   });
 }
 
 function queueCommands(primitive, frameState) {
   if (!defined(primitive._command)) {
-    const uniformMap = primitive._batchTable.getUniformMapCallback()(
-      primitive._uniformMap,
-    );
+    const combineUniforms = primitive._batchTable.getUniformMapCallback();
+    const uniformMap =
+      combineUniforms?.(primitive._uniformMap) ?? primitive._uniformMap;
     primitive._command = new DrawCommand({
       owner: primitive,
       vertexArray: primitive._va,

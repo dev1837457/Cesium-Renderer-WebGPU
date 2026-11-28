@@ -1,25 +1,19 @@
 import {
-  BoxGeometry,
   Cartesian3,
   Check,
   DeveloperError,
-  GeometryPipeline,
+  Matrix3,
   Matrix4,
-  VertexFormat,
   defined,
   destroyObject,
 } from "@cesium/core";
-import BufferUsage from "../Renderer/BufferUsage.js";
+import Buffer from "../Renderer/Buffer.js";
 import CubeMap from "../Renderer/CubeMap.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import loadCubeMap from "../Renderer/loadCubeMap.js";
 import RenderState from "../Renderer/RenderState.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
-import VertexArray from "../Renderer/VertexArray.js";
-import SkyBoxFS from "../Shaders/SkyBoxFS.js";
-import SkyBoxVS from "../Shaders/SkyBoxVS.js";
-import CubeMapPanoramaVS from "../Shaders/CubeMapPanoramaVS.js";
+import panoramaSource from "../Shaders/WebGPU/CubeMapPanorama.js";
 import BlendingState from "./BlendingState.js";
 import SceneMode from "./SceneMode.js";
 import Pass from "../Renderer/Pass.js";
@@ -109,7 +103,6 @@ function CubeMapPanorama(options) {
   });
   this._cubeMap = undefined;
 
-  this._attributeLocations = undefined;
   this._useHdr = undefined;
   this._hasError = false;
   this._error = undefined;
@@ -148,6 +141,47 @@ Object.defineProperties(CubeMapPanorama.prototype, {
   },
 });
 
+const rotationScratch = new Matrix3();
+const projectionRotationScratch = new Matrix4();
+const panoramaUniforms = new Float32Array(20);
+
+function bindPanorama(pipeline, command, context) {
+  const owner = command.owner;
+  const state = context.uniformState;
+  const transform = owner._transform ?? state.temeToPseudoFixedMatrix;
+  const rotation = Matrix3.multiply(
+    state.viewRotation,
+    transform,
+    rotationScratch,
+  );
+  const projectionRotation = Matrix4.fromRotationTranslation(
+    rotation,
+    Cartesian3.ZERO,
+    projectionRotationScratch,
+  );
+  Matrix4.multiply(state.projection, projectionRotation, projectionRotation);
+  Matrix4.pack(projectionRotation, panoramaUniforms);
+  panoramaUniforms[16] = state.entireFrustum.y;
+  panoramaUniforms[17] = owner._morphTime;
+  panoramaUniforms[18] = owner._useHdr ? state.gamma : 1;
+
+  const values = Buffer.createUniformBuffer({
+    context,
+    typedArray: panoramaUniforms,
+  });
+  context.destroyAfterFrame(values);
+  return [
+    context.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: values._getBuffer() } },
+        { binding: 1, resource: owner._cubeMap.view },
+        { binding: 2, resource: owner._cubeMap.gpuSampler },
+      ],
+    }),
+  ];
+}
+
 /**
  * Called when {@link Viewer} or {@link CesiumWidget} render the scene to
  * get the draw commands needed to render this primitive.
@@ -160,8 +194,9 @@ Object.defineProperties(CubeMapPanorama.prototype, {
  * @exception {DeveloperError} this.sources properties must all be the same type.
  */
 CubeMapPanorama.prototype.update = function (frameState, useHdr) {
-  const that = this;
   const { mode, passes, context, panoramaCommandList } = frameState;
+  this._useHdr = useHdr;
+  this._morphTime = frameState.morphTime;
 
   if (!this.show) {
     return undefined;
@@ -216,16 +251,22 @@ CubeMapPanorama.prototype.update = function (frameState, useHdr) {
     if (typeof sources.positiveX === "string") {
       // Given urls for cube-map images.  Load them.
       loadCubeMap(context, this._sources)
-        .then(function (cubeMap) {
-          that._cubeMap = that._cubeMap && that._cubeMap.destroy();
-          that._cubeMap = cubeMap;
+        .then((cubeMap) => {
+          if (this.isDestroyed() || this.sources !== sources) {
+            cubeMap.destroy();
+            return;
+          }
+          this._cubeMap = this._cubeMap && this._cubeMap.destroy();
+          this._cubeMap = cubeMap;
         })
         .catch((error) => {
           // Defer throwing the error until the next call to update to prevent
           // test from failing in `afterAll` if this is rejected after the test
           // using the Skybox ends.  See https://github.com/CesiumGS/cesium/pull/12307
-          this._hasError = true;
-          this._error = error;
+          if (!this.isDestroyed() && this.sources === sources) {
+            this._hasError = true;
+            this._error = error;
+          }
         });
     } else {
       this._cubeMap = this._cubeMap && this._cubeMap.destroy();
@@ -240,30 +281,7 @@ CubeMapPanorama.prototype.update = function (frameState, useHdr) {
   const command = this._command;
 
   if (!defined(command.vertexArray)) {
-    command.uniformMap = {
-      u_cubeMap: function () {
-        return that._cubeMap;
-      },
-      u_cubeMapPanoramaTransform: function () {
-        return that._transform;
-      },
-    };
-
-    const geometry = BoxGeometry.createGeometry(
-      BoxGeometry.fromDimensions({
-        dimensions: new Cartesian3(2.0, 2.0, 2.0),
-        vertexFormat: VertexFormat.POSITION_ONLY,
-      }),
-    );
-    const attributeLocations = (this._attributeLocations =
-      GeometryPipeline.createAttributeLocations(geometry));
-
-    command.vertexArray = VertexArray.fromGeometry({
-      context: context,
-      geometry: geometry,
-      attributeLocations: attributeLocations,
-      bufferUsage: BufferUsage.STATIC_DRAW,
-    });
+    command.vertexArray = CubeMap.createVertexArray(context);
 
     // no depth test/write
     command.renderState = RenderState.fromCache({
@@ -274,21 +292,16 @@ CubeMapPanorama.prototype.update = function (frameState, useHdr) {
     this._addToPanoramaCommandList = true;
   }
 
-  if (!defined(command.shaderProgram) || this._useHdr !== useHdr) {
-    const fs = new ShaderSource({
-      defines: [useHdr ? "HDR" : ""],
-      sources: [SkyBoxFS],
-    });
+  if (!defined(command.shaderProgram)) {
     command.shaderProgram = ShaderProgram.fromCache({
-      context: context,
-      //vertexShaderSource: SkyBoxVS,
-      vertexShaderSource: defined(this._transform)
-        ? CubeMapPanoramaVS
-        : SkyBoxVS,
-      fragmentShaderSource: fs,
-      attributeLocations: this._attributeLocations,
+      context,
+      vertexShaderSource: panoramaSource,
+      fragmentShaderSource: panoramaSource,
+      vertexShaderEntryPoint: "vertex",
+      fragmentShaderEntryPoint: "fragment",
+      bindingKey: "cube-map-panorama",
+      getBindGroups: bindPanorama,
     });
-    this._useHdr = useHdr;
     this._addToPanoramaCommandList = true;
   }
 

@@ -5,7 +5,7 @@ import { defined, getTimestamp } from "@cesium/core";
 /**
  * Calls a function repeatedly until it returns a truthy value.
  *
- * @param {function(): any} f The function to call on each poll. Polling stops once it returns a truthy value.
+ * @param {function(): any} f The function to call on each poll. Polling stops once it returns or resolves to a truthy value.
  * @param {object} [options] Object with the following properties:
  * @param {number} [options.pollInterval=1] The time in milliseconds between polls.
  * @param {number} [options.timeout=5000] The time in milliseconds after which the promise is rejected.
@@ -21,14 +21,14 @@ function pollToPromise(f, options) {
     const startTimestamp = getTimestamp();
     const endTimestamp = startTimestamp + timeout;
 
-    function poller() {
+    async function poller() {
       if (defined(isCanceled) && isCanceled()) {
         return;
       }
 
       let result;
       try {
-        result = f();
+        result = await f();
       } catch (e) {
         reject(e);
         return;

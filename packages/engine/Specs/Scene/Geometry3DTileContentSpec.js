@@ -203,33 +203,39 @@ describe(
       tileset = tileset && !tileset.isDestroyed() && tileset.destroy();
     });
 
-    function expectPick(scene) {
-      expect(scene).toPickAndCall(function (result) {
-        expect(result).toBeDefined();
+    async function expectPick(scene) {
+      await expectAsync(Promise.resolve(scene)).toPickAndCall(
+        async function (result) {
+          expect(result).toBeDefined();
 
-        result.color = Color.clone(Color.YELLOW, result.color);
+          result.color = Color.clone(Color.YELLOW, result.color);
 
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba[0]).toBeGreaterThan(0);
-          expect(rgba[1]).toBeGreaterThan(0);
-          expect(rgba[2]).toEqual(0);
-          expect(rgba[3]).toEqual(255);
-        });
+          await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+            function (rgba) {
+              expect(rgba[0]).toBeGreaterThan(0);
+              expect(rgba[1]).toBeGreaterThan(0);
+              expect(rgba[2]).toEqual(0);
+              expect(rgba[3]).toEqual(255);
+            },
+          );
 
-        // Turn show off and on
-        result.show = false;
-        expect(scene).toRender([255, 0, 0, 255]);
-        result.show = true;
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba[0]).toBeGreaterThan(0);
-          expect(rgba[1]).toBeGreaterThan(0);
-          expect(rgba[2]).toEqual(0);
-          expect(rgba[3]).toEqual(255);
-        });
-      });
+          // Turn show off and on
+          result.show = false;
+          await expectAsync(Promise.resolve(scene)).toRender([255, 0, 0, 255]);
+          result.show = true;
+          await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+            function (rgba) {
+              expect(rgba[0]).toBeGreaterThan(0);
+              expect(rgba[1]).toBeGreaterThan(0);
+              expect(rgba[2]).toEqual(0);
+              expect(rgba[3]).toEqual(255);
+            },
+          );
+        },
+      );
     }
 
-    function verifyPick(scene) {
+    async function verifyPick(scene) {
       const center = Rectangle.center(tilesetRectangle);
       const ulRect = new Rectangle(
         tilesetRectangle.west,
@@ -260,25 +266,25 @@ describe(
         ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
         new Cartesian3(0.0, 0.0, 5.0),
       );
-      expectPick(scene);
+      await expectPick(scene);
       scene.camera.lookAt(
         ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
         new Cartesian3(0.0, 0.0, 5.0),
       );
-      expectPick(scene);
+      await expectPick(scene);
       scene.camera.lookAt(
         ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
         new Cartesian3(0.0, 0.0, 5.0),
       );
-      expectPick(scene);
+      await expectPick(scene);
       scene.camera.lookAt(
         ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
         new Cartesian3(0.0, 0.0, 5.0),
       );
-      expectPick(scene);
+      await expectPick(scene);
     }
 
-    function expectRender(scene, color) {
+    async function expectRender(scene, color) {
       const center = Rectangle.center(tilesetRectangle);
       const ulRect = new Rectangle(
         tilesetRectangle.west,
@@ -309,44 +315,44 @@ describe(
         ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
         new Cartesian3(0.0, 0.0, 5.0),
       );
-      expect(scene).toRender(color);
+      await expectAsync(Promise.resolve(scene)).toRender(color);
       scene.camera.lookAt(
         ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
         new Cartesian3(0.0, 0.0, 5.0),
       );
-      expect(scene).toRender(color);
+      await expectAsync(Promise.resolve(scene)).toRender(color);
       scene.camera.lookAt(
         ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
         new Cartesian3(0.0, 0.0, 5.0),
       );
-      expect(scene).toRender(color);
+      await expectAsync(Promise.resolve(scene)).toRender(color);
       scene.camera.lookAt(
         ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
         new Cartesian3(0.0, 0.0, 5.0),
       );
-      expect(scene).toRender(color);
+      await expectAsync(Promise.resolve(scene)).toRender(color);
     }
 
-    function verifyRender(tileset, scene) {
+    async function verifyRender(tileset, scene) {
       tileset.style = undefined;
-      expectRender(scene, [255, 255, 255, 255]);
+      await expectRender(scene, [255, 255, 255, 255]);
 
       tileset.style = new Cesium3DTileStyle({
         show: "false",
       });
 
-      expectRender(scene, [255, 0, 0, 255]);
+      await expectRender(scene, [255, 0, 0, 255]);
       tileset.style = new Cesium3DTileStyle({
         show: "true",
       });
 
-      expectRender(scene, [255, 255, 255, 255]);
+      await expectRender(scene, [255, 255, 255, 255]);
 
       tileset.style = new Cesium3DTileStyle({
         color: "rgba(0, 0, 255, 1.0)",
       });
 
-      expectRender(scene, [0, 0, 255, 255]);
+      await expectRender(scene, [0, 0, 255, 255]);
       return tileset;
     }
 
@@ -356,16 +362,16 @@ describe(
       return Cesium3DTilesTester.loadTileset(scene, geometryBoxes, {
         classificationType: ClassificationType.CESIUM_3D_TILE,
       })
-        .then(function (tileset) {
+        .then(async function (tileset) {
           globePrimitive.show = false;
           tilesetPrimitive.show = true;
-          return verifyRender(tileset, scene);
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
           globePrimitive.show = true;
           tilesetPrimitive.show = false;
-          expectRender(scene, depthColor);
+          await expectRender(scene, depthColor);
           globePrimitive.show = true;
           tilesetPrimitive.show = true;
         });
@@ -377,16 +383,16 @@ describe(
       return Cesium3DTilesTester.loadTileset(scene, geometryBoxes, {
         classificationType: ClassificationType.TERRAIN,
       })
-        .then(function (tileset) {
+        .then(async function (tileset) {
           globePrimitive.show = false;
           tilesetPrimitive.show = true;
-          expectRender(scene, depthColor);
+          await expectRender(scene, depthColor);
           globePrimitive.show = true;
           tilesetPrimitive.show = false;
-          return verifyRender(tileset, scene);
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
           globePrimitive.show = true;
           tilesetPrimitive.show = true;
         });
@@ -398,19 +404,19 @@ describe(
       return Cesium3DTilesTester.loadTileset(scene, geometryBoxes, {
         classificationType: ClassificationType.BOTH,
       })
-        .then(function (tileset) {
+        .then(async function (tileset) {
           globePrimitive.show = false;
           tilesetPrimitive.show = true;
-          return verifyRender(tileset, scene);
+          return await verifyRender(tileset, scene);
         })
-        .then(function (tileset) {
-          verifyPick(scene);
+        .then(async function (tileset) {
+          await verifyPick(scene);
           globePrimitive.show = true;
           tilesetPrimitive.show = false;
-          return verifyRender(tileset, scene);
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
           globePrimitive.show = true;
           tilesetPrimitive.show = true;
         });
@@ -419,11 +425,11 @@ describe(
     it("renders boxes", function () {
       scene.primitives.add(globePrimitive);
       return Cesium3DTilesTester.loadTileset(scene, geometryBoxes)
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
@@ -433,22 +439,22 @@ describe(
         scene,
         geometryBoxesBatchedChildren,
       )
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
     it("renders boxes with a batch table", function () {
       scene.primitives.add(globePrimitive);
       return Cesium3DTilesTester.loadTileset(scene, geometryBoxesWithBatchTable)
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
@@ -458,33 +464,33 @@ describe(
         scene,
         geometryBoxesBatchedChildrenWithBatchTable,
       )
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
     it("renders boxes with batch ids", function () {
       scene.primitives.add(globePrimitive);
       return Cesium3DTilesTester.loadTileset(scene, geometryBoxesWithBatchIds)
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
     it("renders cylinders", function () {
       scene.primitives.add(globePrimitive);
       return Cesium3DTilesTester.loadTileset(scene, geometryCylinders)
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
@@ -494,11 +500,11 @@ describe(
         scene,
         geometryCylindersBatchedChildren,
       )
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
@@ -508,11 +514,11 @@ describe(
         scene,
         geometryCylindersWithBatchTable,
       )
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
@@ -522,11 +528,11 @@ describe(
         scene,
         geometryCylindersBatchedChildrenWithBatchTable,
       )
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
@@ -536,22 +542,22 @@ describe(
         scene,
         geometryCylindersWithBatchIds,
       )
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
     it("renders ellipsoids", function () {
       scene.primitives.add(globePrimitive);
       return Cesium3DTilesTester.loadTileset(scene, geometryEllipsoids)
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
@@ -561,11 +567,11 @@ describe(
         scene,
         geometryEllipsoidsBatchedChildren,
       )
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
@@ -575,11 +581,11 @@ describe(
         scene,
         geometryEllipsoidsWithBatchTable,
       )
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
@@ -589,11 +595,11 @@ describe(
         scene,
         geometryEllipsoidsBatchedChildrenWithBatchTable,
       )
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
@@ -603,22 +609,22 @@ describe(
         scene,
         geometryEllipsoidsWithBatchIds,
       )
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
     it("renders spheres", function () {
       scene.primitives.add(globePrimitive);
       return Cesium3DTilesTester.loadTileset(scene, geometrySpheres)
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
@@ -628,11 +634,11 @@ describe(
         scene,
         geometrySpheresBatchedChildren,
       )
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
@@ -642,11 +648,11 @@ describe(
         scene,
         geometrySpheresWithBatchTable,
       )
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
@@ -656,55 +662,55 @@ describe(
         scene,
         geometrySpheresBatchedChildrenWithBatchTable,
       )
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
     it("renders spheres with batch ids", function () {
       scene.primitives.add(globePrimitive);
       return Cesium3DTilesTester.loadTileset(scene, geometrySpheresWithBatchIds)
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
     it("renders all geometries", function () {
       scene.primitives.add(globePrimitive);
       return Cesium3DTilesTester.loadTileset(scene, geometryAll)
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
     it("renders batched all geometries", function () {
       scene.primitives.add(globePrimitive);
       return Cesium3DTilesTester.loadTileset(scene, geometryAllBatchedChildren)
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
     it("renders all geometries with a batch table", function () {
       scene.primitives.add(globePrimitive);
       return Cesium3DTilesTester.loadTileset(scene, geometryAllWithBatchTable)
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
@@ -714,22 +720,22 @@ describe(
         scene,
         geometryAllBatchedChildrenWithBatchTable,
       )
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
     it("renders all geometries with batch ids", function () {
       scene.primitives.add(globePrimitive);
       return Cesium3DTilesTester.loadTileset(scene, geometryAllWithBatchIds)
-        .then(function (tileset) {
-          return verifyRender(tileset, scene);
+        .then(async function (tileset) {
+          return await verifyRender(tileset, scene);
         })
-        .then(function () {
-          verifyPick(scene);
+        .then(async function () {
+          await verifyPick(scene);
         });
     });
 
@@ -737,7 +743,7 @@ describe(
       scene.primitives.add(globePrimitive);
       return Cesium3DTilesTester.loadTileset(scene, geometryAllWithBatchTable, {
         debugColorizeTiles: true,
-      }).then(function (tileset) {
+      }).then(async function (tileset) {
         const center = Rectangle.center(tilesetRectangle);
         const ulRect = new Rectangle(
           tilesetRectangle.west,
@@ -768,34 +774,42 @@ describe(
           ellipsoid.cartographicToCartesian(Rectangle.center(ulRect)),
           new Cartesian3(0.0, 0.0, 5.0),
         );
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-          expect(rgba).not.toEqual([255, 255, 255, 255]);
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+            expect(rgba).not.toEqual([255, 255, 255, 255]);
+          },
+        );
         scene.camera.lookAt(
           ellipsoid.cartographicToCartesian(Rectangle.center(urRect)),
           new Cartesian3(0.0, 0.0, 5.0),
         );
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-          expect(rgba).not.toEqual([255, 255, 255, 255]);
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+            expect(rgba).not.toEqual([255, 255, 255, 255]);
+          },
+        );
         scene.camera.lookAt(
           ellipsoid.cartographicToCartesian(Rectangle.center(llRect)),
           new Cartesian3(0.0, 0.0, 5.0),
         );
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-          expect(rgba).not.toEqual([255, 255, 255, 255]);
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+            expect(rgba).not.toEqual([255, 255, 255, 255]);
+          },
+        );
         scene.camera.lookAt(
           ellipsoid.cartographicToCartesian(Rectangle.center(lrRect)),
           new Cartesian3(0.0, 0.0, 5.0),
         );
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba).not.toEqual([0, 0, 0, 255]);
-          expect(rgba).not.toEqual([255, 255, 255, 255]);
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba).not.toEqual([0, 0, 0, 255]);
+            expect(rgba).not.toEqual([255, 255, 255, 255]);
+          },
+        );
       });
     });
 

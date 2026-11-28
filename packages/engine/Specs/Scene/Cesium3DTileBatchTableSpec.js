@@ -644,7 +644,7 @@ xdescribe(
 
     it("renders tileset with batch table", function () {
       return Cesium3DTilesTester.loadTileset(scene, withBatchTableUrl).then(
-        function (tileset) {
+        async function (tileset) {
           const content = tileset.root.content;
 
           // Each feature in the b3dm file has an id property from 0 to 9,
@@ -664,19 +664,19 @@ xdescribe(
             year: 2,
           });
 
-          Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+          await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
         },
       );
     });
 
     it("renders tileset without batch table", function () {
       return Cesium3DTilesTester.loadTileset(scene, withoutBatchTableUrl).then(
-        function (tileset) {
+        async function (tileset) {
           const content = tileset.root.content;
 
           expect(content.getFeature(2).getProperty("id")).toBeUndefined();
 
-          Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+          await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
         },
       );
     });
@@ -688,8 +688,8 @@ xdescribe(
       ContextLimits._maximumVertexTextureImageUnits = 0;
 
       return Cesium3DTilesTester.loadTileset(scene, withoutBatchTableUrl).then(
-        function (tileset) {
-          Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+        async function (tileset) {
+          await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
 
           // Re-enable VTF
           ContextLimits._maximumVertexTextureImageUnits =
@@ -704,12 +704,12 @@ xdescribe(
       ContextLimits._maximumTextureSize = 4;
 
       return Cesium3DTilesTester.loadTileset(scene, withoutBatchTableUrl).then(
-        function (tileset) {
+        async function (tileset) {
           const content = tileset.root.content;
           expect(content.featuresLength).toBeGreaterThan(
             ContextLimits._maximumTextureSize,
           );
-          Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+          await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
 
           // Reset maximum texture size
           ContextLimits._maximumTextureSize = maximumTextureSize;
@@ -719,51 +719,53 @@ xdescribe(
 
     it("renders with featuresLength of zero", function () {
       return Cesium3DTilesTester.loadTileset(scene, noBatchIdsUrl).then(
-        function (tileset) {
-          Cesium3DTilesTester.expectRender(scene, tileset);
+        async function (tileset) {
+          await Cesium3DTilesTester.expectRender(scene, tileset);
 
-          expect(scene).toPickAndCall(function (result) {
-            expect(result).toBeDefined();
-            expect(result.primitive).toBe(tileset);
-          });
+          await expectAsync(Promise.resolve(scene)).toPickAndCall(
+            function (result) {
+              expect(result).toBeDefined();
+              expect(result.primitive).toBe(tileset);
+            },
+          );
         },
       );
     });
 
-    function expectRenderTranslucent(tileset) {
+    async function expectRenderTranslucent(tileset) {
       const batchTable = tileset.root.content.batchTable;
 
       // Get initial color
       let opaqueColor;
-      Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
+      await Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
         opaqueColor = rgba;
       });
 
       // Render translucent
       batchTable.setAllColor(new Color(1.0, 1.0, 1.0, 0.5));
-      Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
+      await Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
         expect(rgba).not.toEqual(opaqueColor);
       });
 
       // Render restored to opaque
       batchTable.setAllColor(Color.WHITE);
-      Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
+      await Cesium3DTilesTester.expectRender(scene, tileset, function (rgba) {
         expect(rgba).toEqual(opaqueColor);
       });
 
       // Generate both translucent and opaque commands
       batchTable.setColor(0, new Color(1.0, 1.0, 1.0, 0.5));
-      Cesium3DTilesTester.expectRender(scene, tileset);
+      await Cesium3DTilesTester.expectRender(scene, tileset);
 
       // Fully transparent
       batchTable.setAllColor(new Color(1.0, 1.0, 1.0, 0.0));
-      Cesium3DTilesTester.expectRenderBlank(scene, tileset);
+      await Cesium3DTilesTester.expectRenderBlank(scene, tileset);
     }
 
     it("renders translucent style", function () {
       return Cesium3DTilesTester.loadTileset(scene, withoutBatchTableUrl).then(
-        function (tileset) {
-          expectRenderTranslucent(tileset);
+        async function (tileset) {
+          await expectRenderTranslucent(tileset);
         },
       );
     });
@@ -774,8 +776,8 @@ xdescribe(
         ContextLimits.maximumVertexTextureImageUnits;
       ContextLimits._maximumVertexTextureImageUnits = 0;
       return Cesium3DTilesTester.loadTileset(scene, withoutBatchTableUrl).then(
-        function (tileset) {
-          expectRenderTranslucent(tileset);
+        async function (tileset) {
+          await expectRenderTranslucent(tileset);
           // Re-enable VTF
           ContextLimits._maximumVertexTextureImageUnits =
             maximumVertexTextureImageUnits;
@@ -836,115 +838,143 @@ xdescribe(
       }).toThrowDeveloperError();
     });
 
-    function checkHierarchyStyling(tileset) {
+    async function checkHierarchyStyling(tileset) {
       // Check that a feature is colored from a generic batch table property.
       tileset.style = new Cesium3DTileStyle({
         color: "${height} === 6.0 ? color('red') : color('green')",
       });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(0); // Expect red
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeGreaterThan(0); // Expect red
+        },
+      );
 
       // Check that a feature is colored from a class property.
       tileset.style = new Cesium3DTileStyle({
         color: "${roof_name} === 'roof2' ? color('red') : color('green')",
       });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(0); // Expect red
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeGreaterThan(0); // Expect red
+        },
+      );
 
       // Check that a feature is colored from an inherited property.
       tileset.style = new Cesium3DTileStyle({
         color:
           "${building_name} === 'building2' ? color('red') : color('green')",
       });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(0); // Expect red
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeGreaterThan(0); // Expect red
+        },
+      );
 
       // Check isExactClass
       tileset.style = new Cesium3DTileStyle({
         color: "isExactClass('roof') ? color('red') : color('green')",
       });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(0); // Expect red
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeGreaterThan(0); // Expect red
+        },
+      );
       tileset.style = new Cesium3DTileStyle({
         color: "isExactClass('door') ? color('red') : color('green')",
       });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[1]).toBeGreaterThan(1); // Expect green
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[1]).toBeGreaterThan(1); // Expect green
+        },
+      );
 
       // Check isClass
       tileset.style = new Cesium3DTileStyle({
         color: "isClass('roof') ? color('red') : color('green')",
       });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(0); // Expect red
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeGreaterThan(0); // Expect red
+        },
+      );
       tileset.style = new Cesium3DTileStyle({
         color: "isClass('zone') ? color('red') : color('green')",
       });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(0); // Expect red
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeGreaterThan(0); // Expect red
+        },
+      );
 
       // Check getExactClassName
       tileset.style = new Cesium3DTileStyle({
         color: "getExactClassName() === 'roof' ? color('red') : color('green')",
       });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(0); // Expect red
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeGreaterThan(0); // Expect red
+        },
+      );
       tileset.style = new Cesium3DTileStyle({
         color: "getExactClassName() === 'zone' ? color('red') : color('green')",
       });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[1]).toBeGreaterThan(0); // Expect green
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[1]).toBeGreaterThan(0); // Expect green
+        },
+      );
     }
 
-    function checkHierarchyStylingNoParents(tileset) {
+    async function checkHierarchyStylingNoParents(tileset) {
       // Check that a feature is colored from a generic batch table property.
       tileset.style = new Cesium3DTileStyle({
         color: "${height} === 6.0 ? color('red') : color('green')",
       });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(0); // Expect red
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeGreaterThan(0); // Expect red
+        },
+      );
 
       // Check that a feature is colored from a class property.
       tileset.style = new Cesium3DTileStyle({
         color: "${roof_name} === 'roof2' ? color('red') : color('green')",
       });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(0); // Expect red
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeGreaterThan(0); // Expect red
+        },
+      );
 
       // Check isExactClass
       tileset.style = new Cesium3DTileStyle({
         color: "isExactClass('roof') ? color('red') : color('green')",
       });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(0); // Expect red
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeGreaterThan(0); // Expect red
+        },
+      );
 
       // Check isClass
       tileset.style = new Cesium3DTileStyle({
         color: "isClass('roof') ? color('red') : color('green')",
       });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(0); // Expect red
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeGreaterThan(0); // Expect red
+        },
+      );
 
       // Check getExactClassName
       tileset.style = new Cesium3DTileStyle({
         color: "getExactClassName() === 'roof' ? color('red') : color('green')",
       });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[0]).toBeGreaterThan(0); // Expect red
-      });
+      await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+        function (rgba) {
+          expect(rgba[0]).toBeGreaterThan(0); // Expect red
+        },
+      );
     }
 
     function checkHierarchyProperties(tileset, multipleParents) {
@@ -1057,8 +1087,8 @@ xdescribe(
 
     function checkBatchTableHierarchy(url, multipleParents) {
       return Cesium3DTilesTester.loadTileset(scene, url).then(
-        function (tileset) {
-          checkHierarchyStyling(tileset);
+        async function (tileset) {
+          await checkHierarchyStyling(tileset);
           checkHierarchyProperties(tileset, multipleParents);
         },
       );
@@ -1066,8 +1096,8 @@ xdescribe(
 
     function checkBatchTableHierarchyNoParents(url) {
       return Cesium3DTilesTester.loadTileset(scene, url).then(
-        function (tileset) {
-          checkHierarchyStylingNoParents(tileset);
+        async function (tileset) {
+          await checkHierarchyStylingNoParents(tileset);
           checkHierarchyPropertiesNoParents(tileset);
         },
       );
@@ -1106,13 +1136,13 @@ xdescribe(
 
     it("computes batchTableByteLength without a batch table", function () {
       return Cesium3DTilesTester.loadTileset(scene, withoutBatchTableUrl).then(
-        function (tileset) {
+        async function (tileset) {
           const content = tileset.root.content;
           const batchTable = content.batchTable;
           expect(batchTable.batchTableByteLength).toBe(0);
 
           // The batch texture isn't created until the first pick pass
-          scene.pickForSpecs();
+          await scene.pickForSpecs();
           const batchTextureSize = batchTable._batchTexture.byteLength;
           expect(batchTable.batchTableByteLength).toBe(batchTextureSize);
         },
@@ -1121,13 +1151,13 @@ xdescribe(
 
     it("batchTableByteLength does not count JSON batch table properties", function () {
       return Cesium3DTilesTester.loadTileset(scene, withBatchTableUrl).then(
-        function (tileset) {
+        async function (tileset) {
           const content = tileset.root.content;
           const batchTable = content.batchTable;
           expect(batchTable.batchTableByteLength).toBe(0);
 
           // The batch texture isn't created until the first pick pass
-          scene.pickForSpecs();
+          await scene.pickForSpecs();
           const batchTextureSize = batchTable._batchTexture.byteLength;
           expect(batchTable.batchTableByteLength).toBe(batchTextureSize);
         },
@@ -1138,7 +1168,7 @@ xdescribe(
       return Cesium3DTilesTester.loadTileset(
         scene,
         withBatchTableBinaryUrl,
-      ).then(function (tileset) {
+      ).then(async function (tileset) {
         const content = tileset.root.content;
         const batchTable = content.batchTable;
         const binaryPropertiesByteLength =
@@ -1148,7 +1178,7 @@ xdescribe(
         );
 
         // The batch texture isn't created until the first pick pass
-        scene.pickForSpecs();
+        await scene.pickForSpecs();
         const batchTextureSize = batchTable._batchTexture.byteLength;
         expect(batchTable.batchTableByteLength).toBe(
           binaryPropertiesByteLength + batchTextureSize,
@@ -1160,14 +1190,14 @@ xdescribe(
       return Cesium3DTilesTester.loadTileset(
         scene,
         batchTableHierarchyUrl,
-      ).then(function (tileset) {
+      ).then(async function (tileset) {
         const content = tileset.root.content;
         const batchTable = content.batchTable;
         const hierarchySize = batchTable._batchTableHierarchy.byteLength;
         expect(batchTable.batchTableByteLength).toBe(hierarchySize);
 
         // The batch texture isn't created until the first pick pass
-        scene.pickForSpecs();
+        await scene.pickForSpecs();
         const batchTextureSize = batchTable._batchTexture.byteLength;
         expect(batchTable.batchTableByteLength).toBe(
           hierarchySize + batchTextureSize,

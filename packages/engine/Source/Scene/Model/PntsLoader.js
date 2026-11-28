@@ -22,6 +22,7 @@ import DracoLoader from "../DracoLoader.js";
 import StructuralMetadata from "../StructuralMetadata.js";
 import ResourceLoader from "../ResourceLoader.js";
 import ModelComponents from "../ModelComponents.js";
+import ModelReader from "./ModelReader.js";
 import PntsParser from "../PntsParser.js";
 import ResourceLoaderState from "../ResourceLoaderState.js";
 import VertexAttributeSemantic from "../VertexAttributeSemantic.js";
@@ -381,7 +382,7 @@ function transcodeComponentType(value) {
   }
 }
 
-function makeAttribute(loader, attributeInfo, context) {
+function makeAttribute(loader, attributeInfo, context, count) {
   let typedArray = attributeInfo.typedArray;
   let quantization;
   if (attributeInfo.octEncoded) {
@@ -416,6 +417,7 @@ function makeAttribute(loader, attributeInfo, context) {
   attribute.setIndex = attributeInfo.setIndex;
   attribute.componentDatatype = attributeInfo.componentDatatype;
   attribute.type = attributeInfo.type;
+  attribute.count = count;
   attribute.normalized = attributeInfo.normalized ?? false;
   attribute.min = attributeInfo.min;
   attribute.max = attributeInfo.max;
@@ -429,7 +431,47 @@ function makeAttribute(loader, attributeInfo, context) {
     const packedColor = new Array(4);
     attribute.constant = Color.pack(attributeInfo.constantColor, packedColor);
   } else {
+    if (
+      attribute.semantic === VertexAttributeSemantic.COLOR &&
+      typedArray instanceof Uint8Array &&
+      attribute.type === AttributeType.VEC3
+    ) {
+      // WebGPU exposes an unorm8x4 vertex format for packed colors.
+      const rgba = new Uint8Array(count * 4);
+      for (let i = 0; i < count; i++) {
+        rgba[i * 4] = typedArray[i * 3];
+        rgba[i * 4 + 1] = typedArray[i * 3 + 1];
+        rgba[i * 4 + 2] = typedArray[i * 3 + 2];
+        rgba[i * 4 + 3] = 255;
+      }
+      typedArray = rgba;
+      attribute.type = AttributeType.VEC4;
+    }
+    const isSpatialAttribute =
+      attribute.semantic === VertexAttributeSemantic.POSITION ||
+      attribute.semantic === VertexAttributeSemantic.NORMAL;
+    if (
+      isSpatialAttribute &&
+      (quantization !== undefined || !(typedArray instanceof Float32Array))
+    ) {
+      attribute.typedArray = typedArray;
+      const decoded = ModelReader.readAttributeAsTypedArray(attribute);
+      typedArray =
+        decoded instanceof Float32Array ? decoded : Float32Array.from(decoded);
+      attribute.componentDatatype = ComponentDatatype.FLOAT;
+      attribute.quantization = undefined;
+      attribute.normalized = false;
+      attribute.typedArray = undefined;
+    }
+    if (
+      attribute.semantic === VertexAttributeSemantic.FEATURE_ID &&
+      typedArray.BYTES_PER_ELEMENT < 4
+    ) {
+      typedArray = Uint32Array.from(typedArray);
+      attribute.componentDatatype = ComponentDatatype.UNSIGNED_INT;
+    }
     const buffer = Buffer.createVertexBuffer({
+      keepCpuCopy: true,
       typedArray: typedArray,
       context: context,
       usage: BufferUsage.STATIC_DRAW,
@@ -516,35 +558,20 @@ const defaultColorAttribute = {
 
 function makeAttributes(loader, parsedContent, context) {
   const attributes = [];
-  let attribute;
-  const positions = parsedContent.positions;
+  const count = parsedContent.pointsLength;
+  const { positions, normals, colors, batchIds } = parsedContent;
   if (defined(positions)) {
     computeApproximateExtrema(positions);
-    attribute = makeAttribute(loader, positions, context);
-    attribute.count = parsedContent.pointsLength;
-    attributes.push(attribute);
+    attributes.push(makeAttribute(loader, positions, context, count));
   }
-
-  if (defined(parsedContent.normals)) {
-    attribute = makeAttribute(loader, parsedContent.normals, context);
-    attribute.count = parsedContent.pointsLength;
-    attributes.push(attribute);
+  if (defined(normals)) {
+    attributes.push(makeAttribute(loader, normals, context, count));
   }
-
-  if (defined(parsedContent.colors)) {
-    attribute = makeAttribute(loader, parsedContent.colors, context);
-    attribute.count = parsedContent.pointsLength;
-    attributes.push(attribute);
-  } else {
-    attribute = makeAttribute(loader, defaultColorAttribute, context);
-    attribute.count = parsedContent.pointsLength;
-    attributes.push(attribute);
-  }
-
-  if (defined(parsedContent.batchIds)) {
-    attribute = makeAttribute(loader, parsedContent.batchIds, context);
-    attribute.count = parsedContent.pointsLength;
-    attributes.push(attribute);
+  attributes.push(
+    makeAttribute(loader, colors ?? defaultColorAttribute, context, count),
+  );
+  if (defined(batchIds)) {
+    attributes.push(makeAttribute(loader, batchIds, context, count));
   }
 
   return attributes;
@@ -688,6 +715,7 @@ function addPropertyAttributesToPrimitive(
 
     // Upload the typed array to the GPU and free the CPU copy.
     const buffer = Buffer.createVertexBuffer({
+      keepCpuCopy: true,
       typedArray: customAttribute.typedArray,
       context: context,
       usage: BufferUsage.STATIC_DRAW,

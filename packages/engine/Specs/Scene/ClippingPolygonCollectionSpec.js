@@ -92,10 +92,6 @@ describe("Scene/ClippingPolygonCollection", function () {
 
   it("requestRectangleData packs textures for a polygon with a hole", function () {
     const scene = createScene();
-    if (!scene.context.webgl2) {
-      scene.destroyForSpecs();
-      return;
-    }
 
     const polygons = new ClippingPolygonCollection({
       polygons: [new ClippingPolygon({ positions, holes: [holePositions] })],
@@ -221,7 +217,7 @@ describe("Scene/ClippingPolygonCollection", function () {
     expect(() => {
       polygons.update(scene.frameState);
     }).toThrowError(
-      "ClippingPolygonCollections are only supported for WebGL 2.",
+      "Clipping polygon collections require floating-point textures.",
     );
 
     scene.destroyForSpecs();
@@ -229,10 +225,6 @@ describe("Scene/ClippingPolygonCollection", function () {
 
   it("does not repack polygon data if the polygons are unchanged", function () {
     const scene = createScene();
-    if (!scene.context.webgl2) {
-      scene.destroyForSpecs();
-      return;
-    }
 
     const polygon = new ClippingPolygon({ positions });
     const polygons = new ClippingPolygonCollection({
@@ -527,10 +519,6 @@ describe("Scene/ClippingPolygonCollection", function () {
 
   it("requestRectangleData packs textures for an overlapping rectangle", function () {
     const scene = createScene();
-    if (!scene.context.webgl2) {
-      scene.destroyForSpecs();
-      return;
-    }
 
     const polygons = new ClippingPolygonCollection({
       polygons: [new ClippingPolygon({ positions })],
@@ -554,10 +542,6 @@ describe("Scene/ClippingPolygonCollection", function () {
 
   it("requestRectangleData returns empty data for a non-overlapping rectangle", function () {
     const scene = createScene();
-    if (!scene.context.webgl2) {
-      scene.destroyForSpecs();
-      return;
-    }
 
     const polygons = new ClippingPolygonCollection({
       polygons: [new ClippingPolygon({ positions })],
@@ -575,10 +559,6 @@ describe("Scene/ClippingPolygonCollection", function () {
 
   it("requestRectangleData returns empty data when there are no polygons", function () {
     const scene = createScene();
-    if (!scene.context.webgl2) {
-      scene.destroyForSpecs();
-      return;
-    }
 
     const polygons = new ClippingPolygonCollection();
 
@@ -594,10 +574,6 @@ describe("Scene/ClippingPolygonCollection", function () {
 
   it("releaseRectangleData destroys the packed textures", function () {
     const scene = createScene();
-    if (!scene.context.webgl2) {
-      scene.destroyForSpecs();
-      return;
-    }
 
     const polygons = new ClippingPolygonCollection({
       polygons: [new ClippingPolygon({ positions })],

@@ -124,8 +124,10 @@ function pickingScenario() {
   // then request a new render frame.
   let lastPicked;
   handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-  handler.setInputAction(function (movement) {
-    const pickedObject = scene.pick(movement.endPosition);
+  handler.setInputAction(async function (movement) {
+    const pickedObject = /** @type {{id?: Cesium.Entity} | undefined} */ (
+      await scene.pick(movement.endPosition)
+    );
     if (Cesium.defined(pickedObject) && pickedObject.id === entity) {
       if (Cesium.defined(lastPicked)) {
         return;

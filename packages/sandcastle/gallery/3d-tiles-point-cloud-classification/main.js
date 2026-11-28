@@ -58,7 +58,9 @@ const highlighted = {
 };
 
 // Color a feature yellow on hover.
-viewer.screenSpaceEventHandler.setInputAction(function onMouseMove(movement) {
+viewer.screenSpaceEventHandler.setInputAction(async function onMouseMove(
+  movement,
+) {
   // If a feature was previously highlighted, undo the highlight
   if (Cesium.defined(highlighted.feature)) {
     highlighted.feature.color = highlighted.originalColor;
@@ -66,7 +68,9 @@ viewer.screenSpaceEventHandler.setInputAction(function onMouseMove(movement) {
   }
 
   // Pick a new feature
-  const pickedFeature = viewer.scene.pick(movement.endPosition);
+  const pickedFeature = /** @type {Cesium.Cesium3DTileFeature | undefined} */ (
+    await viewer.scene.pick(movement.endPosition)
+  );
   if (!Cesium.defined(pickedFeature)) {
     return;
   }

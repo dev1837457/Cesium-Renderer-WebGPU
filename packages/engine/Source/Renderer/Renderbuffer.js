@@ -1,107 +1,84 @@
-import {
-  Check,
-  DeveloperError,
-  Frozen,
-  defined,
-  destroyObject,
-} from "@cesium/core";
-import ContextLimits from "./ContextLimits.js";
+import { DeveloperError, destroyObject } from "@cesium/core";
 import RenderbufferFormat from "./RenderbufferFormat.js";
 
+const formats = {
+  [RenderbufferFormat.RGBA4]: "rgba8unorm",
+  [RenderbufferFormat.RGBA8]: "rgba8unorm",
+  [RenderbufferFormat.RGBA16F]: "rgba16float",
+  [RenderbufferFormat.RGBA32F]: "rgba32float",
+  [RenderbufferFormat.RGB5_A1]: "rgba8unorm",
+  [RenderbufferFormat.RGB565]: "rgba8unorm",
+  [RenderbufferFormat.DEPTH_COMPONENT16]: "depth16unorm",
+  [RenderbufferFormat.STENCIL_INDEX8]: "stencil8",
+  [RenderbufferFormat.DEPTH_STENCIL]: "depth24plus-stencil8",
+  [RenderbufferFormat.DEPTH24_STENCIL8]: "depth24plus-stencil8",
+};
+
 /**
+ * An attachment-only texture.
  * @private
  */
-function Renderbuffer(options) {
-  options = options ?? Frozen.EMPTY_OBJECT;
-
-  //>>includeStart('debug', pragmas.debug);
-  Check.defined("options.context", options.context);
-  //>>includeEnd('debug');
-
-  const context = options.context;
-  const gl = context._gl;
-  const maximumRenderbufferSize = ContextLimits.maximumRenderbufferSize;
-
-  const format = options.format ?? RenderbufferFormat.RGBA4;
-  const width = defined(options.width)
-    ? options.width
-    : context.drawingBufferWidth;
-  const height = defined(options.height)
-    ? options.height
-    : context.drawingBufferHeight;
-  const numSamples = options.numSamples ?? 1;
-
-  //>>includeStart('debug', pragmas.debug);
-  if (!RenderbufferFormat.validate(format)) {
-    throw new DeveloperError("Invalid format.");
-  }
-
-  Check.typeOf.number.greaterThan("width", width, 0);
-
-  if (width > maximumRenderbufferSize) {
+function Renderbuffer(options = {}) {
+  const { context } = options;
+  if (context?.device === undefined) {
     throw new DeveloperError(
-      `Width must be less than or equal to the maximum renderbuffer size (${maximumRenderbufferSize}).  Check maximumRenderbufferSize.`,
+      "A WebGPU context is required to create a renderbuffer.",
     );
   }
-
-  Check.typeOf.number.greaterThan("height", height, 0);
-
-  if (height > maximumRenderbufferSize) {
+  const limit = context.device.limits.maxTextureDimension2D;
+  const format = options.format ?? RenderbufferFormat.RGBA8;
+  this.format =
+    formats[format] ?? (typeof format === "string" ? format : undefined);
+  this.width = options.width ?? context.drawingBufferWidth;
+  this.height = options.height ?? context.drawingBufferHeight;
+  this.sampleCount = options.numSamples ?? 1;
+  if (
+    this.format === undefined ||
+    ![1, 4].includes(this.sampleCount) ||
+    !Number.isSafeInteger(this.width) ||
+    this.width < 1 ||
+    this.width > limit ||
+    !Number.isSafeInteger(this.height) ||
+    this.height < 1 ||
+    this.height > limit
+  ) {
     throw new DeveloperError(
-      `Height must be less than or equal to the maximum renderbuffer size (${maximumRenderbufferSize}).  Check maximumRenderbufferSize.`,
+      "Invalid renderbuffer format, dimensions, or sample count.",
     );
   }
-  //>>includeEnd('debug');
-
-  this._gl = gl;
-  this._format = format;
-  this._width = width;
-  this._height = height;
-  this._renderbuffer = this._gl.createRenderbuffer();
-
-  gl.bindRenderbuffer(gl.RENDERBUFFER, this._renderbuffer);
-  if (numSamples > 1) {
-    gl.renderbufferStorageMultisample(
-      gl.RENDERBUFFER,
-      numSamples,
-      format,
-      width,
-      height,
-    );
-  } else {
-    gl.renderbufferStorage(gl.RENDERBUFFER, format, width, height);
+  try {
+    this.gpuTexture = context.device.createTexture({
+      format: this.format,
+      size: [this.width, this.height],
+      sampleCount: this.sampleCount,
+      usage:
+        GPUTextureUsage.RENDER_ATTACHMENT |
+        (options.sampled ? GPUTextureUsage.TEXTURE_BINDING : 0),
+    });
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new DeveloperError(`Invalid renderbuffer format: ${this.format}.`);
+    }
+    throw error;
   }
-  gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+  this.view = this.gpuTexture.createView();
+  if (options.sampled) {
+    this.sampleView = this.gpuTexture.createView({
+      aspect:
+        this.format.startsWith("depth") && this.format.includes("stencil")
+          ? "depth-only"
+          : "all",
+    });
+  }
 }
-
-Object.defineProperties(Renderbuffer.prototype, {
-  format: {
-    get: function () {
-      return this._format;
-    },
-  },
-  width: {
-    get: function () {
-      return this._width;
-    },
-  },
-  height: {
-    get: function () {
-      return this._height;
-    },
-  },
-});
-
-Renderbuffer.prototype._getRenderbuffer = function () {
-  return this._renderbuffer;
-};
 
 Renderbuffer.prototype.isDestroyed = function () {
   return false;
 };
 
 Renderbuffer.prototype.destroy = function () {
-  this._gl.deleteRenderbuffer(this._renderbuffer);
+  this.gpuTexture.destroy();
   return destroyObject(this);
 };
+
 export default Renderbuffer;

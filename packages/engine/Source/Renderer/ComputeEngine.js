@@ -1,130 +1,64 @@
-import {
-  BoundingRectangle,
-  Check,
-  Color,
-  DeveloperError,
-  PrimitiveType,
-  defined,
-  destroyObject,
-} from "@cesium/core";
-import ViewportQuadVS from "../Shaders/ViewportQuadVS.js";
+import { Color, DeveloperError, destroyObject } from "@cesium/core";
 import ClearCommand from "./ClearCommand.js";
 import DrawCommand from "./DrawCommand.js";
 import Framebuffer from "./Framebuffer.js";
-import RenderState from "./RenderState.js";
-import ShaderProgram from "./ShaderProgram.js";
 
 /**
+ * Executes Cesium's render-to-texture compute commands.
  * @private
  */
 function ComputeEngine(context) {
   this._context = context;
 }
 
-let renderStateScratch;
-const drawCommandScratch = new DrawCommand({
-  primitiveType: PrimitiveType.TRIANGLES,
-});
-const clearCommandScratch = new ClearCommand({
-  color: new Color(0.0, 0.0, 0.0, 0.0),
-});
-
-function createFramebuffer(context, outputTexture) {
-  return new Framebuffer({
-    context: context,
+ComputeEngine.prototype.execute = function (command) {
+  command.preExecute?.(command);
+  const { outputTexture, vertexArray } = command;
+  if (
+    outputTexture === undefined ||
+    (command.shaderProgram === undefined &&
+      command.fragmentShaderSource === undefined)
+  ) {
+    throw new DeveloperError(
+      "Compute commands require an output texture and a WGSL shader.",
+    );
+  }
+  const context = this._context;
+  const framebuffer = new Framebuffer({
     colorTextures: [outputTexture],
     destroyAttachments: false,
   });
-}
-
-function createViewportQuadShader(context, fragmentShaderSource) {
-  return ShaderProgram.fromCache({
-    context: context,
-    vertexShaderSource: ViewportQuadVS,
-    fragmentShaderSource: fragmentShaderSource,
-    attributeLocations: {
-      position: 0,
-      textureCoordinates: 1,
-    },
-  });
-}
-
-function createRenderState(width, height) {
-  if (
-    !defined(renderStateScratch) ||
-    renderStateScratch.viewport.width !== width ||
-    renderStateScratch.viewport.height !== height
-  ) {
-    renderStateScratch = RenderState.fromCache({
-      viewport: new BoundingRectangle(0, 0, width, height),
-    });
-  }
-  return renderStateScratch;
-}
-
-ComputeEngine.prototype.execute = function (computeCommand) {
-  //>>includeStart('debug', pragmas.debug);
-  Check.defined("computeCommand", computeCommand);
-  //>>includeEnd('debug');
-
-  // This may modify the command's resources, so do error checking afterwards
-  if (defined(computeCommand.preExecute)) {
-    computeCommand.preExecute(computeCommand);
-  }
-
-  //>>includeStart('debug', pragmas.debug);
-  if (
-    !defined(computeCommand.fragmentShaderSource) &&
-    !defined(computeCommand.shaderProgram)
-  ) {
-    throw new DeveloperError(
-      "computeCommand.fragmentShaderSource or computeCommand.shaderProgram is required.",
+  const draw =
+    command.shaderProgram === undefined
+      ? context.createViewportQuadCommand(command.fragmentShaderSource, {
+          framebuffer,
+          uniformMap: command.uniformMap,
+          textureBindings: command.textureBindings,
+          uniformBinding: command.uniformBinding,
+          bindingKey: command.bindingKey,
+        })
+      : new DrawCommand({
+          framebuffer,
+          shaderProgram: command.shaderProgram,
+          vertexArray,
+          count: vertexArray === undefined ? 3 : undefined,
+          uniformMap: command.uniformMap,
+        });
+  try {
+    new ClearCommand({ color: Color.TRANSPARENT, framebuffer }).execute(
+      context,
     );
-  }
-
-  Check.defined("computeCommand.outputTexture", computeCommand.outputTexture);
-  //>>includeEnd('debug');
-
-  const outputTexture = computeCommand.outputTexture;
-  const width = outputTexture.width;
-  const height = outputTexture.height;
-
-  const context = this._context;
-  const vertexArray = defined(computeCommand.vertexArray)
-    ? computeCommand.vertexArray
-    : context.getViewportQuadVertexArray();
-  const shaderProgram = defined(computeCommand.shaderProgram)
-    ? computeCommand.shaderProgram
-    : createViewportQuadShader(context, computeCommand.fragmentShaderSource);
-  const framebuffer = createFramebuffer(context, outputTexture);
-  const renderState = createRenderState(width, height);
-  const uniformMap = computeCommand.uniformMap;
-
-  const clearCommand = clearCommandScratch;
-  clearCommand.framebuffer = framebuffer;
-  clearCommand.renderState = renderState;
-  clearCommand.execute(context);
-
-  const drawCommand = drawCommandScratch;
-  drawCommand.vertexArray = vertexArray;
-  drawCommand.renderState = renderState;
-  drawCommand.shaderProgram = shaderProgram;
-  drawCommand.uniformMap = uniformMap;
-  drawCommand.framebuffer = framebuffer;
-  drawCommand.execute(context);
-
-  framebuffer.destroy();
-
-  if (!computeCommand.persists) {
-    shaderProgram.destroy();
-    if (defined(computeCommand.vertexArray)) {
-      vertexArray.destroy();
+    draw.execute(context);
+  } finally {
+    framebuffer.destroy();
+    if (!command.persists || command.shaderProgram === undefined) {
+      context.destroyAfterFrame(draw.shaderProgram);
+    }
+    if (vertexArray !== undefined && !command.persists) {
+      context.destroyAfterFrame(vertexArray);
     }
   }
-
-  if (defined(computeCommand.postExecute)) {
-    computeCommand.postExecute(outputTexture);
-  }
+  command.postExecute?.(outputTexture);
 };
 
 ComputeEngine.prototype.isDestroyed = function () {
@@ -134,4 +68,5 @@ ComputeEngine.prototype.isDestroyed = function () {
 ComputeEngine.prototype.destroy = function () {
   return destroyObject(this);
 };
+
 export default ComputeEngine;

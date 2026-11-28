@@ -74,8 +74,10 @@ const snapper = await Cesium.IonSnapService.fromAssetId(ASSET_ID);
 viewer.screenSpaceEventHandler.setInputAction(async function onLeftClick(
   movement,
 ) {
-  const pickPosition = viewer.scene.pickPosition(movement.position);
-  const pickFeature = viewer.scene.pick(movement.position);
+  const pickPosition = await viewer.scene.pickPosition(movement.position);
+  const pickFeature = /** @type {Cesium.Cesium3DTileFeature | undefined} */ (
+    await viewer.scene.pick(movement.position)
+  );
   if (!pickPosition || !pickFeature) {
     return;
   }

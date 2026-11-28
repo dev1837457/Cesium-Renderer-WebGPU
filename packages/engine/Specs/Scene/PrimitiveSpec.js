@@ -1,7 +1,9 @@
 import {
   BoundingSphere,
   BoxGeometry,
+  Cartesian2,
   Cartesian3,
+  Color,
   ColorGeometryInstanceAttribute,
   ComponentDatatype,
   CylinderGeometry,
@@ -31,9 +33,13 @@ import {
   SceneMode,
 } from "../../index.js";
 import BadGeometry from "../../../../Specs/BadGeometry.js";
-import createContext from "../../../../Specs/createContext.js";
+import { createWebGPUContext } from "../../../../Specs/createContext.js";
 import createFrameState from "../../../../Specs/createFrameState.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUScenePixels,
+} from "../../../../Specs/webgpu.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 
 describe(
@@ -55,13 +61,13 @@ describe(
 
     let primitive;
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
       scene.primitives.destroyPrimitives = false;
       context = scene.context;
       ellipsoid = Ellipsoid.WGS84;
 
-      frameStateContext = createContext();
+      frameStateContext = await createWebGPUContext();
     });
 
     afterAll(function () {
@@ -289,7 +295,7 @@ describe(
       expect(frameState.commandList.length).toEqual(0);
     });
 
-    it("renders in two passes for closed, translucent geometry", function () {
+    it("renders in two passes for closed, translucent geometry", async function () {
       primitive = new Primitive({
         geometryInstances: new GeometryInstance({
           geometry: BoxGeometry.fromDimensions({
@@ -318,18 +324,20 @@ describe(
       expect(frameState.commandList.length).toEqual(2);
     });
 
-    function verifyPrimitiveRender(primitive, rectangle) {
+    async function verifyPrimitiveRender(primitive, rectangle) {
       scene.primitives.removeAll();
       if (defined(rectangle)) {
         scene.camera.setView({ destination: rectangle });
       }
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.primitives.add(primitive);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
     }
 
-    it("renders in Columbus view when scene3DOnly is false", function () {
+    it("renders in Columbus view when scene3DOnly is false", async function () {
       scene.frameState.scene3DOnly = false;
       primitive = new Primitive({
         geometryInstances: [rectangleInstance1, rectangleInstance2],
@@ -338,11 +346,11 @@ describe(
       });
 
       scene.morphToColumbusView(0);
-      verifyPrimitiveRender(primitive, rectangle1);
-      verifyPrimitiveRender(primitive, rectangle2);
+      await verifyPrimitiveRender(primitive, rectangle1);
+      await verifyPrimitiveRender(primitive, rectangle2);
     });
 
-    it("renders in 2D when scene3DOnly is false", function () {
+    it("renders in 2D when scene3DOnly is false", async function () {
       scene.frameState.scene3DOnly = false;
       primitive = new Primitive({
         geometryInstances: [rectangleInstance1, rectangleInstance2],
@@ -351,11 +359,11 @@ describe(
       });
 
       scene.morphTo2D(0);
-      verifyPrimitiveRender(primitive, rectangle1);
-      verifyPrimitiveRender(primitive, rectangle2);
+      await verifyPrimitiveRender(primitive, rectangle1);
+      await verifyPrimitiveRender(primitive, rectangle2);
     });
 
-    it("renders RTC", function () {
+    it("renders RTC", async function () {
       const dimensions = new Cartesian3(400.0, 300.0, 500.0);
       const positionOnEllipsoid = Cartesian3.fromDegrees(-105.0, 45.0);
       const boxModelMatrix = Matrix4.multiplyByTranslation(
@@ -410,12 +418,12 @@ describe(
       scene.camera = testCamera;
 
       scene.frameState.scene3DOnly = true;
-      verifyPrimitiveRender(primitive);
+      await verifyPrimitiveRender(primitive);
 
       scene.camera = camera;
     });
 
-    it("renders with depth fail appearance", function () {
+    it("renders with depth fail appearance", async function () {
       const rect = Rectangle.fromDegrees(-1.0, -1.0, 1.0, 1.0);
       const translation = Cartesian3.multiplyByScalar(
         Cartesian3.normalize(
@@ -478,10 +486,13 @@ describe(
       scene.camera.setView({ destination: rect });
       scene.renderForSpecs();
 
-      expect(scene).toRender([255, 0, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        [255, 0, 255, 255],
+      );
     });
 
-    it("pick with depth fail appearance", function () {
+    it("pick with depth fail appearance", async function () {
       const rect = Rectangle.fromDegrees(-1.0, -1.0, 1.0, 1.0);
       const translation = Cartesian3.multiplyByScalar(
         Cartesian3.normalize(
@@ -544,10 +555,11 @@ describe(
       scene.camera.setView({ destination: rect });
       scene.renderForSpecs();
 
-      expect(scene).toPickAndCall(function (result) {
+      {
+        const result = await scene.pickAsync(Cartesian2.ZERO);
         expect(result.primitive).toEqual(p1);
         expect(result.id).toEqual("rect2");
-      });
+      }
     });
 
     it("RTC throws with more than one instance", function () {
@@ -577,8 +589,9 @@ describe(
       });
 
       expect(function () {
-        verifyPrimitiveRender(primitive);
+        primitive.update(scene.frameState);
       }).toThrowDeveloperError();
+      primitive.destroy();
     });
 
     it("updates model matrix for one instance in 3D", function () {
@@ -726,7 +739,7 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("renders bounding volume with debugShowBoundingVolume", function () {
+    it("renders bounding volume with debugShowBoundingVolume", async function () {
       primitive = new Primitive({
         geometryInstances: rectangleInstance1,
         appearance: new PerInstanceColorAppearance(),
@@ -736,27 +749,28 @@ describe(
 
       scene.primitives.add(primitive);
       scene.camera.setView({ destination: rectangle1 });
-      expect(scene).toRenderAndCall(function (rgba) {
+      {
+        const rgba = Array.from(await readWebGPUScenePixels(scene));
         expect(rgba[0]).not.toEqual(0);
         expect(rgba[1]).toBeGreaterThanOrEqual(0);
         expect(rgba[2]).toBeGreaterThanOrEqual(0);
         expect(rgba[3]).toEqual(255);
-      });
+      }
     });
 
-    it("transforms to world coordinates", function () {
+    it("transforms to world coordinates", async function () {
       primitive = new Primitive({
         geometryInstances: [rectangleInstance1, rectangleInstance2],
         appearance: new PerInstanceColorAppearance(),
         asynchronous: false,
       });
 
-      verifyPrimitiveRender(primitive, rectangle1);
-      verifyPrimitiveRender(primitive, rectangle2);
+      await verifyPrimitiveRender(primitive, rectangle1);
+      await verifyPrimitiveRender(primitive, rectangle2);
       expect(primitive.modelMatrix).toEqual(Matrix4.IDENTITY);
     });
 
-    it("does not transform to world coordinates", function () {
+    it("does not transform to world coordinates", async function () {
       rectangleInstance2.modelMatrix = Matrix4.clone(
         rectangleInstance1.modelMatrix,
       );
@@ -767,8 +781,8 @@ describe(
       });
 
       scene.frameState.scene3DOnly = true;
-      verifyPrimitiveRender(primitive, rectangle1);
-      verifyPrimitiveRender(primitive, rectangle2);
+      await verifyPrimitiveRender(primitive, rectangle1);
+      await verifyPrimitiveRender(primitive, rectangle2);
       expect(primitive.modelMatrix).not.toEqual(Matrix4.IDENTITY);
       scene.frameState.scene3DOnly = true;
     });
@@ -799,7 +813,7 @@ describe(
       expect(attributes.not_used).not.toBeDefined();
     });
 
-    it("modify color instance attribute", function () {
+    it("modify color instance attribute", async function () {
       primitive = new Primitive({
         geometryInstances: rectangleInstance1,
         appearance: new PerInstanceColorAppearance(),
@@ -809,22 +823,24 @@ describe(
       scene.camera.setView({ destination: rectangle1 });
       scene.primitives.add(primitive);
       let pixels;
-      expect(scene).toRenderAndCall(function (rgba) {
+      {
+        const rgba = Array.from(await readWebGPUScenePixels(scene));
         pixels = rgba;
         expect(rgba).not.toEqual([0, 0, 0, 255]);
-      });
+      }
 
       const attributes = primitive.getGeometryInstanceAttributes("rectangle1");
       expect(attributes.color).toBeDefined();
       attributes.color = [255, 255, 255, 255];
 
-      expect(scene).toRenderAndCall(function (rgba) {
+      {
+        const rgba = Array.from(await readWebGPUScenePixels(scene));
         expect(rgba).not.toEqual([0, 0, 0, 255]);
         expect(rgba).not.toEqual(pixels);
-      });
+      }
     });
 
-    it("modify show instance attribute", function () {
+    it("modify show instance attribute", async function () {
       primitive = new Primitive({
         geometryInstances: rectangleInstance1,
         appearance: new PerInstanceColorAppearance(),
@@ -833,29 +849,31 @@ describe(
 
       scene.primitives.add(primitive);
       scene.camera.setView({ destination: rectangle1 });
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       const attributes = primitive.getGeometryInstanceAttributes("rectangle1");
       expect(attributes.show).toBeDefined();
       attributes.show = [0];
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
-    it("get bounding sphere from per instance attribute", function () {
+    it("get bounding sphere from per instance attribute", async function () {
       primitive = new Primitive({
         geometryInstances: rectangleInstance1,
         appearance: new PerInstanceColorAppearance(),
         asynchronous: false,
       });
 
-      verifyPrimitiveRender(primitive, rectangle1);
+      await verifyPrimitiveRender(primitive, rectangle1);
 
       const attributes = primitive.getGeometryInstanceAttributes("rectangle1");
       expect(attributes.boundingSphere).toBeDefined();
     });
 
-    it("renders with distance display condition per instance attribute", function () {
+    it("renders with distance display condition per instance attribute", async function () {
       if (!context.floatingPointTexture) {
         return;
       }
@@ -905,7 +923,7 @@ describe(
         center,
         new HeadingPitchRange(0.0, -CesiumMath.PI_OVER_TWO, radius),
       );
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
 
       scene.camera.lookAt(
         center,
@@ -915,13 +933,15 @@ describe(
           radius + near + 1.0,
         ),
       );
-      expect(scene).notToRender([0, 0, 0, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 0, 255,
+      ]);
 
       scene.camera.lookAt(
         center,
         new HeadingPitchRange(0.0, -CesiumMath.PI_OVER_TWO, radius + far + 1.0),
       );
-      expect(scene).toRender([0, 0, 0, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
     it("primitive with display condition properly transforms boundingSphere", function () {
@@ -996,43 +1016,45 @@ describe(
       expect(center).toEqual(translation);
     });
 
-    it("getGeometryInstanceAttributes returns same object each time", function () {
+    it("getGeometryInstanceAttributes returns same object each time", async function () {
       primitive = new Primitive({
         geometryInstances: rectangleInstance1,
         appearance: new PerInstanceColorAppearance(),
         asynchronous: false,
       });
 
-      verifyPrimitiveRender(primitive, rectangle1);
+      await verifyPrimitiveRender(primitive, rectangle1);
 
       const attributes = primitive.getGeometryInstanceAttributes("rectangle1");
       const attributes2 = primitive.getGeometryInstanceAttributes("rectangle1");
       expect(attributes).toBe(attributes2);
     });
 
-    it("picking", function () {
+    it("picking", async function () {
       primitive = new Primitive({
         geometryInstances: [rectangleInstance1, rectangleInstance2],
         appearance: new PerInstanceColorAppearance(),
         asynchronous: false,
       });
 
-      verifyPrimitiveRender(primitive, rectangle1);
+      await verifyPrimitiveRender(primitive, rectangle1);
 
-      expect(scene).toPickAndCall(function (result) {
+      {
+        const result = await scene.pickAsync(Cartesian2.ZERO);
         expect(result.primitive).toEqual(primitive);
         expect(result.id).toEqual("rectangle1");
-      });
+      }
 
-      verifyPrimitiveRender(primitive, rectangle2);
+      await verifyPrimitiveRender(primitive, rectangle2);
 
-      expect(scene).toPickAndCall(function (result) {
+      {
+        const result = await scene.pickAsync(Cartesian2.ZERO);
         expect(result.primitive).toEqual(primitive);
         expect(result.id).toEqual("rectangle2");
-      });
+      }
     });
 
-    it("does not pick when allowPicking is false", function () {
+    it("does not pick when allowPicking is false", async function () {
       primitive = new Primitive({
         geometryInstances: [rectangleInstance1],
         appearance: new PerInstanceColorAppearance(),
@@ -1040,9 +1062,9 @@ describe(
         asynchronous: false,
       });
 
-      verifyPrimitiveRender(primitive, rectangle1);
+      await verifyPrimitiveRender(primitive, rectangle1);
 
-      expect(scene).notToPick();
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
     });
 
     it("does not cull when cull is false", function () {
@@ -1229,10 +1251,6 @@ describe(
     });
 
     it("shader validation", function () {
-      if (!!window.webglStub) {
-        return;
-      }
-
       primitive = new Primitive({
         geometryInstances: [rectangleInstance1, rectangleInstance2],
         appearance: new MaterialAppearance({
@@ -1245,6 +1263,50 @@ describe(
       expect(function () {
         primitive.update(frameState);
       }).toThrowDeveloperError();
+    });
+
+    it("uses WGSL appearance overrides in color and picking passes", async function () {
+      const appearance = new PerInstanceColorAppearance({
+        flat: true,
+        translucent: false,
+        uniforms: {
+          tint: Color.LIME,
+          shift: 0,
+        },
+        vertexShaderSource: `
+          fn vertexMain(input: PrimitiveVertexInput) -> vec3f {
+            return input.position + vec3f(0.0, 0.0, appearanceUniforms.shift);
+          }
+        `,
+        fragmentShaderSource: `
+          fn fragmentMain(input: PrimitiveFragmentInput) -> vec4f {
+            return appearanceUniforms.tint;
+          }
+        `,
+      });
+      primitive = new Primitive({
+        geometryInstances: rectangleInstance1,
+        appearance,
+        asynchronous: false,
+      });
+      scene.primitives.add(primitive);
+      scene.camera.setView({ destination: rectangle1 });
+
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        Color.LIME.toBytes(),
+      );
+      expect((await scene.pickAsync(Cartesian2.ZERO))?.id).toBe("rectangle1");
+
+      appearance.uniforms.tint = Color.TRANSPARENT;
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
+
+      appearance.uniforms.tint = Color.LIME;
+      appearance.uniforms.shift = 10000000;
+      expectWebGPUPixels(
+        await readWebGPUScenePixels(scene),
+        Color.BLACK.toBytes(),
+      );
     });
 
     it("setting per instance attribute throws when value is undefined", function () {
@@ -1352,8 +1414,8 @@ describe(
           frameState.afterRender[i]();
         }
         return primitive.ready;
-      }).then(function () {
-        verifyPrimitiveRender(primitive, rectangle1);
+      }).then(async function () {
+        await verifyPrimitiveRender(primitive, rectangle1);
       });
     });
 

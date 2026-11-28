@@ -1,6 +1,7 @@
 import { Cartesian4, defined, destroyObject } from "@cesium/core";
 import FramebufferManager from "../Renderer/FramebufferManager.js";
 import RenderState from "../Renderer/RenderState.js";
+import pickDepthShader from "../Shaders/WebGPU/PickDepth.js";
 
 /**
  * @alias PickDepth
@@ -31,24 +32,18 @@ function updateFramebuffers(pickDepth, context, depthTexture) {
 function updateCopyCommands(pickDepth, context, depthTexture) {
   if (!defined(pickDepth._copyDepthCommand)) {
     pickDepth._copyDepthCommand = context.createViewportQuadCommand(
-      `uniform highp sampler2D colorTexture;
-
-in vec2 v_textureCoordinates;
-
-void main()
-{
-  vec4 globeDepthPacked = texture(czm_globeDepthTexture, v_textureCoordinates);
-  float globeDepth = czm_unpackDepth(globeDepthPacked);
-  float depth = texture(colorTexture, v_textureCoordinates).r;
-  out_FragColor = czm_branchFreeTernary(globeDepth <= 0.0 || globeDepth >= 1.0 || depth < globeDepth && depth > 0.0 && depth < 1.0,
-    czm_packDepth(depth), globeDepthPacked);
-}
-`,
+      pickDepthShader,
       {
         renderState: RenderState.fromCache(),
+        textureBindings: ["colorTexture", "globeDepthTexture"],
         uniformMap: {
           colorTexture: function () {
             return pickDepth._textureToCopy;
+          },
+          globeDepthTexture: function () {
+            return (
+              context.uniformState.globeDepthTexture ?? context.defaultTexture
+            );
           },
         },
         owner: pickDepth,
@@ -79,17 +74,17 @@ const packedDepthScale = new Cartesian4(
  * @param {Context} context
  * @param {number} x The x-coordinate at which to read the depth.
  * @param {number} y The y-coordinate at which to read the depth.
- * @returns {number} The depth read from the framebuffer.
+ * @returns {Promise<number|undefined>} The depth read from the framebuffer.
  *
  * @private
  */
-PickDepth.prototype.getDepth = function (context, x, y) {
+PickDepth.prototype.getDepth = async function (context, x, y) {
   // If this function is called before the framebuffer is created, the depth is undefined.
   if (!defined(this.framebuffer)) {
     return undefined;
   }
 
-  const pixels = context.readPixels({
+  const pixels = await context.readPixels({
     x: x,
     y: y,
     width: 1,

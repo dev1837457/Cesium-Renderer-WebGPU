@@ -9,7 +9,7 @@ import {
   Texture,
   TextureMinificationFilter,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
 
 describe("Scene/createElevationBandMaterial", function () {
   let scene;
@@ -17,8 +17,8 @@ describe("Scene/createElevationBandMaterial", function () {
   let heightData;
   let colorData;
 
-  beforeAll(function () {
-    scene = createScene();
+  beforeAll(async function () {
+    scene = await createWebGPUScene();
 
     // Color and height textures are differentiated by the sampler filter.
     spyOn(Texture, "create").and.callFake(function (options) {
@@ -37,7 +37,7 @@ describe("Scene/createElevationBandMaterial", function () {
   });
 
   afterAll(function () {
-    scene.destroyForSpecs();
+    scene?.destroyForSpecs();
   });
 
   function checkTextureDimensions(expectedDimension) {

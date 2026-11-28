@@ -176,9 +176,14 @@ ConditionsExpression.prototype.getShaderFunction = function (
       `    }\n`;
   }
 
+  const signature = shaderState.wgsl
+    ? `fn ${functionSignature} -> ${returnType}`
+    : `${returnType} ${functionSignature}`;
+  const fallback =
+    shaderState.wgsl && returnType === "bool" ? "true" : `${returnType}(1.0)`;
   shaderFunction =
-    `${returnType} ${functionSignature}\n` +
-    `{\n${shaderFunction}    return ${returnType}(1.0);\n` + // Return a default value if no conditions are met
+    `${signature}\n` +
+    `{\n${shaderFunction}    return ${fallback};\n` + // Return a default value if no conditions are met
     `}\n`;
 
   return shaderFunction;

@@ -21,7 +21,11 @@ import {
   LabelStyle,
   VerticalOrigin,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUScenePixels,
+} from "../../../../Specs/webgpu.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 
 describe("Scene/LabelCollection", function () {
@@ -455,17 +459,17 @@ describe("Scene/LabelCollection", function () {
   });
 
   describe(
-    "with WebGL context",
+    "with WebGPU context",
     function () {
       let scene;
       let camera;
-      beforeAll(function () {
-        scene = createScene();
+      beforeAll(async function () {
+        scene = await createWebGPUScene();
         camera = scene.camera;
       });
 
       afterAll(function () {
-        scene.destroyForSpecs();
+        scene?.destroyForSpecs();
       });
 
       beforeEach(function () {
@@ -483,11 +487,11 @@ describe("Scene/LabelCollection", function () {
 
       afterEach(function () {
         // labels are destroyed by removeAll().
-        scene.primitives.removeAll();
+        scene?.primitives.removeAll();
       });
 
-      it("does not render when constructed", function () {
-        expect(scene).toRender([0, 0, 0, 255]);
+      it("does not render when constructed", async function () {
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       });
 
       function allLabelsReady() {
@@ -508,7 +512,10 @@ describe("Scene/LabelCollection", function () {
 
         await allLabelsReady();
 
-        expect(scene).toRender([255, 255, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 255, 255, 255],
+        );
       });
 
       // This Unicode square block will more reliably cover the center pixel than an 'x' or a 'w' char.
@@ -530,12 +537,18 @@ describe("Scene/LabelCollection", function () {
 
         await allLabelsReady();
 
-        expect(scene).toRender([255, 255, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 255, 255, 255],
+        );
 
         labelOne.scale = 2.0;
         labels.remove(labelOne);
 
-        expect(scene).toRender([255, 255, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 255, 255, 255],
+        );
       });
 
       it("renders in multiple passes", async function () {
@@ -575,7 +588,10 @@ describe("Scene/LabelCollection", function () {
         });
 
         await allLabelsReady();
-        expect(scene).toRender([255, 255, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 255, 255, 255],
+        );
 
         labels.add({
           position: new Cartesian3(1.0, 0.0, 0.0), // Closer to camera
@@ -591,7 +607,10 @@ describe("Scene/LabelCollection", function () {
         });
 
         await allLabelsReady();
-        expect(scene).toRender([255, 0, 0, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 0, 0, 255],
+        );
       });
 
       it("can render after removing a label", async function () {
@@ -603,10 +622,13 @@ describe("Scene/LabelCollection", function () {
         });
 
         await allLabelsReady();
-        expect(scene).toRender([255, 255, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 255, 255, 255],
+        );
 
         labels.remove(label);
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       });
 
       it("can render after removing and adding a label", async function () {
@@ -618,7 +640,10 @@ describe("Scene/LabelCollection", function () {
         });
 
         await allLabelsReady();
-        expect(scene).toRender([255, 255, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 255, 255, 255],
+        );
 
         labels.remove(label);
         labels.add({
@@ -629,7 +654,10 @@ describe("Scene/LabelCollection", function () {
         });
 
         await allLabelsReady();
-        expect(scene).toRender([255, 255, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 255, 255, 255],
+        );
       });
 
       it("can render after removing all labels", async function () {
@@ -641,10 +669,13 @@ describe("Scene/LabelCollection", function () {
         });
 
         await allLabelsReady();
-        expect(scene).toRender([255, 255, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 255, 255, 255],
+        );
 
         labels.removeAll();
-        expect(scene).toRender([0, 0, 0, 255]);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
       });
 
       it("can render after removing all labels and adding a label", async function () {
@@ -656,7 +687,10 @@ describe("Scene/LabelCollection", function () {
         });
 
         await allLabelsReady();
-        expect(scene).toRender([255, 255, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 255, 255, 255],
+        );
 
         labels.removeAll();
         labels.add({
@@ -667,10 +701,13 @@ describe("Scene/LabelCollection", function () {
         });
 
         await allLabelsReady();
-        expect(scene).toRender([255, 255, 255, 255]);
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [255, 255, 255, 255],
+        );
       });
 
-      it("can render a label background", function () {
+      it("can render a label background", async function () {
         const label = labels.add({
           position: Cartesian3.ZERO,
           text: "_",
@@ -680,15 +717,21 @@ describe("Scene/LabelCollection", function () {
           backgroundColor: Color.BLUE,
         });
 
-        return allLabelsReady().then(function () {
-          expect(scene).toRender([0, 0, 255, 255]);
+        return allLabelsReady().then(async function () {
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [0, 0, 255, 255],
+          );
 
           labels.remove(label);
-          expect(scene).toRender([0, 0, 0, 255]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [0, 0, 0, 255],
+          );
         });
       });
 
-      it("does not render labels with show set to false", function () {
+      it("does not render labels with show set to false", async function () {
         const label = labels.add({
           position: Cartesian3.ZERO,
           text: "x",
@@ -696,22 +739,25 @@ describe("Scene/LabelCollection", function () {
           verticalOrigin: VerticalOrigin.CENTER,
         });
 
-        return allLabelsReady().then(function () {
-          expect(scene).toRenderAndCall(function (rgba) {
+        return allLabelsReady().then(async function () {
+          await readWebGPUScenePixels(scene).then(function (rgba) {
             expect(rgba[0]).toBeGreaterThan(10);
           });
 
           label.show = false;
-          expect(scene).toRender([0, 0, 0, 255]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [0, 0, 0, 255],
+          );
 
           label.show = true;
-          expect(scene).toRenderAndCall(function (rgba) {
+          await readWebGPUScenePixels(scene).then(function (rgba) {
             expect(rgba[0]).toBeGreaterThan(10);
           });
         });
       });
 
-      it("does not render label background with show set to false", function () {
+      it("does not render label background with show set to false", async function () {
         const label = labels.add({
           position: Cartesian3.ZERO,
           text: "_",
@@ -721,18 +767,27 @@ describe("Scene/LabelCollection", function () {
           backgroundColor: Color.BLUE,
         });
 
-        return allLabelsReady().then(function () {
-          expect(scene).toRender([0, 0, 255, 255]);
+        return allLabelsReady().then(async function () {
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [0, 0, 255, 255],
+          );
 
           label.show = false;
-          expect(scene).toRender([0, 0, 0, 255]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [0, 0, 0, 255],
+          );
 
           label.show = true;
-          expect(scene).toRender([0, 0, 255, 255]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [0, 0, 255, 255],
+          );
         });
       });
 
-      it("does not render labels that are behind the viewer", function () {
+      it("does not render labels that are behind the viewer", async function () {
         const label = labels.add({
           position: Cartesian3.ZERO, // in front of the camera
           text: "x",
@@ -740,22 +795,25 @@ describe("Scene/LabelCollection", function () {
           verticalOrigin: VerticalOrigin.CENTER,
         });
 
-        return allLabelsReady().then(function () {
-          expect(scene).toRenderAndCall(function (rgba) {
+        return allLabelsReady().then(async function () {
+          await readWebGPUScenePixels(scene).then(function (rgba) {
             expect(rgba[0]).toBeGreaterThan(10);
           });
 
           label.position = new Cartesian3(20.0, 0.0, 0.0); // Behind camera
-          expect(scene).toRender([0, 0, 0, 255]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [0, 0, 0, 255],
+          );
 
           label.position = new Cartesian3(1.0, 0.0, 0.0); // Back in front of camera
-          expect(scene).toRenderAndCall(function (rgba) {
+          await readWebGPUScenePixels(scene).then(function (rgba) {
             expect(rgba[0]).toBeGreaterThan(10);
           });
         });
       });
 
-      it("does not render labels with a scale of zero", function () {
+      it("does not render labels with a scale of zero", async function () {
         const label = labels.add({
           position: Cartesian3.ZERO,
           text: "x",
@@ -764,18 +822,21 @@ describe("Scene/LabelCollection", function () {
         });
 
         label.scale = 0.0;
-        return allLabelsReady().then(function () {
-          expect(scene).toRender([0, 0, 0, 255]);
+        return allLabelsReady().then(async function () {
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [0, 0, 0, 255],
+          );
 
           label.scale = 2.0;
           scene.render();
-          expect(scene).toRenderAndCall(function (rgba) {
+          await readWebGPUScenePixels(scene).then(function (rgba) {
             expect(rgba[0]).toBeGreaterThan(10);
           });
         });
       });
 
-      it("renders label with translucencyByDistance", function () {
+      it("renders label with translucencyByDistance", async function () {
         labels.add({
           position: Cartesian3.ZERO,
           text: "x",
@@ -785,17 +846,20 @@ describe("Scene/LabelCollection", function () {
         });
 
         camera.position = new Cartesian3(2.0, 0.0, 0.0);
-        return allLabelsReady().then(function () {
-          expect(scene).toRenderAndCall(function (rgba) {
+        return allLabelsReady().then(async function () {
+          await readWebGPUScenePixels(scene).then(function (rgba) {
             expect(rgba[0]).toBeGreaterThan(10);
           });
 
           camera.position = new Cartesian3(4.0, 0.0, 0.0);
-          expect(scene).toRender([0, 0, 0, 255]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [0, 0, 0, 255],
+          );
         });
       });
 
-      it("renders label with pixelOffsetScaleByDistance", function () {
+      it("renders label with pixelOffsetScaleByDistance", async function () {
         labels.add({
           position: Cartesian3.ZERO,
           pixelOffset: new Cartesian2(1.0, 0.0),
@@ -805,18 +869,21 @@ describe("Scene/LabelCollection", function () {
           pixelOffsetScaleByDistance: new NearFarScalar(2.0, 0.0, 4.0, 1000.0),
         });
 
-        return allLabelsReady().then(function () {
+        return allLabelsReady().then(async function () {
           camera.position = new Cartesian3(2.0, 0.0, 0.0);
-          expect(scene).toRenderAndCall(function (rgba) {
+          await readWebGPUScenePixels(scene).then(function (rgba) {
             expect(rgba[0]).toBeGreaterThan(10);
           });
 
           camera.position = new Cartesian3(4.0, 0.0, 0.0);
-          expect(scene).toRender([0, 0, 0, 255]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [0, 0, 0, 255],
+          );
         });
       });
 
-      it("renders label with scaleByDistance", function () {
+      it("renders label with scaleByDistance", async function () {
         labels.add({
           position: Cartesian3.ZERO,
           text: solidBox,
@@ -825,16 +892,22 @@ describe("Scene/LabelCollection", function () {
           scaleByDistance: new NearFarScalar(2.0, 1.0, 4.0, 0.0),
         });
 
-        return allLabelsReady().then(function () {
+        return allLabelsReady().then(async function () {
           camera.position = new Cartesian3(2.0, 0.0, 0.0);
-          expect(scene).toRender([255, 255, 255, 255]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [255, 255, 255, 255],
+          );
 
           camera.position = new Cartesian3(4.0, 0.0, 0.0);
-          expect(scene).toRender([0, 0, 0, 255]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [0, 0, 0, 255],
+          );
         });
       });
 
-      it("renders label with distanceDisplayCondition", function () {
+      it("renders label with distanceDisplayCondition", async function () {
         labels.add({
           position: Cartesian3.ZERO,
           text: solidBox,
@@ -842,23 +915,29 @@ describe("Scene/LabelCollection", function () {
           horizontalOrigin: HorizontalOrigin.CENTER,
           verticalOrigin: VerticalOrigin.CENTER,
         });
-        return allLabelsReady().then(function () {
+        return allLabelsReady().then(async function () {
           camera.position = new Cartesian3(200.0, 0.0, 0.0);
-          expect(scene).toRender([0, 0, 0, 255]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [0, 0, 0, 255],
+          );
 
           camera.position = new Cartesian3(50.0, 0.0, 0.0);
-          expect(scene).toRenderAndCall(function (rgba) {
+          await readWebGPUScenePixels(scene).then(function (rgba) {
             expect(rgba[0]).toBeGreaterThan(200);
             expect(rgba[1]).toBeGreaterThan(200);
             expect(rgba[2]).toBeGreaterThan(200);
           });
 
           camera.position = new Cartesian3(5.0, 0.0, 0.0);
-          expect(scene).toRender([0, 0, 0, 255]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [0, 0, 0, 255],
+          );
         });
       });
 
-      it("does not render label if show is false", function () {
+      it("does not render label if show is false", async function () {
         labels.add({
           position: Cartesian3.ZERO,
           text: solidBox,
@@ -867,12 +946,18 @@ describe("Scene/LabelCollection", function () {
           scaleByDistance: new NearFarScalar(2.0, 1.0, 4.0, 0.0),
         });
 
-        return allLabelsReady().then(function () {
+        return allLabelsReady().then(async function () {
           camera.position = new Cartesian3(2.0, 0.0, 0.0);
-          expect(scene).toRender([255, 255, 255, 255]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [255, 255, 255, 255],
+          );
 
           labels.show = false;
-          expect(scene).toRender([0, 0, 0, 255]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [0, 0, 0, 255],
+          );
         });
       });
 
@@ -893,7 +978,7 @@ describe("Scene/LabelCollection", function () {
         }).toThrowDeveloperError();
       });
 
-      it("renders with disableDepthTestDistance", function () {
+      it("renders with disableDepthTestDistance", async function () {
         const l = labels.add({
           position: new Cartesian3(-1.0, 0.0, 0.0),
           text: solidBox,
@@ -908,11 +993,17 @@ describe("Scene/LabelCollection", function () {
           horizontalOrigin: HorizontalOrigin.CENTER,
           verticalOrigin: VerticalOrigin.CENTER,
         });
-        return allLabelsReady().then(function () {
-          expect(scene).toRender([0, 0, 255, 255]);
+        return allLabelsReady().then(async function () {
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [0, 0, 255, 255],
+          );
 
           l.disableDepthTestDistance = Number.POSITIVE_INFINITY;
-          expect(scene).toRender([0, 255, 0, 255]);
+          expectWebGPUPixels(
+            await readWebGPUScenePixels(scene),
+            [0, 255, 0, 255],
+          );
         });
       });
 
@@ -931,7 +1022,7 @@ describe("Scene/LabelCollection", function () {
         }).toThrowDeveloperError();
       });
 
-      it("can pick a label", function () {
+      it("can pick a label", async function () {
         const label = labels.add({
           position: Cartesian3.ZERO,
           text: solidBox,
@@ -940,15 +1031,15 @@ describe("Scene/LabelCollection", function () {
           id: "id",
         });
 
-        return allLabelsReady().then(function () {
-          expect(scene).toPickAndCall(function (result) {
+        return allLabelsReady().then(async function () {
+          await scene.pickForSpecs().then(function (result) {
             expect(result.primitive).toEqual(label);
             expect(result.id).toEqual("id");
           });
         });
       });
 
-      it("can change pick id", function () {
+      it("can change pick id", async function () {
         const label = labels.add({
           position: Cartesian3.ZERO,
           text: solidBox,
@@ -957,22 +1048,22 @@ describe("Scene/LabelCollection", function () {
           id: "id",
         });
 
-        return allLabelsReady().then(function () {
-          expect(scene).toPickAndCall(function (result) {
+        return allLabelsReady().then(async function () {
+          await scene.pickForSpecs().then(function (result) {
             expect(result.primitive).toEqual(label);
             expect(result.id).toEqual("id");
           });
 
           label.id = "id2";
 
-          expect(scene).toPickAndCall(function (result) {
+          await scene.pickForSpecs().then(function (result) {
             expect(result.primitive).toEqual(label);
             expect(result.id).toEqual("id2");
           });
         });
       });
 
-      it("does not pick a label with show set to false", function () {
+      it("does not pick a label with show set to false", async function () {
         labels.add({
           show: false,
           position: Cartesian3.ZERO,
@@ -981,12 +1072,12 @@ describe("Scene/LabelCollection", function () {
           verticalOrigin: VerticalOrigin.CENTER,
         });
 
-        return allLabelsReady().then(function () {
-          expect(scene).notToPick();
+        return allLabelsReady().then(async function () {
+          expect(await scene.pickForSpecs()).toBeUndefined();
         });
       });
 
-      it("picks a label using translucencyByDistance", function () {
+      it("picks a label using translucencyByDistance", async function () {
         const label = labels.add({
           position: Cartesian3.ZERO,
           text: solidBox,
@@ -994,21 +1085,21 @@ describe("Scene/LabelCollection", function () {
           verticalOrigin: VerticalOrigin.CENTER,
         });
 
-        return allLabelsReady().then(function () {
+        return allLabelsReady().then(async function () {
           const translucency = new NearFarScalar(1.0, 0.9, 3.0e9, 0.8);
           label.translucencyByDistance = translucency;
 
-          expect(scene).toPickPrimitive(label);
+          expect((await scene.pickForSpecs())?.primitive).toBe(label);
 
           translucency.nearValue = 0.0;
           translucency.farValue = 0.0;
           label.translucencyByDistance = translucency;
 
-          expect(scene).notToPick();
+          expect(await scene.pickForSpecs()).toBeUndefined();
         });
       });
 
-      it("picks a label using pixelOffsetScaleByDistance", function () {
+      it("picks a label using pixelOffsetScaleByDistance", async function () {
         const label = labels.add({
           position: Cartesian3.ZERO,
           pixelOffset: new Cartesian2(0.0, 100.0),
@@ -1017,17 +1108,17 @@ describe("Scene/LabelCollection", function () {
           verticalOrigin: VerticalOrigin.CENTER,
         });
 
-        return allLabelsReady().then(function () {
+        return allLabelsReady().then(async function () {
           const pixelOffsetScale = new NearFarScalar(1.0, 0.0, 3.0e9, 0.0);
           label.pixelOffsetScaleByDistance = pixelOffsetScale;
 
-          expect(scene).toPickPrimitive(label);
+          expect((await scene.pickForSpecs())?.primitive).toBe(label);
 
           pixelOffsetScale.nearValue = 10.0;
           pixelOffsetScale.farValue = 10.0;
           label.pixelOffsetScaleByDistance = pixelOffsetScale;
 
-          expect(scene).notToPick();
+          expect(await scene.pickForSpecs()).toBeUndefined();
         });
       });
 
@@ -2289,7 +2380,7 @@ describe("Scene/LabelCollection", function () {
         expect(glyphs.isDestroyed()).toBe(false);
         expect(background.isDestroyed()).toBe(false);
 
-        scene.primitives.removeAll();
+        scene?.primitives.removeAll();
 
         expect(glyphs.isDestroyed()).toBe(true);
         expect(background.isDestroyed()).toBe(true);

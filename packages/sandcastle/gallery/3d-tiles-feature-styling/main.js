@@ -117,9 +117,9 @@ menu.options[1].onselect = function () {
   colorByDistanceToCoordinate(47.62051, -122.34931);
   document.querySelector(".infoPanel").style.visibility = "visible";
   // Add left click input to select a building to and extract its coordinates
-  handler.setInputAction(function (movement) {
+  handler.setInputAction(async function (movement) {
     viewer.selectedEntity = undefined;
-    const pickedBuilding = viewer.scene.pick(movement.position);
+    const pickedBuilding = await viewer.scene.pick(movement.position);
     if (pickedBuilding) {
       const pickedLatitude = pickedBuilding.getProperty("cesium#latitude");
       const pickedLongitude = pickedBuilding.getProperty("cesium#longitude");

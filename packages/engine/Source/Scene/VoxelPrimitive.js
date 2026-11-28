@@ -1837,12 +1837,7 @@ VoxelPrimitive.prototype.destroy = function () {
     drawCommand.shaderProgram =
       drawCommand.shaderProgram && drawCommand.shaderProgram.destroy();
   }
-  const drawCommandPick = this._drawCommandPick;
-  if (defined(drawCommandPick)) {
-    drawCommandPick.shaderProgram =
-      drawCommandPick.shaderProgram && drawCommandPick.shaderProgram.destroy();
-  }
-
+  this._shape.renderBoundPlanes?.destroy();
   this._pickId = this._pickId && this._pickId.destroy();
   this._traversal = this._traversal && this._traversal.destroy();
   this.statistics.texturesByteLength = 0;
@@ -2104,14 +2099,12 @@ function debugDraw(that, frameState) {
  * @private
  */
 VoxelPrimitive.DefaultCustomShader = new CustomShader({
-  fragmentShaderText: `void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
-{
-    vec3 voxelNormal = fsInput.attributes.normalEC;
-    float diffuse = max(0.0, dot(voxelNormal, czm_lightDirectionEC));
-    float lighting = 0.5 + 0.5 * diffuse;
-    material.diffuse = vec3(lighting);
-    material.alpha = 1.0;
-}`,
+  fragmentShaderText: `fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+    let normal = fsInput.attributes.normalEC;
+    let diffuse = max(0.0, dot(normal, uniforms.lightDirection.xyz));
+    (*material).diffuse = vec3f(0.5 + 0.5 * diffuse);
+    (*material).alpha = 1.0;
+  }`,
 });
 
 function DefaultVoxelProvider() {

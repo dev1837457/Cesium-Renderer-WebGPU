@@ -87,6 +87,65 @@ Object.defineProperties(Sampler.prototype, {
   },
 });
 
+const addressModes = {
+  [TextureWrap.CLAMP_TO_EDGE]: "clamp-to-edge",
+  [TextureWrap.REPEAT]: "repeat",
+  [TextureWrap.MIRRORED_REPEAT]: "mirror-repeat",
+};
+const samplersByDevice = new WeakMap();
+
+Sampler.prototype.getGpuSampler = function (device) {
+  let samplers = samplersByDevice.get(device);
+  if (samplers === undefined) {
+    samplers = new Map();
+    samplersByDevice.set(device, samplers);
+  }
+
+  const Filter = TextureMinificationFilter;
+  const minificationFilter = this.minificationFilter;
+  const minFilter = [
+    Filter.LINEAR,
+    Filter.LINEAR_MIPMAP_NEAREST,
+    Filter.LINEAR_MIPMAP_LINEAR,
+  ].includes(minificationFilter)
+    ? "linear"
+    : "nearest";
+  const mipmapFilter = [
+    Filter.NEAREST_MIPMAP_LINEAR,
+    Filter.LINEAR_MIPMAP_LINEAR,
+  ].includes(minificationFilter)
+    ? "linear"
+    : "nearest";
+  const magFilter =
+    this.magnificationFilter === TextureMagnificationFilter.LINEAR
+      ? "linear"
+      : "nearest";
+  const descriptor = {
+    addressModeU: addressModes[this.wrapS],
+    addressModeV: addressModes[this.wrapT],
+    addressModeW: addressModes[this.wrapR],
+    minFilter,
+    magFilter,
+    mipmapFilter,
+    lodMaxClamp: [Filter.NEAREST, Filter.LINEAR].includes(minificationFilter)
+      ? 0
+      : 32,
+    maxAnisotropy:
+      minFilter === "linear" &&
+      magFilter === "linear" &&
+      mipmapFilter === "linear"
+        ? Math.min(16, Math.floor(this.maximumAnisotropy))
+        : 1,
+  };
+  const key = JSON.stringify(descriptor);
+  let sampler = samplers.get(key);
+  if (sampler === undefined) {
+    sampler = device.createSampler(descriptor);
+    samplers.set(key, sampler);
+  }
+  return sampler;
+};
+
 Sampler.equals = function (left, right) {
   return (
     left === right ||
@@ -100,6 +159,8 @@ Sampler.equals = function (left, right) {
       left._maximumAnisotropy === right._maximumAnisotropy)
   );
 };
+
+Sampler.DEFAULT = Object.freeze(new Sampler());
 
 Sampler.NEAREST = Object.freeze(
   new Sampler({

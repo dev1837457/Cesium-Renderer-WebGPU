@@ -19,7 +19,7 @@ import ClearCommand from "../Renderer/ClearCommand.js";
 function EdgeFramebuffer() {
   // Create framebuffer manager with multiple render targets (MRT)
   // Color attachment 0: edge color output (visualization / debug)
-  // Color attachment 1: R: edge type, G: featureId (metadata / ids)
+  // Color attachment 1: R: edge type, GBA: packed feature ID plus one
   // Color attachment 2: packed depth (czm_packDepth) for edge fragments
   this._framebufferManager = new FramebufferManager({
     colorAttachmentsLength: 3, // MRT: Color + ID + Depth (packed RGBA)
@@ -127,7 +127,7 @@ EdgeFramebuffer.prototype.update = function (
   const height = viewport.height;
 
   const pixelDatatype = hdr
-    ? context.halfFloatingPointTexture
+    ? context.colorBufferHalfFloat
       ? PixelDatatype.HALF_FLOAT
       : PixelDatatype.FLOAT
     : PixelDatatype.UNSIGNED_BYTE;

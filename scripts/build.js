@@ -13,6 +13,7 @@ import {
   defaultESBuildOptions,
   filePathToModuleId,
   getCopyrightHeader,
+  getModuleExportName,
   getVersion,
   getWorkspaces,
   handleBuildWarnings,
@@ -182,15 +183,7 @@ export async function bundleCesiumJs(options) {
  * @returns {string} The export declaration.
  */
 function generateDeclaration(workspace, file) {
-  let assignmentName = path.basename(file, path.extname(file));
-
-  let moduleId = file;
-  moduleId = filePathToModuleId(moduleId);
-
-  if (moduleId.indexOf("Source/Shaders") > -1) {
-    assignmentName = `_shaders${assignmentName}`;
-  }
-  assignmentName = assignmentName.replace(/(\.|-)/g, "_");
+  const assignmentName = getModuleExportName(file);
   return `export { ${assignmentName} } from '@${scope}/${workspace}';`;
 }
 

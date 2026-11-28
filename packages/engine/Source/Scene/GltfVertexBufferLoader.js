@@ -613,6 +613,7 @@ class CreateVertexBufferJob {
 
 function createVertexBuffer(typedArray, context) {
   const buffer = Buffer.createVertexBuffer({
+    keepCpuCopy: true,
     typedArray: typedArray,
     context: context,
     usage: BufferUsage.STATIC_DRAW,

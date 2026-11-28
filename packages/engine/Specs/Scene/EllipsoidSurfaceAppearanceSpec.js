@@ -58,7 +58,7 @@ describe(
       expect(a.closed).toEqual(false);
     });
 
-    it("renders", function () {
+    it("renders", async function () {
       primitive = new Primitive({
         geometryInstances: new GeometryInstance({
           geometry: new RectangleGeometry({
@@ -73,10 +73,10 @@ describe(
       });
       primitive.appearance = new EllipsoidSurfaceAppearance();
 
-      expect(scene).toRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
 
       scene.primitives.add(primitive);
-      expect(scene).notToRender([0, 0, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
   },
   "WebGL",

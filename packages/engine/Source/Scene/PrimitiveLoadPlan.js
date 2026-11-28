@@ -8,7 +8,9 @@ import {
 import Buffer from "../Renderer/Buffer.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
 import ModelComponents from "./ModelComponents.js";
+import ModelReader from "./Model/ModelReader.js";
 import PrimitiveOutlineGenerator from "./Model/PrimitiveOutlineGenerator.js";
+import VertexAttributeSemantic from "./VertexAttributeSemantic.js";
 
 /**
  * Simple struct for tracking whether an attribute will be loaded as a buffer
@@ -52,6 +54,7 @@ function AttributeLoadPlan(attribute) {
    * @private
    */
   this.loadTypedArray = false;
+  this.convertVertexComponents = false;
 }
 
 /**
@@ -178,12 +181,33 @@ function PrimitiveLoadPlan(primitive) {
  * @param {Context} context The context for generating buffers on the GPU
  */
 PrimitiveLoadPlan.prototype.postProcess = function (context) {
+  const convertedAttributes = this.attributePlans.filter(
+    (plan) => plan.convertVertexComponents,
+  );
+  for (const { attribute } of convertedAttributes) {
+    const values = ModelReader.readAttributeAsTypedArray(attribute);
+    if (attribute.semantic === VertexAttributeSemantic.FEATURE_ID) {
+      attribute.typedArray = Uint32Array.from(values);
+      attribute.componentDatatype = ComponentDatatype.UNSIGNED_INT;
+    } else {
+      attribute.typedArray =
+        values instanceof Float32Array ? values : Float32Array.from(values);
+      attribute.componentDatatype = ComponentDatatype.FLOAT;
+    }
+    attribute.normalized = false;
+    attribute.quantization = undefined;
+    attribute.byteOffset = 0;
+    attribute.byteStride = undefined;
+  }
+
   // Handle CESIUM_primitive_outline. This modifies indices and attributes and
   // also generates a new attribute for the outline coordinates. These steps
   // are synchronous.
   if (this.needsOutlines) {
     generateOutlines(this);
     generateBuffers(this, context);
+  } else if (!this.needsGaussianSplats) {
+    generateAttributeBuffers(convertedAttributes, context);
   }
 
   if (this.needsGaussianSplats) {
@@ -262,6 +286,7 @@ function generateAttributeBuffers(attributePlans, context) {
     const { attribute, loadBuffer, loadTypedArray } = attributePlans[i];
     if (loadBuffer) {
       const buffer = Buffer.createVertexBuffer({
+        keepCpuCopy: true,
         typedArray: attribute.typedArray,
         context: context,
         usage: BufferUsage.STATIC_DRAW,
@@ -279,11 +304,16 @@ function generateAttributeBuffers(attributePlans, context) {
 function generateIndexBuffers(indicesPlan, context) {
   const indices = indicesPlan.indices;
   if (indicesPlan.loadBuffer) {
+    const typedArray =
+      indices.typedArray instanceof Uint8Array
+        ? Uint16Array.from(indices.typedArray)
+        : indices.typedArray;
     const buffer = Buffer.createIndexBuffer({
-      typedArray: indices.typedArray,
+      keepCpuCopy: true,
+      typedArray,
       context: context,
       usage: BufferUsage.STATIC_DRAW,
-      indexDatatype: indices.indexDatatype,
+      indexDatatype: IndexDatatype.fromTypedArray(typedArray),
     });
     indices.buffer = buffer;
     buffer.vertexArrayDestroyable = false;

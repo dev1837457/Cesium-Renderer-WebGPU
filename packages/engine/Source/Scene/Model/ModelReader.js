@@ -128,7 +128,8 @@ class ModelReader {
     Check.defined("attribute", attribute);
     //>>includeEnd('debug');
 
-    const elementType = attribute.type;
+    const quantization = attribute.quantization;
+    const elementType = quantization?.type ?? attribute.type;
     const elementCount = attribute.count;
 
     const componentsPerElement =
@@ -136,17 +137,14 @@ class ModelReader {
     const totalComponentCount = elementCount * componentsPerElement;
 
     // If the data is quantized, use the quantized component type
-    let componentType = attribute.componentDatatype;
-    const quantization = attribute.quantization;
-    if (defined(quantization)) {
-      componentType = quantization.componentDatatype;
-    }
+    const componentType =
+      quantization?.componentDatatype ?? attribute.componentDatatype;
     const buffer = attribute.buffer;
 
     // If the byte stride is the default (i.e. the total element size),
     // then just fetch the whole buffer data into a typed array of the
     // desired target type, and return it
-    const byteOffset = attribute.byteOffset;
+    const byteOffset = attribute.byteOffset ?? 0;
     const byteStride = attribute.byteStride;
     const bytesPerComponent = ComponentDatatype.getSizeInBytes(componentType);
     const defaultByteStride = componentsPerElement * bytesPerComponent;
@@ -162,13 +160,13 @@ class ModelReader {
       return attribute.typedArray;
     }
 
-    // Non-interleaved — copy from typedArray or read from GPU
+    // Non-interleaved — copy from the original bytes retained at upload
     if (isDefaultStride) {
       const typedArray = ComponentDatatype.createTypedArray(
         componentType,
         totalComponentCount,
       );
-      buffer.getBufferData(typedArray, byteOffset);
+      buffer.copyCpuData(typedArray, byteOffset);
       return typedArray;
     }
 
@@ -181,9 +179,9 @@ class ModelReader {
     // returns all of the (interleaved) attributes at once,
     // but this requires abstractions that we don't have.
 
-    // Read back from GPU if not available in memory
+    // Use the original byte layout retained at upload
     const fullTypedArray = new Uint8Array(buffer.sizeInBytes);
-    buffer.getBufferData(fullTypedArray);
+    buffer.copyCpuData(fullTypedArray);
 
     // Read the components of each element, and write them into
     // a typed array in a compact form
@@ -249,11 +247,13 @@ class ModelReader {
         quantizedTypedArray,
         elementCount,
         quantization.normalizationRange,
+        AttributeType.getNumberOfComponents(quantization.type ?? elementType),
         undefined,
       );
       if (quantization.octEncodedZXY) {
         ModelReader.convertZxyToXyz(
           dequantizedTypedArray,
+          elementCount,
           dequantizedTypedArray,
         );
       }
@@ -316,6 +316,7 @@ class ModelReader {
    * @param {TypedArray} quantizedTypedArray The input
    * @param {number} elementCount The number of elements
    * @param {number} normalizationRange The normalization range
+   * @param {number} encodedComponents The number of stored components per normal.
    * @param {TypedArray} [dequantizedTypedArray] The result
    * @returns {TypedArray} The result
    */
@@ -323,6 +324,7 @@ class ModelReader {
     quantizedTypedArray,
     elementCount,
     normalizationRange,
+    encodedComponents,
     dequantizedTypedArray,
   ) {
     //>>includeStart('debug', pragmas.debug);
@@ -336,12 +338,17 @@ class ModelReader {
     //>>includeEnd('debug');
 
     if (!defined(dequantizedTypedArray)) {
-      dequantizedTypedArray = new Float32Array(quantizedTypedArray.length);
+      dequantizedTypedArray = new Float32Array(elementCount * 3);
     }
     const c = new Cartesian3();
     for (let i = 0; i < elementCount; i++) {
-      Cartesian3.unpack(quantizedTypedArray, i * 3, c);
-      AttributeCompression.octDecodeInRange(c.x, c.y, normalizationRange, c);
+      const offset = i * encodedComponents;
+      AttributeCompression.octDecodeInRange(
+        quantizedTypedArray[offset],
+        quantizedTypedArray[offset + 1],
+        normalizationRange,
+        c,
+      );
       Cartesian3.pack(c, dequantizedTypedArray, i * 3);
     }
     return dequantizedTypedArray;
@@ -719,12 +726,13 @@ class ModelReader {
     }
     const indicesBuffer = primitiveIndices.buffer;
     const indicesCount = primitiveIndices.count;
-    const indexDatatype = primitiveIndices.indexDatatype;
+    const indexDatatype =
+      indicesBuffer.indexDatatype ?? primitiveIndices.indexDatatype;
     const indices = ModelReader.createIndexTypedArray(
       indexDatatype,
       indicesCount,
     );
-    indicesBuffer.getBufferData(indices);
+    indicesBuffer.copyCpuData(indices);
     return indices;
   }
 
@@ -1054,7 +1062,7 @@ class ModelReader {
             instanceComponentDatatype,
             transformsCount * transformElements,
           );
-          instanceTransformsBuffer.getBufferData(transformsTypedArray);
+          instanceTransformsBuffer.copyCpuData(transformsTypedArray);
         }
       }
 

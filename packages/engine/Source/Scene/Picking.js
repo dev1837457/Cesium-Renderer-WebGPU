@@ -14,7 +14,6 @@ import {
   Ray,
   ShowGeometryInstanceAttribute,
   defined,
-  oneTimeWarning,
 } from "@cesium/core";
 import ApproximateTerrainHeights from "../Core/ApproximateTerrainHeights.js";
 import Camera from "./Camera.js";
@@ -48,8 +47,10 @@ const pickTilesetPassState = new Cesium3DTilePassState({
 function Picking(scene) {
   this._mostDetailedRayPicks = [];
   this.pickRenderStateCache = {};
-  this._pickPositionCache = {};
+  this._pickPositionCache = Object.create(null);
   this._pickPositionCacheDirty = false;
+  this._cameraDepthRequest = undefined;
+  this._cameraDepthResult = undefined;
 
   const pickOffscreenViewport = new BoundingRectangle(0, 0, 1, 1);
   const pickOffscreenCamera = new Camera(scene);
@@ -260,8 +261,10 @@ function computePickingDrawingBufferRectangle(
 ) {
   result.width = width ?? 3.0;
   result.height = height ?? result.width;
-  result.x = position.x - (result.width - 1.0) * 0.5;
-  result.y = drawingBufferHeight - position.y - (result.height - 1.0) * 0.5;
+  const x = Math.floor(position.x);
+  const y = drawingBufferHeight - Math.floor(position.y) - 1;
+  result.x = x - Math.floor((result.width - 1.0) * 0.5);
+  result.y = y - Math.floor((result.height - 1.0) * 0.5);
   return result;
 }
 
@@ -334,6 +337,7 @@ export function pickBegin(
 
   context.uniformState.update(frameState);
 
+  context.beginFrame();
   scene.updateEnvironment();
 
   passState = framebuffer.begin(drawingBufferRectangle, viewport);
@@ -343,20 +347,7 @@ export function pickBegin(
 }
 
 /**
- * Teardown needed after picking.
- *
- * @param {Scene} scene
- *
- * @private
- */
-export function pickEnd(scene) {
-  const { context } = scene;
-  context.endFrame();
-}
-
-/**
- * Same operation as {@link Picking#pick}, but returns a Promise that resolves asynchronously without blocking the main render thread.
- * Requires WebGL2 else using synchronous fallback.
+ * Renders object identifiers and reads them asynchronously.
  *
  * @see Picking#pick
  *
@@ -367,7 +358,6 @@ export function pickEnd(scene) {
  * @param {number} [limit=1] If supplied, stop iterating after collecting this many objects.
  * @returns {Promise<object[]>} List of objects containing the picked primitives.
  *
- * @exception {RuntimeError} Async Picking Request Timeout.
  */
 Picking.prototype.pickAsync = async function (
   scene,
@@ -380,27 +370,16 @@ Picking.prototype.pickAsync = async function (
   Check.defined("windowPosition", windowPosition);
   //>>includeEnd('debug');
 
-  const { context, frameState, defaultView } = scene;
+  const { context, defaultView } = scene;
   const { pickFramebuffer } = defaultView;
   const drawingBufferRectangle = scratchRectangle;
-  pickBegin(scene, windowPosition, drawingBufferRectangle, width, height);
-  let pickedObjects;
-  if (context.webgl2) {
-    pickedObjects = pickFramebuffer.endAsync(
-      drawingBufferRectangle,
-      frameState,
-      limit,
-    ); // Promise<Object[]>
-  } else {
-    pickedObjects = pickFramebuffer.end(drawingBufferRectangle, limit); // Object[]
-    pickedObjects = Promise.resolve(pickedObjects); // Promise<Object[]> Wrap as Promise
-    oneTimeWarning(
-      "picking-async-fallback",
-      "Fallback to synchronous picking because async operation requires WebGL2 context.",
-    );
+  try {
+    pickBegin(scene, windowPosition, drawingBufferRectangle, width, height);
+    return await pickFramebuffer.endAsync(drawingBufferRectangle, limit);
+  } catch (error) {
+    context.abortFrame();
+    throw error;
   }
-  pickEnd(scene);
-  return pickedObjects;
 };
 
 /**
@@ -418,25 +397,7 @@ Picking.prototype.pickAsync = async function (
  * @returns {object[]} List of objects containing the picked primitives.
  *
  */
-Picking.prototype.pick = function (
-  scene,
-  windowPosition,
-  width,
-  height,
-  limit = 1,
-) {
-  //>>includeStart('debug', pragmas.debug);
-  Check.defined("windowPosition", windowPosition);
-  //>>includeEnd('debug');
-
-  const { defaultView } = scene;
-  const { pickFramebuffer } = defaultView;
-  const drawingBufferRectangle = scratchRectangle;
-  pickBegin(scene, windowPosition, drawingBufferRectangle, width, height);
-  const pickedObjects = pickFramebuffer.end(drawingBufferRectangle, limit); // Object[]
-  pickEnd(scene);
-  return pickedObjects;
-};
+Picking.prototype.pick = Picking.prototype.pickAsync;
 
 /**
  * Returns an object with information about the voxel sample rendered at
@@ -449,7 +410,7 @@ Picking.prototype.pick = function (
  * @param {number} [height=3] Height of the pick rectangle.
  * @returns {object|undefined} Object containing the picked primitive.
  */
-Picking.prototype.pickVoxelCoordinate = function (
+Picking.prototype.pickVoxelCoordinate = async function (
   scene,
   windowPosition,
   width,
@@ -501,6 +462,7 @@ Picking.prototype.pickVoxelCoordinate = function (
 
   context.uniformState.update(frameState);
 
+  context.beginFrame();
   scene.updateEnvironment();
 
   passState = pickFramebuffer.begin(drawingBufferRectangle, viewport);
@@ -508,9 +470,7 @@ Picking.prototype.pickVoxelCoordinate = function (
   scene.updateAndExecuteCommands(passState, scratchColorZero);
   scene.resolveFramebuffers(passState);
 
-  const voxelInfo = pickFramebuffer.readCenterPixel(drawingBufferRectangle);
-  context.endFrame();
-  return voxelInfo;
+  return pickFramebuffer.readCenterPixel(drawingBufferRectangle);
 };
 
 /**
@@ -541,7 +501,7 @@ Picking.prototype.pickVoxelCoordinate = function (
  *
  * @private
  */
-Picking.prototype.pickMetadata = function (
+Picking.prototype.pickMetadata = async function (
   scene,
   windowPosition,
   pickedMetadataInfo,
@@ -601,6 +561,7 @@ Picking.prototype.pickMetadata = function (
   frameState.pickedMetadataInfo = pickedMetadataInfo;
   context.uniformState.update(frameState);
 
+  context.beginFrame();
   scene.updateEnvironment();
 
   passState = pickFramebuffer.begin(drawingBufferRectangle, viewport);
@@ -617,12 +578,9 @@ Picking.prototype.pickMetadata = function (
   scene.resolveFramebuffers(passState);
   scene._environmentState.useOIT = oldOIT;
 
-  const rawMetadataPixel = pickFramebuffer.readCenterPixel(
-    drawingBufferRectangle,
-  );
-  context.endFrame();
-
+  const readback = pickFramebuffer.readCenterPixel(drawingBufferRectangle);
   frameState.pickingMetadata = false;
+  const rawMetadataPixel = await readback;
 
   const metadataValue = MetadataPicking.decodeMetadataValues(
     pickedMetadataInfo.classProperty,
@@ -671,6 +629,7 @@ function renderTranslucentDepthForPick(scene, drawingBufferPosition) {
   );
   frameState.tilesetPassState = pickTilesetPassState;
 
+  context.beginFrame();
   scene.updateEnvironment();
   environmentState.renderTranslucentDepthForPick = true;
   passState = pickDepthFramebuffer.update(
@@ -690,7 +649,7 @@ const scratchPerspectiveOffCenterFrustum = new PerspectiveOffCenterFrustum();
 const scratchOrthographicFrustum = new OrthographicFrustum();
 const scratchOrthographicOffCenterFrustum = new OrthographicOffCenterFrustum();
 
-Picking.prototype.pickPositionWorldCoordinates = function (
+Picking.prototype.pickPositionWorldCoordinates = async function (
   scene,
   windowPosition,
   result,
@@ -711,22 +670,32 @@ Picking.prototype.pickPositionWorldCoordinates = function (
   const cacheKey = windowPosition.toString();
 
   if (this._pickPositionCacheDirty) {
-    this._pickPositionCache = {};
+    this._pickPositionCache = Object.create(null);
     this._pickPositionCacheDirty = false;
-  } else if (this._pickPositionCache.hasOwnProperty(cacheKey)) {
+  } else if (Object.hasOwn(this._pickPositionCache, cacheKey)) {
     return Cartesian3.clone(this._pickPositionCache[cacheKey], result);
   }
 
+  const cache = this._pickPositionCache;
   const { context, frameState, camera, defaultView } = scene;
   const { uniformState } = context;
-
-  scene.view = defaultView;
-
   const drawingBufferPosition = SceneTransforms.transformWindowToDrawingBuffer(
     scene,
     windowPosition,
-    scratchPosition,
+    new Cartesian2(),
   );
+  const x = Math.floor(drawingBufferPosition.x);
+  const y = scene.drawingBufferHeight - Math.floor(drawingBufferPosition.y) - 1;
+  if (
+    x < 0 ||
+    y < 0 ||
+    x >= scene.drawingBufferWidth ||
+    y >= scene.drawingBufferHeight
+  ) {
+    return undefined;
+  }
+
+  scene.view = defaultView;
   if (scene.pickTranslucentDepth) {
     renderTranslucentDepthForPick(scene, drawingBufferPosition);
   } else {
@@ -734,7 +703,8 @@ Picking.prototype.pickPositionWorldCoordinates = function (
     uniformState.update(frameState);
     scene.updateEnvironment();
   }
-  drawingBufferPosition.y = scene.drawingBufferHeight - drawingBufferPosition.y;
+  drawingBufferPosition.x = x + 0.5;
+  drawingBufferPosition.y = y + 0.5;
 
   // Create a working frustum from the original camera frustum.
   let frustum;
@@ -749,60 +719,102 @@ Picking.prototype.pickPositionWorldCoordinates = function (
   }
 
   const { frustumCommandsList } = defaultView;
-  const numFrustums = frustumCommandsList.length;
-  for (let i = 0; i < numFrustums; ++i) {
-    const pickDepth = this.getPickDepth(scene, i);
-    const depth = pickDepth.getDepth(
-      context,
-      drawingBufferPosition.x,
-      drawingBufferPosition.y,
-    );
-    if (!defined(depth)) {
+  const pendingReadbacks = [];
+  const cameraHeight = camera.position.z;
+  for (const [index, renderedFrustum] of frustumCommandsList.entries()) {
+    const pickDepth = this.getPickDepth(scene, index);
+    if (pickDepth.framebuffer === undefined) {
       continue;
     }
-    if (depth > 0.0 && depth < 1.0) {
-      const renderedFrustum = frustumCommandsList[i];
-      let height2D;
-      if (scene.mode === SceneMode.SCENE2D) {
-        height2D = camera.position.z;
-        camera.position.z = height2D - renderedFrustum.near + 1.0;
-        frustum.far = Math.max(1.0, renderedFrustum.far - renderedFrustum.near);
-        frustum.near = 1.0;
-        uniformState.update(frameState);
-        uniformState.updateFrustum(frustum);
-      } else {
-        frustum.near =
-          renderedFrustum.near *
-          (i !== 0 ? scene.opaqueFrustumNearOffset : 1.0);
-        frustum.far = renderedFrustum.far;
-        uniformState.updateFrustum(frustum);
-      }
+    if (scene.mode === SceneMode.SCENE2D) {
+      camera.position.z = cameraHeight - renderedFrustum.near + 1.0;
+      frustum.far = Math.max(1.0, renderedFrustum.far - renderedFrustum.near);
+      frustum.near = 1.0;
+      uniformState.update(frameState);
+    } else {
+      frustum.near =
+        renderedFrustum.near *
+        (index !== 0 ? scene.opaqueFrustumNearOffset : 1.0);
+      frustum.far = renderedFrustum.far;
+    }
+    uniformState.updateFrustum(frustum);
+    const transform = {
+      currentFrustum: Cartesian2.clone(uniformState.currentFrustum),
+      projectionFrustum: frustum.clone(),
+      inverseView: Matrix4.clone(uniformState.inverseView),
+      inverseViewProjection: Matrix4.clone(uniformState.inverseViewProjection),
+      viewport: BoundingRectangle.clone(defaultView.passState.viewport),
+      useLogDepth: frameState.useLogDepth,
+      log2FarDepthFromNearPlusOne: uniformState.log2FarDepthFromNearPlusOne,
+    };
+    pendingReadbacks.push(
+      pickDepth.getDepth(context, x, y).then((depth) => ({ depth, transform })),
+    );
+  }
 
-      result = SceneTransforms.drawingBufferToWorldCoordinates(
-        scene,
+  if (scene.mode === SceneMode.SCENE2D) {
+    camera.position.z = cameraHeight;
+    uniformState.update(frameState);
+  }
+  uniformState.updateFrustum(camera.frustum);
+  const readbacks = await Promise.all(pendingReadbacks);
+  for (const { depth, transform } of readbacks) {
+    if (depth > 0.0 && depth < 1.0) {
+      result = SceneTransforms.unprojectDrawingBufferCoordinates(
+        transform,
         drawingBufferPosition,
         depth,
         result,
       );
-
-      if (scene.mode === SceneMode.SCENE2D) {
-        camera.position.z = height2D;
-        uniformState.update(frameState);
-      }
-
-      this._pickPositionCache[cacheKey] = Cartesian3.clone(result);
+      cache[cacheKey] = Cartesian3.clone(result);
       return result;
     }
   }
-
-  this._pickPositionCache[cacheKey] = undefined;
+  cache[cacheKey] = undefined;
   return undefined;
+};
+
+Picking.prototype.getCameraDepth = function (scene, windowPosition, result) {
+  const key = windowPosition.toString();
+  const previous = this._cameraDepthResult;
+  if (
+    this._cameraDepthRequest === undefined &&
+    (previous?.key !== key || previous.frame !== scene.frameState.frameNumber)
+  ) {
+    const frame = scene.frameState.frameNumber;
+    const position = Cartesian2.clone(windowPosition);
+    this._cameraDepthRequest = Promise.resolve()
+      .then(() =>
+        scene.isDestroyed()
+          ? undefined
+          : this.pickPositionWorldCoordinates(scene, position),
+      )
+      .then(
+        (position) => ({ key, frame, position }),
+        () => ({ key, frame }),
+      )
+      .then((entry) => {
+        this._cameraDepthResult = entry;
+        this._cameraDepthRequest = undefined;
+      });
+  }
+  return previous?.key === key
+    ? Cartesian3.clone(previous.position, result)
+    : undefined;
 };
 
 const scratchPickPositionCartographic = new Cartographic();
 
-Picking.prototype.pickPosition = function (scene, windowPosition, result) {
-  result = this.pickPositionWorldCoordinates(scene, windowPosition, result);
+Picking.prototype.pickPosition = async function (
+  scene,
+  windowPosition,
+  result,
+) {
+  result = await this.pickPositionWorldCoordinates(
+    scene,
+    windowPosition,
+    result,
+  );
   if (defined(result) && scene.mode !== SceneMode.SCENE3D) {
     Cartesian3.fromElements(result.y, result.z, result.x, result);
 
@@ -877,10 +889,6 @@ function addDrillPickedResults(
         const attributes = primitive.getGeometryInstanceAttributes(object.id);
         if (defined(attributes) && defined(attributes.show)) {
           hasShowAttribute = true;
-          attributes.show = ShowGeometryInstanceAttribute.toValue(
-            false,
-            attributes.show,
-          );
           pickedAttributes.push(attributes);
         }
       }
@@ -888,13 +896,11 @@ function addDrillPickedResults(
 
     if (object instanceof Cesium3DTileFeature) {
       hasShowAttribute = true;
-      object.show = false;
       pickedFeatures.push(object);
     }
 
     // Otherwise, hide the entire primitive
     if (!hasShowAttribute) {
-      primitive.show = false;
       pickedPrimitives.push(primitive);
     }
   }
@@ -902,70 +908,71 @@ function addDrillPickedResults(
 
 /**
  * Drill pick by repeatedly calling a given `pickCallback`, each time stripping away the previously picked objects.
- * @param {function(number): object[]} pickCallback Pick callback to execute each iteration
+ * @param {function(number): Promise<object[]>} pickCallback Pick callback to execute each iteration
  * @param {number} [limit=Number.MAX_VALUE] If supplied, stop drilling after collecting this many picks
- * @returns {object[]} List of picked results
+ * @returns {Promise<object[]>} List of picked results
  * @ignore
  */
-function drillPick(pickCallback, limit) {
-  // PERFORMANCE_IDEA: This function calls each primitive's update for each pass. Instead
-  // we could update the primitive once, and then just execute their commands for each pass,
-  // and cull commands for picked primitives.  e.g., base on the command's owner.
+async function drillPick(pickCallback, limit = Number.MAX_VALUE) {
   const results = [];
   const pickedPrimitives = [];
   const pickedAttributes = [];
   const pickedFeatures = [];
   const pickedObjects = new Set();
-  if (!defined(limit)) {
-    limit = Number.MAX_VALUE;
+
+  function setVisibility(show) {
+    for (const primitive of pickedPrimitives) {
+      primitive.show = show;
+    }
+    for (const attributes of pickedAttributes) {
+      attributes.show = ShowGeometryInstanceAttribute.toValue(
+        show,
+        attributes.show,
+      );
+    }
+    for (const feature of pickedFeatures) {
+      feature.show = show;
+    }
   }
 
-  let pickedResults = pickCallback(limit);
-  while (defined(pickedResults) && pickedResults.length > 0) {
-    const complete = addDrillPickedResults(
-      pickedResults,
-      limit,
-      results,
-      pickedPrimitives,
-      pickedAttributes,
-      pickedFeatures,
-      pickedObjects,
-    );
-    if (complete) {
+  while (results.length < limit) {
+    let readback;
+    setVisibility(false);
+    try {
+      readback = pickCallback(limit - results.length);
+    } finally {
+      // Encoding is synchronous. Restore visibility before awaiting GPU work.
+      setVisibility(true);
+    }
+    const hits = await readback;
+    if (
+      !defined(hits) ||
+      hits.length === 0 ||
+      addDrillPickedResults(
+        hits,
+        limit,
+        results,
+        pickedPrimitives,
+        pickedAttributes,
+        pickedFeatures,
+        pickedObjects,
+      )
+    ) {
       break;
     }
-    pickedResults = pickCallback(limit - results.length);
   }
-
-  // Unhide everything we hid while drill picking
-  for (let i = 0; i < pickedPrimitives.length; ++i) {
-    pickedPrimitives[i].show = true;
-  }
-
-  for (let i = 0; i < pickedAttributes.length; ++i) {
-    const attributes = pickedAttributes[i];
-    attributes.show = ShowGeometryInstanceAttribute.toValue(
-      true,
-      attributes.show,
-    );
-  }
-
-  for (let i = 0; i < pickedFeatures.length; ++i) {
-    pickedFeatures[i].show = true;
-  }
-
   return results;
 }
 
-Picking.prototype.drillPick = function (
+Picking.prototype.drillPick = async function (
   scene,
   windowPosition,
   limit,
   width,
   height,
 ) {
-  const pickCallback = (limit) => {
-    const pickedObjects = this.pick(
+  const pickCallback = async (limit) => {
+    const pickedObjects = await this.pick(
       scene,
       windowPosition,
       width,
@@ -981,7 +988,7 @@ Picking.prototype.drillPick = function (
         scene.vectorProvider?.has(object.collection) === true,
     }));
   };
-  const objects = drillPick(pickCallback, limit);
+  const objects = await drillPick(pickCallback, limit);
   return objects.map((element) => element.object);
 };
 
@@ -1130,7 +1137,7 @@ function isExcluded(object, objectsToExclude) {
   );
 }
 
-function getRayIntersection(
+async function getRayIntersection(
   picking,
   scene,
   ray,
@@ -1140,75 +1147,65 @@ function getRayIntersection(
   mostDetailed,
 ) {
   const { context, frameState } = scene;
-  const uniformState = context.uniformState;
-
   const view = picking._pickOffscreenView;
+  const queryRay = Ray.clone(ray);
+  const depthReads = [];
+  let objectRead;
   scene.view = view;
+  try {
+    updateOffscreenCameraFromRay(picking, queryRay, width, view.camera);
+    const rectangle = BoundingRectangle.clone(view.viewport, scratchRectangle);
+    const passState = view.pickFramebuffer.begin(rectangle, view.viewport);
 
-  updateOffscreenCameraFromRay(picking, ray, width, view.camera);
+    scene.jobScheduler.disableThisFrame();
+    scene.updateFrameState();
+    frameState.invertClassification = false;
+    frameState.passes.pick = true;
+    frameState.passes.offscreen = true;
+    frameState.tilesetPassState = mostDetailed
+      ? mostDetailedPickTilesetPassState
+      : pickTilesetPassState;
+    context.uniformState.update(frameState);
 
-  const drawingBufferRectangle = BoundingRectangle.clone(
-    view.viewport,
-    scratchRectangle,
-  );
+    context.beginFrame();
+    scene.updateEnvironment();
+    scene.updateAndExecuteCommands(passState, scratchColorZero);
+    scene.resolveFramebuffers(passState);
+    objectRead = view.pickFramebuffer.endAsync(rectangle);
 
-  const passState = view.pickFramebuffer.begin(
-    drawingBufferRectangle,
-    view.viewport,
-  );
-
-  scene.jobScheduler.disableThisFrame();
-
-  scene.updateFrameState();
-  frameState.invertClassification = false;
-  frameState.passes.pick = true;
-  frameState.passes.offscreen = true;
-
-  if (mostDetailed) {
-    frameState.tilesetPassState = mostDetailedPickTilesetPassState;
-  } else {
-    frameState.tilesetPassState = pickTilesetPassState;
-  }
-
-  uniformState.update(frameState);
-
-  scene.updateEnvironment();
-  scene.updateAndExecuteCommands(passState, scratchColorZero);
-  scene.resolveFramebuffers(passState);
-
-  let position;
-  // Picking one object, result is either [object] or []
-  const object = view.pickFramebuffer.end(drawingBufferRectangle, 1)[0];
-
-  if (scene.context.depthTexture) {
-    const { frustumCommandsList } = view;
-    const numFrustums = frustumCommandsList.length;
-    for (let i = 0; i < numFrustums; ++i) {
-      const pickDepth = picking.getPickDepth(scene, i);
-      const depth = pickDepth.getDepth(context, 0, 0);
-      if (!defined(depth)) {
-        continue;
-      }
-      if (depth > 0.0 && depth < 1.0) {
-        const renderedFrustum = frustumCommandsList[i];
-        const near =
-          renderedFrustum.near *
-          (i !== 0 ? scene.opaqueFrustumNearOffset : 1.0);
-        const far = renderedFrustum.far;
-        const distance = near + depth * (far - near);
-        position = Ray.getPoint(ray, distance);
-        break;
-      }
+    for (const [index, frustum] of view.frustumCommandsList.entries()) {
+      const near =
+        frustum.near * (index === 0 ? 1.0 : scene.opaqueFrustumNearOffset);
+      const far = frustum.far;
+      depthReads.push(
+        picking
+          .getPickDepth(scene, index)
+          .getDepth(context, 0, 0)
+          .then((depth) =>
+            depth > 0 && depth < 1 ? near + depth * (far - near) : undefined,
+          ),
+      );
     }
+  } catch (error) {
+    context.abortFrame();
+    throw error;
+  } finally {
+    scene.view = scene.defaultView;
   }
 
-  scene.view = scene.defaultView;
-  context.endFrame();
-
+  const [objects, distances] = await Promise.all([
+    objectRead,
+    Promise.all(depthReads),
+  ]);
+  const object = objects[0];
+  const distance = distances.find(defined);
+  const position = defined(distance)
+    ? Ray.getPoint(queryRay, distance)
+    : undefined;
   if (defined(object) || defined(position)) {
     return {
-      object: object,
-      position: position,
+      object,
+      position,
       exclude:
         (!defined(position) && requirePosition) ||
         isExcluded(object, objectsToExclude),
@@ -1226,8 +1223,8 @@ function drillPickFromRay(
   requirePosition,
   mostDetailed,
 ) {
-  const pickCallback = function () {
-    const pickResult = getRayIntersection(
+  const pickCallback = async function () {
+    const pickResult = await getRayIntersection(
       picking,
       scene,
       ray,
@@ -1241,7 +1238,7 @@ function drillPickFromRay(
   return drillPick(pickCallback, limit);
 }
 
-function pickFromRay(
+async function pickFromRay(
   picking,
   scene,
   ray,
@@ -1251,7 +1248,7 @@ function pickFromRay(
   mostDetailed,
 ) {
   // Use drillPickFromRay rather than getRayIntersection directly to select the first non-excluded object
-  const results = drillPickFromRay(
+  const results = await drillPickFromRay(
     picking,
     scene,
     ray,
@@ -1485,8 +1482,8 @@ function sampleHeightMostDetailed(
     ray,
     objectsToExclude,
     width,
-    function () {
-      const pickResult = pickFromRay(
+    async function () {
+      const pickResult = await pickFromRay(
         picking,
         scene,
         ray,
@@ -1527,8 +1524,8 @@ function clampToHeightMostDetailed(
     ray,
     objectsToExclude,
     width,
-    function () {
-      const pickResult = pickFromRay(
+    async function () {
+      const pickResult = await pickFromRay(
         picking,
         scene,
         ray,
@@ -1544,7 +1541,7 @@ function clampToHeightMostDetailed(
   );
 }
 
-Picking.prototype.sampleHeight = function (
+Picking.prototype.sampleHeight = async function (
   scene,
   position,
   objectsToExclude,
@@ -1563,7 +1560,7 @@ Picking.prototype.sampleHeight = function (
   //>>includeEnd('debug');
 
   const ray = getRayForSampleHeight(scene, position);
-  const pickResult = pickFromRay(
+  const pickResult = await pickFromRay(
     this,
     scene,
     ray,
@@ -1577,7 +1574,7 @@ Picking.prototype.sampleHeight = function (
   }
 };
 
-Picking.prototype.clampToHeight = function (
+Picking.prototype.clampToHeight = async function (
   scene,
   cartesian,
   objectsToExclude,
@@ -1597,7 +1594,7 @@ Picking.prototype.clampToHeight = function (
   //>>includeEnd('debug');
 
   const ray = getRayForClampToHeight(scene, cartesian);
-  const pickResult = pickFromRay(
+  const pickResult = await pickFromRay(
     this,
     scene,
     ray,

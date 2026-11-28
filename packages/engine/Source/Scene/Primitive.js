@@ -30,12 +30,13 @@ import ContextLimits from "../Renderer/ContextLimits.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
-import ShaderProgram from "../Renderer/ShaderProgram.js";
 import ShaderSource from "../Renderer/ShaderSource.js";
 import VertexArray from "../Renderer/VertexArray.js";
 import BatchTable from "./BatchTable.js";
 import CullFace from "./CullFace.js";
+import DebugAppearance from "./DebugAppearance.js";
 import DepthFunction from "./DepthFunction.js";
+import createPrimitiveShaderProgram from "./PrimitiveShaderProgram.js";
 import PrimitivePipeline from "./PrimitivePipeline.js";
 import PrimitiveState from "./PrimitiveState.js";
 import SceneMode from "./SceneMode.js";
@@ -881,23 +882,6 @@ Primitive._updateColorAttribute = function (
   return modifiedVS;
 };
 
-function appendPickToVertexShader(source) {
-  const renamedVS = ShaderSource.replaceMain(source, "czm_non_pick_main");
-  const pickMain =
-    "out vec4 v_pickColor; \n" +
-    "void main() \n" +
-    "{ \n" +
-    "    czm_non_pick_main(); \n" +
-    "    v_pickColor = czm_batchTable_pickColor(batchId); \n" +
-    "}";
-
-  return `${renamedVS}\n${pickMain}`;
-}
-
-function appendPickToFragmentShader(source) {
-  return `in vec4 v_pickColor;\n${source}`;
-}
-
 Primitive._updatePickColorAttribute = function (source) {
   let vsPick = source.replace(/in\s+vec4\s+pickColor;/g, "");
   vsPick = vsPick.replace(
@@ -1005,137 +989,6 @@ Primitive._appendDistanceDisplayConditionToShader = function (
     "}";
   return `${renamedVS}\n${distanceDisplayConditionMain}`;
 };
-
-function modifyForEncodedNormals(primitive, vertexShaderSource) {
-  if (!primitive.compressVertices) {
-    return vertexShaderSource;
-  }
-
-  const containsNormal =
-    vertexShaderSource.search(/in\s+vec3\s+normal;/g) !== -1;
-  const containsSt = vertexShaderSource.search(/in\s+vec2\s+st;/g) !== -1;
-  if (!containsNormal && !containsSt) {
-    return vertexShaderSource;
-  }
-
-  const containsTangent =
-    vertexShaderSource.search(/in\s+vec3\s+tangent;/g) !== -1;
-  const containsBitangent =
-    vertexShaderSource.search(/in\s+vec3\s+bitangent;/g) !== -1;
-
-  let numComponents = containsSt && containsNormal ? 2.0 : 1.0;
-  numComponents += containsTangent || containsBitangent ? 1 : 0;
-
-  const type = numComponents > 1 ? `vec${numComponents}` : "float";
-
-  const attributeName = "compressedAttributes";
-  const attributeDecl = `in ${type} ${attributeName};`;
-
-  let globalDecl = "";
-  let decode = "";
-
-  if (containsSt) {
-    globalDecl += "vec2 st;\n";
-    const stComponent =
-      numComponents > 1 ? `${attributeName}.x` : attributeName;
-    decode += `    st = czm_decompressTextureCoordinates(${stComponent});\n`;
-  }
-
-  if (containsNormal && containsTangent && containsBitangent) {
-    globalDecl += "vec3 normal;\n" + "vec3 tangent;\n" + "vec3 bitangent;\n";
-    decode += `    czm_octDecode(${attributeName}.${
-      containsSt ? "yz" : "xy"
-    }, normal, tangent, bitangent);\n`;
-  } else {
-    if (containsNormal) {
-      globalDecl += "vec3 normal;\n";
-      decode += `    normal = czm_octDecode(${attributeName}${
-        numComponents > 1 ? `.${containsSt ? "y" : "x"}` : ""
-      });\n`;
-    }
-
-    if (containsTangent) {
-      globalDecl += "vec3 tangent;\n";
-      decode += `    tangent = czm_octDecode(${attributeName}.${
-        containsSt && containsNormal ? "z" : "y"
-      });\n`;
-    }
-
-    if (containsBitangent) {
-      globalDecl += "vec3 bitangent;\n";
-      decode += `    bitangent = czm_octDecode(${attributeName}.${
-        containsSt && containsNormal ? "z" : "y"
-      });\n`;
-    }
-  }
-
-  let modifiedVS = vertexShaderSource;
-  modifiedVS = modifiedVS.replace(/in\s+vec3\s+normal;/g, "");
-  modifiedVS = modifiedVS.replace(/in\s+vec2\s+st;/g, "");
-  modifiedVS = modifiedVS.replace(/in\s+vec3\s+tangent;/g, "");
-  modifiedVS = modifiedVS.replace(/in\s+vec3\s+bitangent;/g, "");
-  modifiedVS = ShaderSource.replaceMain(modifiedVS, "czm_non_compressed_main");
-  const compressedMain =
-    `${"void main() \n" + "{ \n"}${decode}    czm_non_compressed_main(); \n` +
-    `}`;
-
-  return [attributeDecl, globalDecl, modifiedVS, compressedMain].join("\n");
-}
-
-function depthClampVS(vertexShaderSource) {
-  let modifiedVS = ShaderSource.replaceMain(
-    vertexShaderSource,
-    "czm_non_depth_clamp_main",
-  );
-  modifiedVS +=
-    "void main() {\n" +
-    "    czm_non_depth_clamp_main();\n" +
-    "    gl_Position = czm_depthClamp(gl_Position);" +
-    "}\n";
-  return modifiedVS;
-}
-
-function depthClampFS(fragmentShaderSource) {
-  let modifiedFS = ShaderSource.replaceMain(
-    fragmentShaderSource,
-    "czm_non_depth_clamp_main",
-  );
-  modifiedFS +=
-    "void main() {\n" +
-    "    czm_non_depth_clamp_main();\n" +
-    "    #if defined(LOG_DEPTH)\n" +
-    "        czm_writeLogDepth();\n" +
-    "    #else\n" +
-    "        czm_writeDepthClamp();\n" +
-    "    #endif\n" +
-    "}\n";
-  return modifiedFS;
-}
-
-function validateShaderMatching(shaderProgram, attributeLocations) {
-  // For a VAO and shader program to be compatible, the VAO must have
-  // all active attribute in the shader program.  The VAO may have
-  // extra attributes with the only concern being a potential
-  // performance hit due to extra memory bandwidth and cache pollution.
-  // The shader source could have extra attributes that are not used,
-  // but there is no guarantee they will be optimized out.
-  //
-  // Here, we validate that the VAO has all attributes required
-  // to match the shader program.
-  const shaderAttributes = shaderProgram.vertexAttributes;
-
-  //>>includeStart('debug', pragmas.debug);
-  for (const name in shaderAttributes) {
-    if (shaderAttributes.hasOwnProperty(name)) {
-      if (!defined(attributeLocations[name])) {
-        throw new DeveloperError(
-          `Appearance/Geometry mismatch.  The appearance requires vertex shader attribute input '${name}', which was not computed as part of the Geometry.  Use the appearance's vertexFormat property when constructing the geometry.`,
-        );
-      }
-    }
-  }
-  //>>includeEnd('debug');
-}
 
 function getUniformFunction(uniforms, name) {
   return function () {
@@ -1267,7 +1120,9 @@ function loadAsynchronous(primitive, frameState) {
           elementIndexUintSupported: frameState.context.elementIndexUint,
           scene3DOnly: scene3DOnly,
           vertexCacheOptimize: primitive.vertexCacheOptimize,
-          compressVertices: primitive.compressVertices,
+          compressVertices:
+            primitive.compressVertices &&
+            !(primitive.appearance instanceof DebugAppearance),
           modelMatrix: primitive.modelMatrix,
           createPickOffsets: primitive._createPickOffsets,
         },
@@ -1349,7 +1204,9 @@ function loadSynchronous(primitive, frameState) {
     elementIndexUintSupported: frameState.context.elementIndexUint,
     scene3DOnly: scene3DOnly,
     vertexCacheOptimize: primitive.vertexCacheOptimize,
-    compressVertices: primitive.compressVertices,
+    compressVertices:
+      primitive.compressVertices &&
+      !(primitive.appearance instanceof DebugAppearance),
     modelMatrix: primitive.modelMatrix,
     createPickOffsets: primitive._createPickOffsets,
   });
@@ -1726,65 +1583,22 @@ function createRenderStates(primitive, context, appearance, twoPasses) {
 }
 
 function createShaderProgram(primitive, frameState, appearance) {
-  const context = frameState.context;
-
-  const attributeLocations = primitive._attributeLocations;
-
-  let vs = primitive._batchTable.getVertexShaderCallback()(
-    appearance.vertexShaderSource,
-  );
-  vs = Primitive._appendOffsetToShader(primitive, vs);
-  vs = Primitive._appendShowToShader(primitive, vs);
-  vs = Primitive._appendDistanceDisplayConditionToShader(
+  primitive._sp?.destroy();
+  primitive._sp = createPrimitiveShaderProgram(
     primitive,
-    vs,
-    frameState.scene3DOnly,
+    frameState,
+    appearance,
   );
-  vs = appendPickToVertexShader(vs);
-  vs = Primitive._updateColorAttribute(primitive, vs, false);
-  vs = modifyForEncodedNormals(primitive, vs);
-  vs = Primitive._modifyShaderPosition(primitive, vs, frameState.scene3DOnly);
-  let fs = appearance.getFragmentShaderSource();
-  fs = appendPickToFragmentShader(fs);
-
-  primitive._sp = ShaderProgram.replaceCache({
-    context: context,
-    shaderProgram: primitive._sp,
-    vertexShaderSource: vs,
-    fragmentShaderSource: fs,
-    attributeLocations: attributeLocations,
-  });
-  validateShaderMatching(primitive._sp, attributeLocations);
-
-  if (defined(primitive._depthFailAppearance)) {
-    vs = primitive._batchTable.getVertexShaderCallback()(
-      primitive._depthFailAppearance.vertexShaderSource,
-    );
-    vs = Primitive._appendShowToShader(primitive, vs);
-    vs = Primitive._appendDistanceDisplayConditionToShader(
-      primitive,
-      vs,
-      frameState.scene3DOnly,
-    );
-    vs = appendPickToVertexShader(vs);
-    vs = Primitive._updateColorAttribute(primitive, vs, true);
-    vs = modifyForEncodedNormals(primitive, vs);
-    vs = Primitive._modifyShaderPosition(primitive, vs, frameState.scene3DOnly);
-    vs = depthClampVS(vs);
-
-    fs = primitive._depthFailAppearance.getFragmentShaderSource();
-    fs = appendPickToFragmentShader(fs);
-    fs = depthClampFS(fs);
-
-    primitive._spDepthFail = ShaderProgram.replaceCache({
-      context: context,
-      shaderProgram: primitive._spDepthFail,
-      vertexShaderSource: vs,
-      fragmentShaderSource: fs,
-      attributeLocations: attributeLocations,
-    });
-    validateShaderMatching(primitive._spDepthFail, attributeLocations);
-  }
+  primitive._spDepthFail?.destroy();
+  primitive._spDepthFail =
+    primitive._depthFailAppearance === undefined
+      ? undefined
+      : createPrimitiveShaderProgram(
+          primitive,
+          frameState,
+          primitive._depthFailAppearance,
+          true,
+        );
 }
 
 const modifiedModelViewScratch = new Matrix4();

@@ -57,7 +57,9 @@ describe(
         url: gltfPath,
       });
 
+      // This stage consumes raw quantized attributes before GPU upload.
       return combine(options, {
+        loadAttributesAsTypedArray: true,
         gltfResource: resource,
         incrementallyLoadTextures: false, // Default to false if not supplied
       });

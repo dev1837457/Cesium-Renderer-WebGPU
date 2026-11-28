@@ -1,12 +1,7 @@
-import {
-  Cartesian2,
-  Color,
-  PixelDatatype,
-  defined,
-  destroyObject,
-} from "@cesium/core";
+import { Color, PixelDatatype, defined, destroyObject } from "@cesium/core";
 import ClearCommand from "../Renderer/ClearCommand.js";
 import FramebufferManager from "../Renderer/FramebufferManager.js";
+import exposureShader from "../Shaders/WebGPU/AutoExposure.js";
 
 /**
  * A post process stage that will get the luminance value at each pixel and
@@ -31,12 +26,10 @@ function AutoExposure() {
   this._useLogDepth = undefined;
 
   this._framebuffers = undefined;
-  this._previousLuminance = new FramebufferManager();
+  this._previousLuminance = undefined;
 
   this._commands = undefined;
   this._clearCommand = undefined;
-
-  this._minMaxLuminance = new Cartesian2();
 
   /**
    * Whether or not to execute this post-process stage when ready.
@@ -132,11 +125,11 @@ function createFramebuffers(autoexposure, context) {
   let width = autoexposure._width;
   let height = autoexposure._height;
 
-  const pixelDatatype = context.halfFloatingPointTexture
-    ? PixelDatatype.HALF_FLOAT
-    : PixelDatatype.FLOAT;
-
-  const length = Math.ceil(Math.log(Math.max(width, height)) / Math.log(3.0));
+  const pixelDatatype = PixelDatatype.FLOAT;
+  const length = Math.max(
+    1,
+    Math.ceil(Math.log(Math.max(width, height)) / Math.log(3.0)),
+  );
   const framebuffers = new Array(length);
   for (let i = 0; i < length; ++i) {
     width = Math.max(Math.ceil(width / 3.0), 1.0);
@@ -146,6 +139,7 @@ function createFramebuffers(autoexposure, context) {
   }
 
   const lastTexture = framebuffers[length - 1].getColorTexture(0);
+  autoexposure._previousLuminance = new FramebufferManager();
   autoexposure._previousLuminance.update(
     context,
     lastTexture.width,
@@ -169,110 +163,55 @@ function destroyCommands(autoexposure) {
   autoexposure._commands = undefined;
 }
 
-function createUniformMap(autoexposure, index) {
-  let uniforms;
-  if (index === 0) {
-    uniforms = {
-      colorTexture: function () {
-        return autoexposure._colorTexture;
-      },
-      colorTextureDimensions: function () {
-        return autoexposure._colorTexture.dimensions;
-      },
-    };
-  } else {
-    const texture = autoexposure._framebuffers[index - 1].getColorTexture(0);
-    uniforms = {
-      colorTexture: function () {
-        return texture;
-      },
-      colorTextureDimensions: function () {
-        return texture.dimensions;
-      },
-    };
-  }
-
-  uniforms.minMaxLuminance = function () {
-    return autoexposure._minMaxLuminance;
-  };
-  uniforms.previousLuminance = function () {
-    return autoexposure._previousLuminance.getColorTexture(0);
-  };
-
-  return uniforms;
-}
-
-function getShaderSource(index, length) {
-  let source =
-    "uniform sampler2D colorTexture; \n" +
-    "in vec2 v_textureCoordinates; \n" +
-    "float sampleTexture(vec2 offset) { \n";
-
-  if (index === 0) {
-    source +=
-      "    vec4 color = texture(colorTexture, v_textureCoordinates + offset); \n" +
-      "    return czm_luminance(color.rgb); \n";
-  } else {
-    source +=
-      "    return texture(colorTexture, v_textureCoordinates + offset).r; \n";
-  }
-
-  source += "}\n\n";
-
-  source +=
-    "uniform vec2 colorTextureDimensions; \n" +
-    "uniform vec2 minMaxLuminance; \n" +
-    "uniform sampler2D previousLuminance; \n" +
-    "void main() { \n" +
-    "    float color = 0.0; \n" +
-    "    float xStep = 1.0 / colorTextureDimensions.x; \n" +
-    "    float yStep = 1.0 / colorTextureDimensions.y; \n" +
-    "    int count = 0; \n" +
-    "    for (int i = 0; i < 3; ++i) { \n" +
-    "        for (int j = 0; j < 3; ++j) { \n" +
-    "            vec2 offset; \n" +
-    "            offset.x = -xStep + float(i) * xStep; \n" +
-    "            offset.y = -yStep + float(j) * yStep; \n" +
-    "            if (offset.x < 0.0 || offset.x > 1.0 || offset.y < 0.0 || offset.y > 1.0) { \n" +
-    "                continue; \n" +
-    "            } \n" +
-    "            color += sampleTexture(offset); \n" +
-    "            ++count; \n" +
-    "        } \n" +
-    "    } \n" +
-    "    if (count > 0) { \n" +
-    "        color /= float(count); \n" +
-    "    } \n";
-
-  if (index === length - 1) {
-    source +=
-      "    float previous = texture(previousLuminance, vec2(0.5)).r; \n" +
-      "    color = clamp(color, minMaxLuminance.x, minMaxLuminance.y); \n" +
-      "    color = previous + (color - previous) / (60.0 * 1.5); \n" +
-      "    color = clamp(color, minMaxLuminance.x, minMaxLuminance.y); \n";
-  }
-
-  source += "    out_FragColor = vec4(color); \n" + "} \n";
-  return source;
-}
-
 function createCommands(autoexposure, context) {
   destroyCommands(autoexposure);
   const framebuffers = autoexposure._framebuffers;
   const length = framebuffers.length;
 
-  const commands = new Array(length);
-
-  for (let i = 0; i < length; ++i) {
-    commands[i] = context.createViewportQuadCommand(
-      getShaderSource(i, length),
-      {
-        framebuffer: framebuffers[i].framebuffer,
-        uniformMap: createUniformMap(autoexposure, i),
+  autoexposure._commands = framebuffers.map((target, index) => {
+    const first = index === 0;
+    const last = index === length - 1;
+    const source = exposureShader
+      .replace("FIRST_PASS", first ? "true" : "false")
+      .replace(
+        "FINAL_BINDINGS",
+        last
+          ? "@group(0) @binding(1) var previousLuminance: texture_2d<f32>;\n@group(0) @binding(2) var<uniform> limits: vec4f;"
+          : "",
+      )
+      .replace(
+        "FINAL_REDUCTION",
+        last
+          ? `let previous = textureLoad(previousLuminance, vec2i(0), 0).r;
+             let clamped = clamp(luminance, limits.x, limits.y);
+             luminance = clamp(mix(previous, clamped, 1.0 / 90.0), limits.x, limits.y);`
+          : "",
+      );
+    const textureBindings = last
+      ? ["colorTexture", "previousLuminance"]
+      : ["colorTexture"];
+    return context.createViewportQuadCommand(source, {
+      framebuffer: target.framebuffer,
+      bindingKey: last ? autoexposure._name : undefined,
+      textureBindings,
+      uniformBinding: last ? (uniforms) => uniforms.limits() : undefined,
+      uniformMap: {
+        colorTexture: () =>
+          first
+            ? autoexposure._colorTexture
+            : framebuffers[index - 1].getColorTexture(0),
+        previousLuminance: () =>
+          autoexposure._previousLuminance.getColorTexture(0),
+        limits: () =>
+          new Float32Array([
+            autoexposure.minimumLuminance,
+            autoexposure.maximumLuminance,
+            0,
+            0,
+          ]),
       },
-    );
-  }
-  autoexposure._commands = commands;
+    });
+  });
 }
 
 /**
@@ -320,9 +259,6 @@ AutoExposure.prototype.update = function (context) {
       this._ready = true;
     }
   }
-
-  this._minMaxLuminance.x = this.minimumLuminance;
-  this._minMaxLuminance.y = this.maximumLuminance;
 
   const framebuffers = this._framebuffers;
   const temp = framebuffers[framebuffers.length - 1];

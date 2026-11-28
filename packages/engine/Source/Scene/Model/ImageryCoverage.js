@@ -206,7 +206,7 @@ class ImageryCoverage {
    * given imagery provider.
    *
    * This will clamp the given level to be in the range
-   * <code>[minimumLevel, maximumLevel)</code> that is
+   * <code>[minimumLevel, maximumLevel]</code> that is
    * defined by the given imagery provider (and cut off
    * any fractional part that the input may have)
    *
@@ -219,7 +219,7 @@ class ImageryCoverage {
     const maximumLevel =
       imageryProvider.maximumLevel ?? Number.POSITIVE_INFINITY;
     const clampedImageryLevel = Math.min(
-      maximumLevel - 1,
+      maximumLevel,
       Math.max(minimumLevel, imageryLevel),
     );
     const validImageryLevel = Math.floor(clampedImageryLevel);

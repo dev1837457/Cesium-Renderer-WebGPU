@@ -126,80 +126,64 @@ describe(
     }
 
     it("renders primitive in closest frustum", function () {
-      return createBillboards().then(function () {
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba[0]).toEqual(0);
-          expect(rgba[1]).not.toEqual(0);
-          expect(rgba[2]).toEqual(0);
-          expect(rgba[3]).toEqual(255);
-        });
+      return createBillboards().then(async function () {
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba[0]).toEqual(0);
+            expect(rgba[1]).not.toEqual(0);
+            expect(rgba[2]).toEqual(0);
+            expect(rgba[3]).toEqual(255);
+          },
+        );
 
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba[0]).toEqual(0);
-          expect(rgba[1]).not.toEqual(0);
-          expect(rgba[2]).toEqual(0);
-          expect(rgba[3]).toEqual(255);
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba[0]).toEqual(0);
+            expect(rgba[1]).not.toEqual(0);
+            expect(rgba[2]).toEqual(0);
+            expect(rgba[3]).toEqual(255);
+          },
+        );
       });
     });
 
     it("renders primitive in middle frustum", function () {
-      return createBillboards().then(function () {
+      return createBillboards().then(async function () {
         billboard0.color = new Color(1.0, 1.0, 1.0, 0.0);
 
-        expect(scene).toRender([0, 0, 255, 255]);
-        expect(scene).toRender([0, 0, 255, 255]);
+        await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
+        await expectAsync(Promise.resolve(scene)).toRender([0, 0, 255, 255]);
       });
     });
 
     it("renders primitive in last frustum", function () {
-      return createBillboards().then(function () {
+      return createBillboards().then(async function () {
         const color = new Color(1.0, 1.0, 1.0, 0.0);
         billboard0.color = color;
         billboard1.color = color;
 
-        expect(scene).toRender([255, 255, 255, 255]);
-        expect(scene).toRender([255, 255, 255, 255]);
+        await expectAsync(Promise.resolve(scene)).toRender([
+          255, 255, 255, 255,
+        ]);
+        await expectAsync(Promise.resolve(scene)).toRender([
+          255, 255, 255, 255,
+        ]);
       });
     });
 
-    it("renders primitive in last frustum with debugShowFrustums", function () {
-      return createBillboards().then(function () {
-        const color = new Color(1.0, 1.0, 1.0, 1.0);
-        billboard0.color = color;
-        billboard1.color = color;
-
-        spyOn(DrawCommand.prototype, "execute");
-
-        scene.debugShowFrustums = true;
+    it("tints a billboard that overlaps the first two frustums", async function () {
+      await createBillboards();
+      billboard0.color = Color.TRANSPARENT;
+      billboard1.image = whiteImage;
+      billboard2.color = Color.TRANSPARENT;
+      await pollToPromise(function () {
         scene.renderForSpecs();
-
-        expect(DrawCommand.prototype.execute).toHaveBeenCalled();
-
-        const calls = DrawCommand.prototype.execute.calls.all();
-        let billboardCall;
-        let i;
-        for (i = 0; i < calls.length; ++i) {
-          if (calls[i].object.owner instanceof BillboardCollection) {
-            billboardCall = calls[i];
-            break;
-          }
-        }
-
-        expect(billboardCall).toBeDefined();
-        expect(billboardCall.args.length).toEqual(2);
-
-        let found = false;
-        const sources =
-          billboardCall.object.shaderProgram.fragmentShaderSource.sources;
-        for (let j = 0; j < sources.length; ++j) {
-          if (sources[j].indexOf("czm_Debug_main") !== -1) {
-            found = true;
-            break;
-          }
-        }
-        expect(found).toBe(true);
+        return billboard1.ready;
       });
+      await expectAsync(Promise.resolve(scene)).toRender([255, 255, 255, 255]);
+
+      scene.debugShowFrustums = true;
+      await expectAsync(Promise.resolve(scene)).toRender([255, 255, 0, 255]);
     });
 
     function createPrimitive(bounded, closestFrustum) {
@@ -222,29 +206,26 @@ describe(
           u_color: function () {
             return that.color;
           },
-          u_model: function () {
-            return that._modelMatrix;
-          },
         };
       }
       Primitive.prototype.update = function (frameState) {
         if (!defined(this._sp)) {
-          const zUpdate = closestFrustum
-            ? `gl_Position.z = clamp(gl_Position.z, gl_DepthRange.near, gl_DepthRange.far);`
-            : ``;
-          const vs = `
-          in vec4 position;
-          void main()
-          {
-              vec4 positionEC = czm_modelView * position;
-              gl_Position = czm_projection * positionEC;
-              ${zUpdate}
+          const uniforms = `
+          struct Uniforms {
+            modelViewProjection: mat4x4f,
+            color: vec4f,
+          }
+          @group(0) @binding(0) var<uniform> uniforms: Uniforms;
+          `;
+          const vs = `${uniforms}
+          @vertex fn main(@location(0) position: vec3f) -> @builtin(position) vec4f {
+            let clip = uniforms.modelViewProjection * vec4f(position, 1.0);
+            let z = ${closestFrustum ? "clamp(clip.z, 0.0, 1.0)" : "clip.z"};
+            return vec4f(clip.xy, (z + clip.w) * 0.5, clip.w);
           }`;
-          const fs = `
-          uniform vec4 u_color;
-          void main()
-          {
-              out_FragColor = u_color;
+          const fs = `${uniforms}
+          @fragment fn main() -> @location(0) vec4f {
+            return uniforms.color;
           }`;
 
           const dimensions = new Cartesian3(500000.0, 500000.0, 500000.0);
@@ -273,7 +254,13 @@ describe(
             context: frameState.context,
             vertexShaderSource: vs,
             fragmentShaderSource: fs,
-            attributeLocations: attributeLocations,
+            bindingKey: "MultifrustumBox",
+            uniformBinding(uniformMap, context) {
+              const data = new Float32Array(20);
+              Matrix4.pack(context.uniformState.modelViewProjection, data);
+              Color.pack(uniformMap.u_color(), data, 16);
+              return data;
+            },
           });
 
           this._rs = RenderState.fromCache({
@@ -310,16 +297,16 @@ describe(
       return new Primitive();
     }
 
-    it("renders primitive with undefined bounding volume", function () {
+    it("renders primitive with undefined bounding volume", async function () {
       const primitive = createPrimitive(false);
       primitives.add(primitive);
 
-      expect(scene).toRender([255, 255, 0, 255]);
-      expect(scene).toRender([255, 255, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([255, 255, 0, 255]);
+      await expectAsync(Promise.resolve(scene)).toRender([255, 255, 0, 255]);
     });
 
     it("renders only in the closest frustum", function () {
-      return createBillboards().then(function () {
+      return createBillboards().then(async function () {
         const color = new Color(1.0, 1.0, 1.0, 0.0);
         billboard0.color = color;
         billboard1.color = color;
@@ -329,19 +316,23 @@ describe(
         primitive.color = new Color(1.0, 1.0, 0.0, 0.5);
         primitives.add(primitive);
 
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba[0]).not.toEqual(0);
-          expect(rgba[1]).not.toEqual(0);
-          expect(rgba[2]).toEqual(0);
-          expect(rgba[3]).toEqual(255);
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba[0]).not.toEqual(0);
+            expect(rgba[1]).not.toEqual(0);
+            expect(rgba[2]).toEqual(0);
+            expect(rgba[3]).toEqual(255);
+          },
+        );
 
-        expect(scene).toRenderAndCall(function (rgba) {
-          expect(rgba[0]).not.toEqual(0);
-          expect(rgba[1]).not.toEqual(0);
-          expect(rgba[2]).toEqual(0);
-          expect(rgba[3]).toEqual(255);
-        });
+        await expectAsync(Promise.resolve(scene)).toRenderAndCall(
+          function (rgba) {
+            expect(rgba[0]).not.toEqual(0);
+            expect(rgba[1]).not.toEqual(0);
+            expect(rgba[2]).toEqual(0);
+            expect(rgba[3]).toEqual(255);
+          },
+        );
       });
     });
 

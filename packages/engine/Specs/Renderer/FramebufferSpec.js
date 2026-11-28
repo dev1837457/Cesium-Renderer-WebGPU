@@ -2,58 +2,52 @@ import {
   Color,
   PixelDatatype,
   PixelFormat,
-  PrimitiveType,
   WebGLConstants,
 } from "@cesium/core";
 import {
-  Buffer,
-  BufferUsage,
   ClearCommand,
   ContextLimits,
   CubeMap,
-  DrawCommand,
   Framebuffer,
   Renderbuffer,
   RenderbufferFormat,
   RenderState,
-  ShaderProgram,
   Texture,
-  VertexArray,
 } from "../../index.js";
-import createContext from "../../../../Specs/createContext.js";
+import { createWebGPUContext } from "../../../../Specs/createContext.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUPixels,
+} from "../../../../Specs/webgpu.js";
 
 describe(
   "Renderer/Framebuffer",
   function () {
     let context;
     let sp;
-    let va;
     let framebuffer;
 
-    beforeAll(function () {
-      context = createContext();
+    beforeAll(async function () {
+      context = await createWebGPUContext();
     });
 
     afterAll(function () {
-      context.destroyForSpecs();
+      context?.destroyForSpecs();
     });
 
     afterEach(function () {
       sp = sp && sp.destroy();
-      va = va && va.destroy();
       framebuffer = framebuffer && framebuffer.destroy();
     });
 
-    it("updates the context's framebuffer binding cache on construction", function () {
-      // Construction binds and unbinds a framebuffer; the cache must reflect
-      // that the default framebuffer is bound afterward, not a stale value.
-      context._currentFramebuffer = {};
-
-      framebuffer = new Framebuffer({
-        context: context,
-        colorTextures: [new Texture({ context: context, width: 1, height: 1 })],
+    it("keeps the current frame intact when constructing a framebuffer", async function () {
+      const pixels = await readWebGPUPixels(context, () => {
+        new ClearCommand({ color: Color.RED }).execute(context);
+        framebuffer = new Framebuffer({
+          colorTextures: [new Texture({ context, width: 1, height: 1 })],
+        });
       });
-      expect(context._currentFramebuffer).toBeUndefined();
+      expectWebGPUPixels(pixels, [255, 0, 0, 255]);
     });
 
     it("has a color texture attachment", function () {
@@ -149,564 +143,342 @@ describe(
     });
 
     it("has a depth attachment", function () {
-      framebuffer = new Framebuffer({
-        context: context,
+      const colorOnly = new Framebuffer({
+        colorTextures: [new Texture({ context, width: 1, height: 1 })],
       });
-      expect(framebuffer.hasDepthAttachment).toEqual(false);
-      framebuffer.destroy();
+      expect(colorOnly.hasDepthAttachment).toEqual(false);
+      colorOnly.destroy();
 
       framebuffer = new Framebuffer({
-        context: context,
         depthRenderbuffer: new Renderbuffer({
-          context: context,
+          context,
           format: RenderbufferFormat.DEPTH_COMPONENT16,
         }),
       });
       expect(framebuffer.hasDepthAttachment).toEqual(true);
     });
 
-    it("clears a color attachment", function () {
-      // 1 of 3.  Clear default color buffer to black.
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      // 2 of 3.  Clear framebuffer color attachment to green.
-      const colorTexture = new Texture({
-        context: context,
-        width: 1,
-        height: 1,
-      });
-      framebuffer = new Framebuffer({
-        context: context,
-        colorTextures: [colorTexture],
-      });
-
-      const clearCommand = new ClearCommand({
-        color: new Color(0.0, 1.0, 0.0, 1.0),
-        framebuffer: framebuffer,
-      });
-      clearCommand.execute(context);
-
-      // 3 of 3.  Render green to default color buffer by reading from previous color attachment
-      const fs =
-        "uniform sampler2D u_texture; void main() { out_FragColor = texture(u_texture, vec2(0.0)); }";
-      const uniformMap = {
-        u_texture: function () {
-          return colorTexture;
+    it("clears a color attachment", async function () {
+      const colorTexture = new Texture({ context, width: 1, height: 1 });
+      framebuffer = new Framebuffer({ colorTextures: [colorTexture] });
+      const clear = new ClearCommand({ color: Color.LIME, framebuffer });
+      const command = context.createViewportQuadCommand(
+        `
+        @group(0) @binding(0) var image: texture_2d<f32>;
+        @fragment fn main() -> @location(0) vec4f {
+          return textureLoad(image, vec2i(0), 0);
+        }`,
+        {
+          textureBindings: ["colorTexture"],
+          uniformMap: { colorTexture: () => colorTexture },
         },
-      };
-
-      expect({
-        context: context,
-        fragmentShader: fs,
-        uniformMap: uniformMap,
-      }).contextToRender([0, 255, 0, 255]);
+      );
+      sp = command.shaderProgram;
+      const defaultPixels = await readWebGPUPixels(context, () => {
+        ClearCommand.ALL.execute(context);
+        clear.execute(context);
+      });
+      expectWebGPUPixels(defaultPixels, [0, 0, 0, 255]);
+      const pixels = await readWebGPUPixels(context, () =>
+        command.execute(context),
+      );
+      expectWebGPUPixels(pixels, [0, 255, 0, 255]);
     });
 
-    it("clears a cube map face color attachment", function () {
-      let cubeMap = new CubeMap({
-        context: context,
-        width: 1,
-        height: 1,
-      });
-
-      // 1 of 3.  Clear default color buffer to black.
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      // 2 of 3.  Clear framebuffer color attachment to green.
-      framebuffer = new Framebuffer({
-        context: context,
-        colorTextures: [cubeMap.positiveX],
-        destroyAttachments: false,
-      });
-
-      const clearCommand = new ClearCommand({
-        color: new Color(0.0, 1.0, 0.0, 1.0),
-        framebuffer: framebuffer,
-      });
-      clearCommand.execute(context);
-
-      // 3 of 3.  Render green to default color buffer by reading from previous color attachment
-      const fs =
-        "uniform samplerCube u_cubeMap; void main() { out_FragColor = czm_textureCube(u_cubeMap, vec3(1.0, 0.0, 0.0)); }";
-      const uniformMap = {
-        u_cubeMap: function () {
-          return cubeMap;
-        },
-      };
-
-      expect({
-        context: context,
-        fragmentShader: fs,
-        uniformMap: uniformMap,
-      }).contextToRender([0, 255, 0, 255]);
-
-      cubeMap = cubeMap.destroy();
-    });
-
-    function renderColorTexture(framebuffer, color, expectedColor) {
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "uniform vec4 color; void main() { out_FragColor = color; }";
-      sp = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: {
-          position: 0,
-        },
-      });
-
-      va = new VertexArray({
-        context: context,
-        attributes: [
+    it("clears a cube map face color attachment", async function () {
+      const cubeMap = new CubeMap({ context, width: 1, height: 1 });
+      try {
+        framebuffer = new Framebuffer({
+          colorTextures: [cubeMap.positiveX],
+          destroyAttachments: false,
+        });
+        const clear = new ClearCommand({ color: Color.LIME, framebuffer });
+        const command = context.createViewportQuadCommand(
+          `
+          @group(0) @binding(0) var cube: texture_cube<f32>;
+          @group(0) @binding(1) var cubeSampler: sampler;
+          @fragment fn main() -> @location(0) vec4f {
+            return textureSample(cube, cubeSampler, vec3f(1.0, 0.0, 0.0));
+          }`,
           {
-            index: 0,
-            vertexBuffer: Buffer.createVertexBuffer({
-              context: context,
-              typedArray: new Float32Array([0, 0, 0, 1]),
-              usage: BufferUsage.STATIC_DRAW,
-            }),
-            componentsPerAttribute: 4,
+            textureBindings: [{ texture: "cubeMap", sampler: true }],
+            uniformMap: { cubeMap: () => cubeMap },
           },
+        );
+        sp = command.shaderProgram;
+        const defaultPixels = await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          clear.execute(context);
+        });
+        expectWebGPUPixels(defaultPixels, [0, 0, 0, 255]);
+        const pixels = await readWebGPUPixels(context, () =>
+          command.execute(context),
+        );
+        expectWebGPUPixels(pixels, [0, 255, 0, 255]);
+      } finally {
+        cubeMap.destroy();
+      }
+    });
+
+    async function renderColorTexture(pixelDatatype, color, expectedColor) {
+      framebuffer = new Framebuffer({
+        colorTextures: [
+          new Texture({ context, width: 1, height: 1, pixelDatatype }),
         ],
       });
-
-      const uniformMap = {
-        color: function () {
-          return color;
-        },
-      };
-
-      const command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        uniformMap: uniformMap,
-        framebuffer: framebuffer,
-      });
-      command.execute(context);
-
-      expect({
-        context: context,
-        framebuffer: framebuffer,
-      }).toReadPixels(expectedColor);
+      const values = [color.red, color.green, color.blue, color.alpha].join(
+        ", ",
+      );
+      const command = context.createViewportQuadCommand(
+        `@fragment fn main() -> @location(0) vec4f { return vec4f(${values}); }`,
+        { framebuffer },
+      );
+      sp = command.shaderProgram;
+      const pixels = await readWebGPUPixels(
+        context,
+        () => command.execute(context),
+        { framebuffer },
+      );
+      expectWebGPUPixels(pixels, expectedColor);
     }
 
-    it("draws to a color attachment", function () {
-      framebuffer = new Framebuffer({
-        context: context,
-        colorTextures: [
-          new Texture({
-            context: context,
-            width: 1,
-            height: 1,
-          }),
-        ],
-      });
-      renderColorTexture(
-        framebuffer,
-        new Color(0.0, 1.0, 0.0, 1.0),
+    it("draws to a color attachment", async function () {
+      await renderColorTexture(
+        PixelDatatype.UNSIGNED_BYTE,
+        new Color(0, 1, 0, 1),
         [0, 255, 0, 255],
       );
     });
 
-    it("draws to a floating-point color attachment", function () {
-      if (!context.colorBufferFloat) {
-        return;
-      }
-
-      framebuffer = new Framebuffer({
-        context: context,
-        colorTextures: [
-          new Texture({
-            context: context,
-            width: 1,
-            height: 1,
-            pixelDatatype: PixelDatatype.FLOAT,
-          }),
-        ],
-      });
-      renderColorTexture(
-        framebuffer,
+    it("draws to a floating-point color attachment", async function () {
+      await renderColorTexture(
+        PixelDatatype.FLOAT,
         new Color(0.5, 1.5, 2.0, 1.0),
         [0.5, 1.5, 2.0, 1.0],
       );
     });
 
-    it("draws to a half floating-point color attachment", function () {
-      if (!context.colorBufferHalfFloat) {
-        return;
-      }
-
-      framebuffer = new Framebuffer({
-        context: context,
-        colorTextures: [
-          new Texture({
-            context: context,
-            width: 1,
-            height: 1,
-            pixelDatatype: PixelDatatype.HALF_FLOAT,
-          }),
-        ],
-      });
-      renderColorTexture(
-        framebuffer,
+    it("draws to a half floating-point color attachment", async function () {
+      await renderColorTexture(
+        PixelDatatype.HALF_FLOAT,
         new Color(0.5, 1.5, 2.0, 1.0),
         [14336, 15872, 16384, 15360],
       );
     });
 
-    function renderDepthAttachment(framebuffer, texture) {
-      ClearCommand.ALL.execute(context);
-
-      const framebufferClear = new ClearCommand({
-        depth: 1.0,
-        framebuffer: framebuffer,
+    async function renderDepthAttachment(
+      attachmentName,
+      pixelFormat,
+      pixelDatatype,
+    ) {
+      const depthTexture = new Texture({
+        context,
+        width: 1,
+        height: 1,
+        pixelFormat,
+        pixelDatatype,
       });
-
-      framebufferClear.execute(context);
-
-      // 1 of 3.  Render green point into color attachment.
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(0.0, 1.0, 0.0, 1.0); }";
-      sp = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: {
-          position: 0,
+      framebuffer = new Framebuffer({
+        colorTextures: [new Texture({ context, width: 1, height: 1 })],
+        [attachmentName]: depthTexture,
+      });
+      const clear = new ClearCommand({ framebuffer, depth: 1.0 });
+      const draw = context.createViewportQuadCommand(
+        `
+        struct Output {
+          @location(0) color: vec4f,
+          @builtin(frag_depth) depth: f32,
+        }
+        @fragment fn main() -> Output {
+          return Output(vec4f(0.0, 1.0, 0.0, 1.0), 0.5);
+        }`,
+        {
+          framebuffer,
+          renderState: RenderState.fromCache({ depthTest: { enabled: true } }),
         },
-      });
-
-      va = new VertexArray({
-        context: context,
-        attributes: [
-          {
-            index: 0,
-            vertexBuffer: Buffer.createVertexBuffer({
-              context: context,
-              typedArray: new Float32Array([0, 0, 0, 1]),
-              usage: BufferUsage.STATIC_DRAW,
-            }),
-            componentsPerAttribute: 4,
-          },
-        ],
-      });
-
-      let command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        framebuffer: framebuffer,
-        renderState: RenderState.fromCache({
-          depthTest: {
-            enabled: true,
-          },
-        }),
-      });
-      command.execute(context);
-
-      // 2 of 3.  Verify default color buffer is still black.
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      // 3 of 3.  Render green to default color buffer by reading from previous color attachment
-      const vs2 =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs2 =
-        "uniform sampler2D u_texture; void main() { out_FragColor = texture(u_texture, vec2(0.0)).rrrr; }";
-      const sp2 = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs2,
-        fragmentShaderSource: fs2,
-        attributeLocations: {
-          position: 0,
+      );
+      sp = draw.shaderProgram;
+      const sample = context.createViewportQuadCommand(
+        `
+        @group(0) @binding(0) var depth: texture_depth_2d;
+        @fragment fn main() -> @location(0) vec4f {
+          let value = textureLoad(depth, vec2i(0), 0);
+          return vec4f(vec3f(value), 1.0);
+        }`,
+        {
+          textureBindings: ["depthTexture"],
+          uniformMap: { depthTexture: () => depthTexture },
         },
-      });
-      const uniformMap = {
-        u_texture: function () {
-          return texture;
-        },
-      };
-
-      command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp2,
-        vertexArray: va,
-        uniformMap: uniformMap,
-      });
-      command.execute(context);
-
-      sp2.destroy();
-
-      return context.readPixels();
+      );
+      try {
+        const defaultPixels = await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          clear.execute(context);
+          draw.execute(context);
+        });
+        expectWebGPUPixels(defaultPixels, [0, 0, 0, 255]);
+        const pixels = await readWebGPUPixels(context, () =>
+          sample.execute(context),
+        );
+        expectWebGPUPixels(pixels, [128, 128, 128, 255], 1);
+      } finally {
+        sample.shaderProgram.destroy();
+      }
     }
 
-    it("draws to a depth texture attachment", function () {
-      if (context.depthTexture) {
-        framebuffer = new Framebuffer({
-          context: context,
-          colorTextures: [
-            new Texture({
-              context: context,
-              width: 1,
-              height: 1,
-            }),
-          ],
-          depthTexture: new Texture({
-            context: context,
-            width: 1,
-            height: 1,
-            pixelFormat: PixelFormat.DEPTH_COMPONENT,
-            pixelDatatype: PixelDatatype.UNSIGNED_SHORT,
-          }),
-        });
-
-        if (framebuffer.status === WebGLConstants.FRAMEBUFFER_COMPLETE) {
-          expect(
-            renderDepthAttachment(framebuffer, framebuffer.depthTexture),
-          ).toEqualEpsilon([128, 128, 128, 255], 1);
-        }
-      }
+    it("draws to a depth texture attachment", async function () {
+      await renderDepthAttachment(
+        "depthTexture",
+        PixelFormat.DEPTH_COMPONENT,
+        PixelDatatype.UNSIGNED_SHORT,
+      );
     });
 
-    it("draws to a depth-stencil texture attachment", function () {
-      if (context.depthTexture) {
-        framebuffer = new Framebuffer({
-          context: context,
-          colorTextures: [
-            new Texture({
-              context: context,
-              width: 1,
-              height: 1,
-            }),
-          ],
-          depthStencilTexture: new Texture({
-            context: context,
-            width: 1,
-            height: 1,
-            pixelFormat: PixelFormat.DEPTH_STENCIL,
-            pixelDatatype: PixelDatatype.UNSIGNED_INT_24_8,
-          }),
-        });
-
-        if (framebuffer.status === WebGLConstants.FRAMEBUFFER_COMPLETE) {
-          expect(
-            renderDepthAttachment(framebuffer, framebuffer.depthStencilTexture),
-          ).toEqualEpsilon([128, 128, 128, 255], 1);
-        }
-      }
+    it("draws to a depth-stencil texture attachment", async function () {
+      await renderDepthAttachment(
+        "depthStencilTexture",
+        PixelFormat.DEPTH_STENCIL,
+        PixelDatatype.UNSIGNED_INT_24_8,
+      );
     });
 
-    it("draws with a depth attachment", function () {
+    it("draws with a depth attachment", async function () {
       framebuffer = new Framebuffer({
-        context: context,
-        colorTextures: [
-          new Texture({
-            context: context,
-            width: 1,
-            height: 1,
-          }),
-        ],
+        colorTextures: [new Texture({ context, width: 1, height: 1 })],
         depthRenderbuffer: new Renderbuffer({
-          context: context,
+          context,
           format: RenderbufferFormat.DEPTH_COMPONENT16,
           width: 1,
           height: 1,
         }),
       });
-
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0, 1.0, 1.0, 1.0); }";
-      sp = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: {
-          position: 0,
-        },
+      const clear = new ClearCommand({
+        framebuffer,
+        color: Color.TRANSPARENT,
+        depth: 1,
       });
+      const options = { framebuffer };
+      expectWebGPUPixels(
+        await readWebGPUPixels(context, () => clear.execute(context), options),
+        [0, 0, 0, 0],
+      );
 
-      va = new VertexArray({
-        context: context,
-        attributes: [
-          {
-            index: 0,
-            vertexBuffer: Buffer.createVertexBuffer({
-              context: context,
-              typedArray: new Float32Array([0, 0, 0, 1]),
-              usage: BufferUsage.STATIC_DRAW,
-            }),
-            componentsPerAttribute: 4,
-          },
-        ],
+      const command = context.createViewportQuadCommand(
+        "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
+        { framebuffer },
+      );
+      sp = command.shaderProgram;
+      command.renderState = RenderState.fromCache({
+        depthTest: { enabled: true, func: WebGLConstants.NEVER },
       });
+      expectWebGPUPixels(
+        await readWebGPUPixels(
+          context,
+          () => command.execute(context),
+          options,
+        ),
+        [0, 0, 0, 0],
+      );
 
-      // 1 of 3.  Clear framebuffer
-      const clearCommand = new ClearCommand({
-        color: new Color(0.0, 0.0, 0.0, 0.0),
-        depth: 1.0,
-        framebuffer: framebuffer,
+      command.renderState = RenderState.fromCache({
+        depthTest: { enabled: true, func: WebGLConstants.ALWAYS },
       });
-      clearCommand.execute(context);
-      expect({
-        context: context,
-        framebuffer: framebuffer,
-      }).toReadPixels([0, 0, 0, 0]);
-
-      // 2 of 3.  Does not pass depth test
-      let command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        framebuffer: framebuffer,
-        renderState: RenderState.fromCache({
-          depthTest: {
-            enabled: true,
-            func: WebGLConstants.NEVER,
-          },
-        }),
-      });
-      command.execute(context);
-      expect({
-        context: context,
-        framebuffer: framebuffer,
-      }).toReadPixels([0, 0, 0, 0]);
-
-      // 3 of 3.  Passes depth test
-      command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        framebuffer: framebuffer,
-        renderState: RenderState.fromCache({
-          depthTest: {
-            enabled: true,
-            func: WebGLConstants.ALWAYS,
-          },
-        }),
-      });
-      command.execute(context);
-      expect({
-        context: context,
-        framebuffer: framebuffer,
-      }).toReadPixels([255, 255, 255, 255]);
+      expectWebGPUPixels(
+        await readWebGPUPixels(
+          context,
+          () => command.execute(context),
+          options,
+        ),
+        [255, 255, 255, 255],
+      );
     });
 
-    it("draws with multiple render targets", function () {
-      if (!context.drawBuffers) {
-        return;
-      }
+    it("draws with multiple render targets", async function () {
+      const first = new Texture({ context, width: 1, height: 1 });
+      const second = new Texture({ context, width: 1, height: 1 });
+      framebuffer = new Framebuffer({ colorTextures: [first, second] });
 
-      const colorTexture0 = new Texture({
-        context: context,
-        width: 1,
-        height: 1,
-      });
-      const colorTexture1 = new Texture({
-        context: context,
-        width: 1,
-        height: 1,
-      });
-      framebuffer = new Framebuffer({
-        context: context,
-        colorTextures: [colorTexture0, colorTexture1],
-      });
-
-      // 1 of 5.  Clear default color buffer to black.
-      ClearCommand.ALL.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      // 2 of 5.  Render red point into color attachment 0 and green point to color attachment 1.
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs =
-        "layout (location = 0) out vec4 out_FragData_0;\n layout (location = 1) out vec4 out_FragData_1; \n void main() { out_FragData_0 = vec4(1.0, 0.0, 0.0, 1.0); out_FragData_1 = vec4(0.0, 1.0, 0.0, 1.0); }";
-      sp = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: {
-          position: 0,
-        },
-      });
-
-      va = new VertexArray({
-        context: context,
-        attributes: [
-          {
-            index: 0,
-            vertexBuffer: Buffer.createVertexBuffer({
-              context: context,
-              typedArray: new Float32Array([0, 0, 0, 1]),
-              usage: BufferUsage.STATIC_DRAW,
-            }),
-            componentsPerAttribute: 4,
+      const draw = context.createViewportQuadCommand(
+        `
+        struct Output {
+          @location(0) first: vec4f,
+          @location(1) second: vec4f,
+        }
+        @fragment fn main() -> Output {
+          return Output(vec4f(1.0, 0.0, 0.0, 1.0), vec4f(0.0, 1.0, 0.0, 1.0));
+        }
+        `,
+        { framebuffer },
+      );
+      sp = draw.shaderProgram;
+      const combine = context.createViewportQuadCommand(
+        `
+        @group(0) @binding(0) var firstTexture: texture_2d<f32>;
+        @group(0) @binding(1) var secondTexture: texture_2d<f32>;
+        @fragment fn main() -> @location(0) vec4f {
+          return textureLoad(firstTexture, vec2i(0), 0) + textureLoad(secondTexture, vec2i(0), 0);
+        }
+        `,
+        {
+          textureBindings: ["firstTexture", "secondTexture"],
+          uniformMap: {
+            firstTexture: () => first,
+            secondTexture: () => second,
           },
-        ],
-      });
-
-      let command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp,
-        vertexArray: va,
-        framebuffer: framebuffer,
-      });
-      command.execute(context);
-
-      // 3 of 5.  Verify default color buffer is still black.
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      // 4 of 5.  Render yellow to default color buffer by reading from previous color attachments
-      const vs2 =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs2 =
-        "uniform sampler2D u_texture0; uniform sampler2D u_texture1; void main() { out_FragColor = texture(u_texture0, vec2(0.0)) + texture(u_texture1, vec2(0.0)); }";
-      const sp2 = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs2,
-        fragmentShaderSource: fs2,
-        attributeLocations: {
-          position: 0,
         },
-      });
-      const uniformMap = {
-        u_texture0: function () {
-          return colorTexture0;
-        },
-        u_texture1: function () {
-          return colorTexture1;
-        },
-      };
+      );
+      try {
+        const canvas = await readWebGPUPixels(context, () => {
+          ClearCommand.ALL.execute(context);
+          draw.execute(context);
+        });
+        expectWebGPUPixels(canvas, [0, 0, 0, 255]);
+        expectWebGPUPixels(
+          await context.readPixels({ framebuffer, colorAttachment: 0 }),
+          [255, 0, 0, 255],
+        );
+        expectWebGPUPixels(
+          await context.readPixels({ framebuffer, colorAttachment: 1 }),
+          [0, 255, 0, 255],
+        );
+        expectWebGPUPixels(
+          await readWebGPUPixels(context, () => combine.execute(context)),
+          [255, 255, 0, 255],
+        );
+        const clear = new ClearCommand({
+          color: Color.TRANSPARENT,
+          framebuffer,
+        });
+        const cleared = await readWebGPUPixels(context, () => {
+          clear.execute(context);
+          combine.execute(context);
+        });
+        expectWebGPUPixels(cleared, [0, 0, 0, 255]);
+      } finally {
+        combine.shaderProgram.destroy();
+      }
+    });
 
-      command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp2,
-        vertexArray: va,
-        uniformMap: uniformMap,
+    it("preserves unsigned integer color attachments through readback", async function () {
+      const texture = new Texture({
+        context,
+        width: 1,
+        height: 1,
+        pixelFormat: PixelFormat.RGBA_INTEGER,
+        pixelDatatype: PixelDatatype.UNSIGNED_INT,
       });
-      command.execute(context);
-      expect(context).toReadPixels([255, 255, 0, 255]);
-
-      // 5 of 5. Verify clearing multiple color attachments
-      const clearCommand = new ClearCommand({
-        color: new Color(0.0, 0.0, 0.0, 0.0),
-        framebuffer: framebuffer,
-      });
-      clearCommand.execute(context);
-
-      command = new DrawCommand({
-        primitiveType: PrimitiveType.POINTS,
-        shaderProgram: sp2,
-        vertexArray: va,
-      });
-      command.execute(context);
-      expect(context).toReadPixels([0, 0, 0, 255]);
-
-      sp2.destroy();
+      framebuffer = new Framebuffer({ colorTextures: [texture] });
+      const draw = context.createViewportQuadCommand(
+        "@fragment fn main() -> @location(0) vec4u { return vec4u(0u, 65535u, 16777217u, 4294967295u); }",
+        { framebuffer },
+      );
+      sp = draw.shaderProgram;
+      const pixels = await readWebGPUPixels(
+        context,
+        () => draw.execute(context),
+        { framebuffer },
+      );
+      expect(pixels).toEqual(new Uint32Array([0, 65535, 16777217, 4294967295]));
     });
 
     it("gets the status of a complete framebuffer", function () {
@@ -729,35 +501,31 @@ describe(
       expect(framebuffer.status).toEqual(WebGLConstants.FRAMEBUFFER_COMPLETE);
     });
 
-    it("gets the status of a incomplete framebuffer", function () {
-      if (!!window.webglStub) {
-        return;
-      }
-
-      framebuffer = new Framebuffer({
-        context: context,
-        colorTextures: [
-          new Texture({
-            context: context,
-            width: 1,
-            height: 1,
-          }),
-        ],
-        depthRenderbuffer: new Renderbuffer({
-          context: context,
-          format: RenderbufferFormat.RGBA4,
-          width: 2,
-          height: 2,
-        }),
+    it("rejects attachments with different dimensions", function () {
+      const colorTexture = new Texture({ context, width: 1, height: 1 });
+      const depthRenderbuffer = new Renderbuffer({
+        context,
+        format: RenderbufferFormat.DEPTH_COMPONENT16,
+        width: 2,
+        height: 2,
       });
-      expect(framebuffer.status).not.toEqual(
-        WebGLConstants.FRAMEBUFFER_COMPLETE,
-      );
+      try {
+        expect(
+          () =>
+            new Framebuffer({
+              colorTextures: [colorTexture],
+              depthRenderbuffer,
+            }),
+        ).toThrowDeveloperError();
+      } finally {
+        colorTexture.destroy();
+        depthRenderbuffer.destroy();
+      }
     });
 
     it("destroys", function () {
       const f = new Framebuffer({
-        context: context,
+        colorTextures: [new Texture({ context, width: 1, height: 1 })],
       });
       expect(f.isDestroyed()).toEqual(false);
       f.destroy();
@@ -871,57 +639,17 @@ describe(
 
     it("throws when the depth test is enabled without an appropriate attachment", function () {
       framebuffer = new Framebuffer({
-        context: context,
-        colorTextures: [
-          new Texture({
-            context: context,
-            width: 1,
-            height: 1,
-          }),
-        ],
+        colorTextures: [new Texture({ context, width: 1, height: 1 })],
       });
-
-      const vs =
-        "in vec4 position; void main() { gl_PointSize = 1.0; gl_Position = position; }";
-      const fs = "void main() { out_FragColor = vec4(1.0, 1.0, 1.0, 1.0); }";
-      sp = ShaderProgram.fromCache({
-        context: context,
-        vertexShaderSource: vs,
-        fragmentShaderSource: fs,
-        attributeLocations: {
-          position: 0,
+      const command = context.createViewportQuadCommand(
+        "@fragment fn main() -> @location(0) vec4f { return vec4f(1.0); }",
+        {
+          framebuffer,
+          renderState: RenderState.fromCache({ depthTest: { enabled: true } }),
         },
-      });
-
-      va = new VertexArray({
-        context: context,
-        attributes: [
-          {
-            index: 0,
-            vertexBuffer: Buffer.createVertexBuffer({
-              context: context,
-              typedArray: new Float32Array([0, 0, 0, 1]),
-              usage: BufferUsage.STATIC_DRAW,
-            }),
-            componentsPerAttribute: 4,
-          },
-        ],
-      });
-
-      expect(function () {
-        const command = new DrawCommand({
-          primitiveType: PrimitiveType.POINTS,
-          shaderProgram: sp,
-          vertexArray: va,
-          framebuffer: framebuffer,
-          renderState: RenderState.fromCache({
-            depthTest: {
-              enabled: true,
-            },
-          }),
-        });
-        command.execute(context);
-      }).toThrowDeveloperError();
+      );
+      sp = command.shaderProgram;
+      expect(() => command.execute(context)).toThrowDeveloperError();
     });
 
     it("throws when the number of color texture exceeds the number color attachments supported", function () {
@@ -946,7 +674,7 @@ describe(
 
     it("throws when the index to getColorTexture is out of bounds", function () {
       framebuffer = new Framebuffer({
-        context: context,
+        colorTextures: [new Texture({ context, width: 1, height: 1 })],
       });
       expect(function () {
         framebuffer.getColorTexture();
@@ -963,7 +691,7 @@ describe(
 
     it("throws when the index to getColorRenderbuffer is out of bounds", function () {
       framebuffer = new Framebuffer({
-        context: context,
+        colorTextures: [new Texture({ context, width: 1, height: 1 })],
       });
       expect(function () {
         framebuffer.getColorRenderbuffer();
@@ -980,47 +708,9 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("throws when a color attachment has a floating-point datatype but the EXT_color_buffer_float extension is not supported", function () {
-      if (context.colorBufferFloat) {
-        return;
-      }
-      expect(function () {
-        return new Framebuffer({
-          context: context,
-          colorTextures: [
-            new Texture({
-              context: context,
-              width: 1,
-              height: 1,
-              pixelDatatype: PixelDatatype.FLOAT,
-            }),
-          ],
-        });
-      }).toThrowDeveloperError();
-    });
-
-    it("throws when a color attachment has a half floating-point datatype but the EXT_color_buffer_half_float extension is not supported", function () {
-      if (context.colorBufferHalfFloat) {
-        return;
-      }
-      expect(function () {
-        return new Framebuffer({
-          context: context,
-          colorTextures: [
-            new Texture({
-              context: context,
-              width: 1,
-              height: 1,
-              pixelDatatype: PixelDatatype.HALF_FLOAT,
-            }),
-          ],
-        });
-      }).toThrowDeveloperError();
-    });
-
     it("fails to destroy", function () {
       const f = new Framebuffer({
-        context: context,
+        colorTextures: [new Texture({ context, width: 1, height: 1 })],
       });
       f.destroy();
 
@@ -1029,7 +719,7 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("throws when there is no context", function () {
+    it("throws when there are no attachments", function () {
       expect(function () {
         return new Framebuffer();
       }).toThrowDeveloperError();

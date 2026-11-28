@@ -1,4 +1,6 @@
 import {
+  Cartesian2,
+  Cartesian3,
   Color,
   ColorGeometryInstanceAttribute,
   DistanceDisplayConditionGeometryInstanceAttribute,
@@ -6,6 +8,8 @@ import {
   GeometryInstance,
   HeadingPitchRange,
   Math as CesiumMath,
+  Matrix4,
+  OrthographicFrustum,
   PolygonGeometry,
   Rectangle,
   RectangleGeometry,
@@ -16,6 +20,7 @@ import {
   ApproximateTerrainHeights,
   Pass,
   RenderState,
+  Resource,
   ClassificationType,
   EllipsoidSurfaceAppearance,
   GroundPrimitive,
@@ -26,7 +31,11 @@ import {
   StencilConstants,
 } from "../../index.js";
 import createCanvas from "../../../../Specs/createCanvas.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUScenePixels,
+} from "../../../../Specs/webgpu.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 
 describe(
@@ -79,6 +88,7 @@ describe(
           flat: true,
           renderState: renderState,
         }),
+        allowPicking: false,
         asynchronous: false,
       });
     }
@@ -112,8 +122,8 @@ describe(
       return destroyObject(this);
     };
 
-    beforeAll(function () {
-      scene = createScene();
+    beforeAll(async function () {
+      scene = await createWebGPUScene();
 
       scene.postProcessStages.fxaa.enabled = false;
 
@@ -347,7 +357,7 @@ describe(
       expect(primitive.ready).toBe(true);
     });
 
-    it("does not render other than for the color or pick pass", function () {
+    it("does not render other than for the color or pick pass", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -365,58 +375,61 @@ describe(
       expect(frameState.commandList.length).toEqual(0);
     });
 
-    function expectRender(scene, color) {
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba.slice(0, 4)).toEqual(color);
-      });
+    async function expectRenderBlank(scene) {
+      const pixels = await readWebGPUScenePixels(scene);
+      expect(pixels.slice(0, 4)).not.toEqual(new Uint8Array([0, 0, 0, 255]));
+      expect(pixels[0]).toEqual(0);
     }
 
-    function expectRenderBlank(scene) {
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba.slice()).not.toEqual([0, 0, 0, 255]);
-        expect(rgba[0]).toEqual(0);
-      });
+    async function verifyClassificationRender(
+      scene,
+      primitive,
+      color,
+      destination,
+      terrain,
+      tiles,
+    ) {
+      scene.camera.setView({ destination });
+      scene.primitives.add(terrain);
+      scene.primitives.add(tiles);
+      await expectRenderBlank(scene);
+
+      scene.groundPrimitives.add(primitive);
+      const cases = [
+        [ClassificationType.BOTH, false, true, true],
+        [ClassificationType.BOTH, true, false, true],
+        [ClassificationType.CESIUM_3D_TILE, false, true, true],
+        [ClassificationType.CESIUM_3D_TILE, true, false, false],
+        [ClassificationType.TERRAIN, false, true, false],
+        [ClassificationType.TERRAIN, true, false, true],
+      ];
+      for (const [type, showTerrain, showTiles, classified] of cases) {
+        primitive.classificationType = type;
+        terrain.show = showTerrain;
+        tiles.show = showTiles;
+        if (classified) {
+          const pixels = await readWebGPUScenePixels(scene);
+          expectWebGPUPixels(pixels.slice(0, 4), color);
+        } else {
+          await expectRenderBlank(scene);
+        }
+      }
+      terrain.show = true;
+      tiles.show = true;
     }
 
     function verifyGroundPrimitiveRender(primitive, color) {
-      scene.camera.setView({ destination: rectangle });
-
-      scene.primitives.add(globePrimitive);
-      scene.primitives.add(tilesetPrimitive);
-
-      expectRenderBlank(scene);
-
-      scene.groundPrimitives.add(primitive);
-
-      primitive.classificationType = ClassificationType.BOTH;
-      globePrimitive.show = false;
-      tilesetPrimitive.show = true;
-      expectRender(scene, color);
-      globePrimitive.show = true;
-      tilesetPrimitive.show = false;
-      expectRender(scene, color);
-
-      primitive.classificationType = ClassificationType.CESIUM_3D_TILE;
-      globePrimitive.show = false;
-      tilesetPrimitive.show = true;
-      expectRender(scene, color);
-      globePrimitive.show = true;
-      tilesetPrimitive.show = false;
-      expectRenderBlank(scene);
-
-      primitive.classificationType = ClassificationType.TERRAIN;
-      globePrimitive.show = false;
-      tilesetPrimitive.show = true;
-      expectRenderBlank(scene);
-      globePrimitive.show = true;
-      tilesetPrimitive.show = false;
-      expectRender(scene, color);
-
-      globePrimitive.show = true;
-      tilesetPrimitive.show = true;
+      return verifyClassificationRender(
+        scene,
+        primitive,
+        color,
+        rectangle,
+        globePrimitive,
+        tilesetPrimitive,
+      );
     }
 
-    it("renders in 3D", function () {
+    it("renders in 3D", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -426,10 +439,10 @@ describe(
         asynchronous: false,
       });
 
-      verifyGroundPrimitiveRender(primitive, rectColor);
+      await verifyGroundPrimitiveRender(primitive, rectColor);
     });
 
-    it("renders GroundPrimitives with spherical texture coordinates across the IDL in 3D", function () {
+    it("renders GroundPrimitives with spherical texture coordinates across the IDL in 3D", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -457,16 +470,13 @@ describe(
       scene.camera.setView({ destination: bigIdlRectangle });
 
       scene.primitives.add(globePrimitive);
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba).not.toEqual([0, 0, 0, 255]);
-        expect(rgba[0]).toEqual(0);
-      });
+      await expectRenderBlank(scene);
 
       scene.groundPrimitives.add(primitive);
-      expect(scene).toRender(rectColor);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), rectColor);
     });
 
-    it("renders GroundPrimitives with planar texture coordinates across the IDL in 3D", function () {
+    it("renders GroundPrimitives with planar texture coordinates across the IDL in 3D", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -499,16 +509,13 @@ describe(
       scene.camera.setView({ destination: smallIdlRectangle });
 
       scene.primitives.add(globePrimitive);
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba).not.toEqual([0, 0, 0, 255]);
-        expect(rgba[0]).toEqual(0);
-      });
+      await expectRenderBlank(scene);
 
       scene.groundPrimitives.add(primitive);
-      expect(scene).toRender(rectColor);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), rectColor);
     });
 
-    it("renders in Columbus view when scene3DOnly is false", function () {
+    it("renders in Columbus view when scene3DOnly is false", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -519,10 +526,10 @@ describe(
       });
 
       scene.morphToColumbusView(0);
-      verifyGroundPrimitiveRender(primitive, rectColor);
+      await verifyGroundPrimitiveRender(primitive, rectColor);
     });
 
-    it("renders in 2D when scene3DOnly is false", function () {
+    it("renders in 2D when scene3DOnly is false", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -533,7 +540,7 @@ describe(
       });
 
       scene.morphTo2D(0);
-      verifyGroundPrimitiveRender(primitive, rectColor);
+      await verifyGroundPrimitiveRender(primitive, rectColor);
     });
 
     describe("larger scene", function () {
@@ -541,8 +548,8 @@ describe(
       let largeScene;
       let largeSceneReusableGlobePrimitive;
       let largeSceneReusableTilesetPrimitive;
-      beforeAll(function () {
-        largeScene = createScene({
+      beforeAll(async function () {
+        largeScene = await createWebGPUScene({
           canvas: createCanvas(2, 2),
         });
 
@@ -572,56 +579,21 @@ describe(
       });
 
       function verifyLargerScene(groundPrimitive, expectedColor, destination) {
-        largeScene.renderForSpecs();
-
         largeScene.postProcessStages.fxaa.enabled = false;
-        largeScene.camera.setView({ destination: destination });
-
-        const largeSceneGlobePrimitive = new MockPrimitive(
-          largeSceneReusableGlobePrimitive,
-          Pass.GLOBE,
+        return verifyClassificationRender(
+          largeScene,
+          groundPrimitive,
+          expectedColor,
+          destination,
+          new MockPrimitive(largeSceneReusableGlobePrimitive, Pass.GLOBE),
+          new MockPrimitive(
+            largeSceneReusableTilesetPrimitive,
+            Pass.CESIUM_3D_TILE,
+          ),
         );
-        const largeSceneTilesetPrimitive = new MockPrimitive(
-          largeSceneReusableTilesetPrimitive,
-          Pass.CESIUM_3D_TILE,
-        );
-
-        largeScene.primitives.add(largeSceneGlobePrimitive);
-        largeScene.primitives.add(largeSceneTilesetPrimitive);
-
-        expectRenderBlank(largeScene);
-
-        largeScene.groundPrimitives.add(groundPrimitive);
-
-        groundPrimitive.classificationType = ClassificationType.BOTH;
-        largeSceneGlobePrimitive.show = false;
-        largeSceneTilesetPrimitive.show = true;
-        expectRender(largeScene, expectedColor);
-        globePrimitive.show = true;
-        tilesetPrimitive.show = false;
-        expectRender(largeScene, expectedColor);
-
-        groundPrimitive.classificationType = ClassificationType.CESIUM_3D_TILE;
-        largeSceneGlobePrimitive.show = false;
-        largeSceneTilesetPrimitive.show = true;
-        expectRender(largeScene, expectedColor);
-        globePrimitive.show = true;
-        largeSceneTilesetPrimitive.show = false;
-        expectRenderBlank(largeScene);
-
-        groundPrimitive.classificationType = ClassificationType.TERRAIN;
-        largeSceneGlobePrimitive.show = false;
-        largeSceneTilesetPrimitive.show = true;
-        expectRenderBlank(largeScene);
-        largeSceneGlobePrimitive.show = true;
-        largeSceneTilesetPrimitive.show = false;
-        expectRender(largeScene, expectedColor);
-
-        largeSceneGlobePrimitive.show = true;
-        largeSceneTilesetPrimitive.show = true;
       }
 
-      it("renders batched instances", function () {
+      it("renders batched instances", async function () {
         if (!GroundPrimitive.isSupported(scene)) {
           return;
         }
@@ -665,10 +637,14 @@ describe(
           asynchronous: false,
         });
 
-        verifyLargerScene(batchedPrimitive, [0, 255, 255, 255], rectangle);
+        await verifyLargerScene(
+          batchedPrimitive,
+          [0, 255, 255, 255],
+          rectangle,
+        );
       });
 
-      it("renders small GeometryInstances with texture", function () {
+      it("renders small GeometryInstances with texture", async function () {
         if (
           !GroundPrimitive.isSupported(scene) ||
           !GroundPrimitive.supportsMaterials(scene)
@@ -676,8 +652,10 @@ describe(
           return;
         }
 
-        const whiteImageMaterial = Material.fromType(Material.DiffuseMapType);
-        whiteImageMaterial.uniforms.image = "./Data/Images/White.png";
+        const imageMaterial = Material.fromType(Material.DiffuseMapType);
+        imageMaterial.uniforms.image = await Resource.fetchImage({
+          url: "./Data/Images/Green.png",
+        });
 
         const radians = CesiumMath.toRadians(0.1);
         const west = rectangle.west;
@@ -699,19 +677,19 @@ describe(
           appearance: new EllipsoidSurfaceAppearance({
             aboveGround: false,
             flat: true,
-            material: whiteImageMaterial,
+            material: imageMaterial,
           }),
           asynchronous: false,
         });
 
-        verifyLargerScene(
+        await verifyLargerScene(
           smallRectanglePrimitive,
-          [255, 255, 255, 255],
+          [0, 255, 0, 255],
           smallRectangle,
         );
       });
 
-      it("renders large GeometryInstances with texture", function () {
+      it("renders large GeometryInstances with texture", async function () {
         if (
           !GroundPrimitive.isSupported(scene) ||
           !GroundPrimitive.supportsMaterials(scene)
@@ -720,7 +698,9 @@ describe(
         }
 
         const whiteImageMaterial = Material.fromType(Material.DiffuseMapType);
-        whiteImageMaterial.uniforms.image = "./Data/Images/White.png";
+        whiteImageMaterial.uniforms.image = await Resource.fetchImage({
+          url: "./Data/Images/White.png",
+        });
 
         const radians = CesiumMath.toRadians(1.1);
         const west = rectangle.west;
@@ -747,14 +727,32 @@ describe(
           asynchronous: false,
         });
 
-        verifyLargerScene(
+        await verifyLargerScene(
           largeRectanglePrimitive,
           [255, 255, 255, 255],
           largeRectangle,
         );
       });
 
-      it("renders GeometryInstances with texture across the IDL", function () {
+      it("applies a WGSL Fabric material to ground instances", async function () {
+        const ground = new GroundPrimitive({
+          geometryInstances: new GeometryInstance({
+            geometry: new RectangleGeometry({ ellipsoid, rectangle }),
+          }),
+          appearance: new EllipsoidSurfaceAppearance({
+            flat: true,
+            material: new Material({
+              fabric: {
+                components: { diffuse: "vec3f(0.0, 1.0, 0.0)" },
+              },
+            }),
+          }),
+          asynchronous: false,
+        });
+        await verifyLargerScene(ground, Color.LIME.toBytes(), rectangle);
+      });
+
+      it("renders GeometryInstances with texture across the IDL", async function () {
         if (
           !GroundPrimitive.isSupported(scene) ||
           !GroundPrimitive.supportsMaterials(scene)
@@ -763,7 +761,9 @@ describe(
         }
 
         const whiteImageMaterial = Material.fromType(Material.DiffuseMapType);
-        whiteImageMaterial.uniforms.image = "./Data/Images/White.png";
+        whiteImageMaterial.uniforms.image = await Resource.fetchImage({
+          url: "./Data/Images/White.png",
+        });
 
         const largeRectangle = Rectangle.fromDegrees(179.0, 30.0, -179.0, 31.0);
         const largeRectanglePrimitive = new GroundPrimitive({
@@ -782,7 +782,7 @@ describe(
           asynchronous: false,
         });
 
-        verifyLargerScene(
+        await verifyLargerScene(
           largeRectanglePrimitive,
           [255, 255, 255, 255],
           largeRectangle,
@@ -790,7 +790,7 @@ describe(
       });
     });
 
-    it("renders with invert classification and an opaque color", function () {
+    it("renders with invert classification and an opaque color", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -823,18 +823,18 @@ describe(
       invertedColor[3] = 255;
 
       scene.primitives.add(tilesetPrimitive);
-      expect(scene).toRender(invertedColor);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), invertedColor, 1);
 
       scene.groundPrimitives.add(primitive);
-      expect(scene).toRender(rectColor);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), rectColor);
 
       primitive.getGeometryInstanceAttributes("rectangle").show = [0];
-      expect(scene).toRender(depthColor);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), depthColor);
 
       scene.invertClassification = false;
     });
 
-    it("renders with invert classification and a translucent color", function () {
+    it("renders with invert classification and a translucent color", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -876,18 +876,18 @@ describe(
       invertedColor[3] = 255;
 
       scene.primitives.add(tilesetPrimitive);
-      expect(scene).toRender(invertedColor);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), invertedColor, 1);
 
       scene.groundPrimitives.add(primitive);
-      expect(scene).toRender(rectColor);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), rectColor);
 
       primitive.getGeometryInstanceAttributes("rectangle").show = [0];
-      expect(scene).toRender(depthColor);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), depthColor);
 
       scene.invertClassification = false;
     });
 
-    it("renders bounding volume with debugShowBoundingVolume", function () {
+    it("renders bounding volume with debugShowBoundingVolume", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -900,15 +900,12 @@ describe(
 
       scene.groundPrimitives.add(primitive);
       scene.camera.setView({ destination: rectangle });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[1]).toBeGreaterThanOrEqual(0);
-        expect(rgba[1]).toBeGreaterThanOrEqual(0);
-        expect(rgba[2]).toBeGreaterThanOrEqual(0);
-        expect(rgba[3]).toEqual(255);
-      });
+      const rgba = await readWebGPUScenePixels(scene);
+      expect(rgba[0] + rgba[1] + rgba[2]).toBeGreaterThan(0);
+      expect(rgba[3]).toEqual(255);
     });
 
-    it("renders shadow volume with debugShowShadowVolume", function () {
+    it("renders shadow volume with debugShowShadowVolume", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -921,15 +918,12 @@ describe(
 
       scene.groundPrimitives.add(primitive);
       scene.camera.setView({ destination: rectangle });
-      expect(scene).toRenderAndCall(function (rgba) {
-        expect(rgba[1]).toBeGreaterThanOrEqual(0);
-        expect(rgba[1]).toBeGreaterThanOrEqual(0);
-        expect(rgba[2]).toBeGreaterThanOrEqual(0);
-        expect(rgba[3]).toEqual(255);
-      });
+      const rgba = await readWebGPUScenePixels(scene);
+      expect(rgba[0] + rgba[1] + rgba[2]).toBeGreaterThan(0);
+      expect(rgba[3]).toEqual(255);
     });
 
-    it("get per instance attributes", function () {
+    it("get per instance attributes", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -939,13 +933,13 @@ describe(
         asynchronous: false,
       });
 
-      verifyGroundPrimitiveRender(primitive, rectColor);
+      await verifyGroundPrimitiveRender(primitive, rectColor);
 
       const attributes = primitive.getGeometryInstanceAttributes("rectangle");
       expect(attributes.color).toBeDefined();
     });
 
-    it("modify color instance attribute", function () {
+    it("modify color instance attribute", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -955,7 +949,7 @@ describe(
         asynchronous: false,
       });
 
-      verifyGroundPrimitiveRender(primitive, rectColor);
+      await verifyGroundPrimitiveRender(primitive, rectColor);
 
       scene.primitives.destroyPrimitives = false;
       scene.primitives.removeAll();
@@ -970,10 +964,10 @@ describe(
       expect(attributes.color).toBeDefined();
       attributes.color = newColor;
 
-      verifyGroundPrimitiveRender(primitive, newColor);
+      await verifyGroundPrimitiveRender(primitive, newColor);
     });
 
-    it("modify show instance attribute", function () {
+    it("modify show instance attribute", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -987,7 +981,7 @@ describe(
         asynchronous: false,
       });
 
-      verifyGroundPrimitiveRender(primitive, rectColor);
+      await verifyGroundPrimitiveRender(primitive, rectColor);
 
       scene.primitives.destroyPrimitives = false;
       scene.primitives.removeAll();
@@ -1001,10 +995,10 @@ describe(
       expect(attributes.show).toBeDefined();
       attributes.show = [0];
 
-      verifyGroundPrimitiveRender(primitive, depthColor);
+      await verifyGroundPrimitiveRender(primitive, depthColor);
     });
 
-    it("renders with distance display condition per instance attribute", function () {
+    it("renders with distance display condition per instance attribute", async function () {
       if (!context.floatingPointTexture) {
         return;
       }
@@ -1052,7 +1046,7 @@ describe(
         center,
         new HeadingPitchRange(0.0, -CesiumMath.PI_OVER_TWO, radius),
       );
-      expect(scene).toRender([0, 0, 255, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 255, 255]);
 
       scene.camera.lookAt(
         center,
@@ -1062,16 +1056,18 @@ describe(
           radius + near + 1.0,
         ),
       );
-      expect(scene).notToRender([0, 0, 255, 255]);
+      expect(Array.from(await readWebGPUScenePixels(scene))).not.toEqual([
+        0, 0, 255, 255,
+      ]);
 
       scene.camera.lookAt(
         center,
         new HeadingPitchRange(0.0, -CesiumMath.PI_OVER_TWO, radius + far + 1.0),
       );
-      expect(scene).toRender([0, 0, 255, 255]);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 255, 255]);
     });
 
-    it("get bounding sphere from per instance attribute", function () {
+    it("get bounding sphere from per instance attribute", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -1081,13 +1077,13 @@ describe(
         asynchronous: false,
       });
 
-      verifyGroundPrimitiveRender(primitive, rectColor);
+      await verifyGroundPrimitiveRender(primitive, rectColor);
 
       const attributes = primitive.getGeometryInstanceAttributes("rectangle");
       expect(attributes.boundingSphere).toBeDefined();
     });
 
-    it("getGeometryInstanceAttributes returns same object each time", function () {
+    it("getGeometryInstanceAttributes returns same object each time", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -1097,14 +1093,14 @@ describe(
         asynchronous: false,
       });
 
-      verifyGroundPrimitiveRender(primitive, rectColor);
+      await verifyGroundPrimitiveRender(primitive, rectColor);
 
       const attributes = primitive.getGeometryInstanceAttributes("rectangle");
       const attributes2 = primitive.getGeometryInstanceAttributes("rectangle");
       expect(attributes).toBe(attributes2);
     });
 
-    it("picking in 3D", function () {
+    it("picking in 3D", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -1114,14 +1110,12 @@ describe(
         asynchronous: false,
       });
 
-      verifyGroundPrimitiveRender(primitive, rectColor);
+      await verifyGroundPrimitiveRender(primitive, rectColor);
 
-      expect(scene).toPickAndCall(function (result) {
-        expect(result.id).toEqual("rectangle");
-      });
+      expect((await scene.pickForSpecs()).id).toEqual("rectangle");
     });
 
-    it("picking in 2D", function () {
+    it("picking in 2D", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -1132,14 +1126,12 @@ describe(
       });
 
       scene.morphTo2D(0);
-      verifyGroundPrimitiveRender(primitive, rectColor);
+      await verifyGroundPrimitiveRender(primitive, rectColor);
 
-      expect(scene).toPickAndCall(function (result) {
-        expect(result.id).toEqual("rectangle");
-      });
+      expect((await scene.pickForSpecs()).id).toEqual("rectangle");
     });
 
-    it("picking in Columbus View", function () {
+    it("picking in Columbus View", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -1150,15 +1142,13 @@ describe(
       });
 
       scene.morphToColumbusView(0);
-      verifyGroundPrimitiveRender(primitive, rectColor);
+      await verifyGroundPrimitiveRender(primitive, rectColor);
 
-      expect(scene).toPickAndCall(function (result) {
-        expect(result.id).toEqual("rectangle");
-      });
+      expect((await scene.pickForSpecs()).id).toEqual("rectangle");
     });
 
     // Test edge-case from #12978 of geometry instances z-fighting when rendered side-by-side
-    it("picks the correct instance", function () {
+    it("picks the correct instance", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -1190,17 +1180,47 @@ describe(
         asynchronous: false,
       });
 
-      // Slightly shift the rectangle such that without the proper discard,
-      // the right rectangle will render over the left during the picking pass
+      // The two narrow instances straddle the view center. A matching
+      // terrain receiver avoids gaps created by the much coarser global mesh.
       rectangle = Rectangle.fromRadians(-1.000201, 0.5, -1.0, 0.5001);
-      verifyGroundPrimitiveRender(primitive, color.value);
-
-      expect(scene).toPickAndCall(function (result) {
-        expect(result.id).toEqual("left");
-      });
+      const receiver = createPrimitive(rectangle, Pass.GLOBE);
+      const camera = scene.camera;
+      const originalFrustum = camera.frustum;
+      const canvas = scene.canvas;
+      const originalWidth = canvas.width;
+      const originalHeight = canvas.height;
+      canvas.width = canvas.height = 65;
+      const pixel = new Cartesian2(32, 32);
+      try {
+        camera.frustum = new OrthographicFrustum({
+          width: 20.0,
+          aspectRatio: 1.0,
+        });
+        camera.lookAt(
+          ellipsoid.cartographicToCartesian(Rectangle.center(rectangle)),
+          new Cartesian3(0.0, 0.0, 1000.0),
+        );
+        scene.primitives.add(new MockPrimitive(receiver, Pass.GLOBE));
+        scene.groundPrimitives.add(primitive);
+        const pixels = await readWebGPUScenePixels(scene, {
+          x: pixel.x,
+          y: pixel.y,
+          width: 1,
+          height: 1,
+        });
+        expectWebGPUPixels(pixels, color.value);
+        expect((await scene.pickAsync(pixel))?.id).toEqual("left");
+      } finally {
+        camera.lookAtTransform(Matrix4.IDENTITY);
+        camera.frustum = originalFrustum;
+        canvas.width = originalWidth;
+        canvas.height = originalHeight;
+        scene.primitives.removeAll();
+        receiver.destroy();
+      }
     });
 
-    it("picking without depth texture", function () {
+    it("picking without depth texture", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -1214,14 +1234,12 @@ describe(
         asynchronous: false,
       });
 
-      verifyGroundPrimitiveRender(primitive, rectColor);
+      await verifyGroundPrimitiveRender(primitive, rectColor);
 
-      expect(scene).toPickAndCall(function (result) {
-        expect(result.id).toEqual("rectangle");
-      });
+      expect((await scene.pickAsync(Cartesian2.ZERO))?.id).toEqual("rectangle");
     });
 
-    it("does not pick when allowPicking is false", function () {
+    it("does not pick when allowPicking is false", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -1232,9 +1250,9 @@ describe(
         asynchronous: false,
       });
 
-      verifyGroundPrimitiveRender(primitive, rectColor);
+      await verifyGroundPrimitiveRender(primitive, rectColor);
 
-      expect(scene).notToPick();
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
     });
 
     it("internally invalid asynchronous geometry becomes ready", async function () {
@@ -1342,8 +1360,9 @@ describe(
         asynchronous: false,
       });
 
+      scene.groundPrimitives.add(primitive);
       expect(function () {
-        verifyGroundPrimitiveRender(primitive, rectColorAttribute.value);
+        scene.renderForSpecs();
       }).toThrowDeveloperError();
     });
 
@@ -1388,12 +1407,13 @@ describe(
         asynchronous: false,
       });
 
+      scene.groundPrimitives.add(primitive);
       expect(function () {
-        verifyGroundPrimitiveRender(primitive, rectColorAttribute.value);
+        scene.renderForSpecs();
       }).toThrowDeveloperError();
     });
 
-    it("setting per instance attribute throws when value is undefined", function () {
+    it("setting per instance attribute throws when value is undefined", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -1403,7 +1423,7 @@ describe(
         asynchronous: false,
       });
 
-      verifyGroundPrimitiveRender(primitive, rectColor);
+      await verifyGroundPrimitiveRender(primitive, rectColor);
 
       const attributes = primitive.getGeometryInstanceAttributes("rectangle");
 
@@ -1436,7 +1456,7 @@ describe(
       });
     });
 
-    it("getGeometryInstanceAttributes throws without id", function () {
+    it("getGeometryInstanceAttributes throws without id", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -1446,7 +1466,7 @@ describe(
         asynchronous: false,
       });
 
-      verifyGroundPrimitiveRender(primitive, rectColor);
+      await verifyGroundPrimitiveRender(primitive, rectColor);
 
       expect(function () {
         primitive.getGeometryInstanceAttributes();
@@ -1464,7 +1484,7 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("getGeometryInstanceAttributes returns undefined if id does not exist", function () {
+    it("getGeometryInstanceAttributes returns undefined if id does not exist", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -1474,7 +1494,7 @@ describe(
         asynchronous: false,
       });
 
-      verifyGroundPrimitiveRender(primitive, rectColor);
+      await verifyGroundPrimitiveRender(primitive, rectColor);
 
       expect(
         primitive.getGeometryInstanceAttributes("unknown"),
@@ -1488,7 +1508,7 @@ describe(
       expect(primitive.isDestroyed()).toEqual(true);
     });
 
-    it("renders when using asynchronous pipeline", function () {
+    it("renders when using asynchronous pipeline", async function () {
       if (!GroundPrimitive.isSupported(scene)) {
         return;
       }
@@ -1502,13 +1522,13 @@ describe(
       return pollToPromise(function () {
         scene.renderForSpecs();
         return primitive.ready;
-      }).then(function () {
+      }).then(async function () {
         // verifyGroundPrimitiveRender adds the primitive, so remove it to avoid being added twice.
         scene.groundPrimitives.destroyPrimitives = false;
         scene.groundPrimitives.removeAll();
         scene.groundPrimitives.destroyPrimitives = true;
 
-        verifyGroundPrimitiveRender(primitive, rectColor);
+        await verifyGroundPrimitiveRender(primitive, rectColor);
       });
     });
 

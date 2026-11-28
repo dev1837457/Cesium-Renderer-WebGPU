@@ -59,7 +59,7 @@ import CustomShaderTranslucencyMode from "./CustomShaderTranslucencyMode.js";
  */
 
 /**
- * A user defined GLSL shader used with {@link Model} as well
+ * A user-defined WGSL shader used with {@link Model} as well
  * as {@link Cesium3DTileset}.
  * <p>
  * If texture uniforms are used, additional resource management must be done:
@@ -68,7 +68,7 @@ import CustomShaderTranslucencyMode from "./CustomShaderTranslucencyMode.js";
  *   <li>
  *      The <code>update</code> function must be called each frame. When a
  *      custom shader is passed to a {@link Model} or a
- *      {@link Cesium3DTileset}, this step is handled automaticaly
+ *      {@link Cesium3DTileset}, this step is handled automatically
  *   </li>
  *   <li>
  *      {@link CustomShader#destroy} must be called when the custom shader is
@@ -84,10 +84,10 @@ import CustomShaderTranslucencyMode from "./CustomShaderTranslucencyMode.js";
  * @param {CustomShaderMode} [options.mode=CustomShaderMode.MODIFY_MATERIAL] The custom shader mode, which determines how the custom shader code is inserted into the fragment shader.
  * @param {LightingModel} [options.lightingModel] The lighting model (e.g. PBR or unlit). If present, this overrides the default lighting for the model.
  * @param {CustomShaderTranslucencyMode} [options.translucencyMode=CustomShaderTranslucencyMode.INHERIT] The translucency mode, which determines how the custom shader will be applied. If the value is CustomShaderTransulcencyMode.OPAQUE or CustomShaderTransulcencyMode.TRANSLUCENT, the custom shader will override settings from the model's material. If the value is CustomShaderTransulcencyMode.INHERIT, the custom shader will render as either opaque or translucent depending on the primitive's material settings.
- * @param {Object<string, UniformSpecifier>} [options.uniforms] A dictionary for user-defined uniforms. The key is the uniform name that will appear in the GLSL code. The value is an object that describes the uniform type and initial value
- * @param {Object<string, VaryingType>} [options.varyings] A dictionary for declaring additional GLSL varyings used in the shader. The key is the varying name that will appear in the GLSL code. The value is the data type of the varying. For each varying, the declaration will be added to the top of the shader automatically. The caller is responsible for assigning a value in the vertex shader and using the value in the fragment shader.
- * @param {string} [options.vertexShaderText] The custom vertex shader as a string of GLSL code. It must include a GLSL function called vertexMain. See the example for the expected signature. If not specified, the custom vertex shader step will be skipped in the computed vertex shader.
- * @param {string} [options.fragmentShaderText] The custom fragment shader as a string of GLSL code. It must include a GLSL function called fragmentMain. See the example for the expected signature. If not specified, the custom fragment shader step will be skipped in the computed fragment shader.
+ * @param {Object<string, UniformSpecifier>} [options.uniforms] A dictionary for user-defined uniforms. The key is the name used in WGSL. Read numeric values as <code>customUniforms.name</code>. A texture is bound as <code>name</code> and its sampler as <code>nameSampler</code>.
+ * @param {Object<string, VaryingType>} [options.varyings] The names and types of additional WGSL varyings. Assign the named variable in <code>vertexMain</code> and read it in <code>fragmentMain</code>.
+ * @param {string} [options.vertexShaderText] WGSL source with a <code>vertexMain</code> function. The function can modify the model-space position and point size through a function pointer.
+ * @param {string} [options.fragmentShaderText] WGSL source with a <code>fragmentMain</code> function. The function can modify the material through a function pointer.
  *
  * @alias CustomShader
  * @constructor
@@ -95,33 +95,20 @@ import CustomShaderTranslucencyMode from "./CustomShaderTranslucencyMode.js";
  * @experimental This feature is using part of the 3D Tiles spec that is not final and is subject to change without Cesium's standard deprecation policy.
  *
  * @example
- * const customShader = new CustomShader({
+ * const customShader = new Cesium.CustomShader({
  *   uniforms: {
- *     u_colorIndex: {
- *       type: Cesium.UniformType.FLOAT,
- *       value: 1.0
- *     },
- *     u_normalMap: {
- *       type: Cesium.UniformType.SAMPLER_2D,
- *       value: new Cesium.TextureUniform({
- *         url: "http://example.com/normal.png"
- *       })
- *     }
- *   },
- *   varyings: {
- *     v_selectedColor: Cesium.VaryingType.VEC3
+ *     tint: { type: Cesium.UniformType.VEC3, value: new Cesium.Cartesian3(1.0, 0.6, 0.2) },
+ *     height: { type: Cesium.UniformType.FLOAT, value: 0.1 }
  *   },
  *   vertexShaderText: `
- *   void vertexMain(VertexInput vsInput, inout czm_modelVertexOutput vsOutput) {
- *     v_selectedColor = mix(vsInput.attributes.color_0, vsInput.attributes.color_1, u_colorIndex);
- *     vsOutput.positionMC += 0.1 * vsInput.attributes.normal;
- *   }
+ *     fn vertexMain(vsInput: VertexInput, output: ptr<function, ModelVertexOutput>) {
+ *       (*output).positionMC.z += customUniforms.height;
+ *     }
  *   `,
  *   fragmentShaderText: `
- *   void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
- *     material.normal = texture(u_normalMap, fsInput.attributes.texCoord_0);
- *     material.diffuse = v_selectedColor;
- *   }
+ *     fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+ *       (*material).diffuse *= customUniforms.tint;
+ *     }
  *   `
  * });
  */
@@ -160,14 +147,14 @@ function CustomShader(options) {
    */
   this.varyings = options.varyings ?? Frozen.EMPTY_OBJECT;
   /**
-   * The user-defined GLSL code for the vertex shader
+   * The user-defined WGSL code for the vertex shader
    *
    * @type {string}
    * @readonly
    */
   this.vertexShaderText = options.vertexShaderText;
   /**
-   * The user-defined GLSL code for the fragment shader
+   * The user-defined WGSL code for the fragment shader
    *
    * @type {string}
    * @readonly
@@ -434,7 +421,7 @@ function validateBuiltinVariables(customShader) {
 
 /**
  * Update the value of a uniform declared in the shader
- * @param {string} uniformName The GLSL name of the uniform. This must match one of the uniforms declared in the constructor
+ * @param {string} uniformName The WGSL name of the uniform. This must match one of the uniforms declared in the constructor
  * @param {boolean|number|Cartesian2|Cartesian3|Cartesian4|Matrix2|Matrix3|Matrix4|string|Resource|TextureUniform} value The new value of the uniform.
  */
 CustomShader.prototype.setUniform = function (uniformName, value) {

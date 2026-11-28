@@ -6,7 +6,7 @@
 
 ![Cesium](https://github.com/CesiumGS/cesium/wiki/logos/Cesium_Logo_Color.jpg)
 
-CesiumJS is a JavaScript library for creating 3D globes and 2D maps in a web browser without a plugin. It uses WebGL for hardware-accelerated graphics, and is cross-platform, cross-browser, and tuned for dynamic-data visualization.
+CesiumJS is a JavaScript library for creating 3D globes and 2D maps in a web browser without a plugin. This checkout uses WebGPU for hardware-accelerated graphics and is tuned for dynamic-data visualization.
 
 Built on open formats, CesiumJS is designed for robust interoperability and scaling for massive datasets.
 
@@ -18,23 +18,23 @@ Built on open formats, CesiumJS is designed for robust interoperability and scal
 
 ## :rocket: Get started
 
-Visit the [Downloads page](https://cesium.com/downloads/) to download a pre-built copy of CesiumJS.
+Run `npm run build` in this checkout to build the WebGPU renderer. Serve the application over HTTPS or localhost and open it in a browser with WebGPU enabled.
 
 ### npm & yarn
 
-If you’re building your application using a module bundler such as Webpack, Parcel, or Rollup, you can install CesiumJS via the [`cesium` npm package](https://www.npmjs.com/package/cesium):
+For an application using a module bundler, install this built checkout as a local dependency.
 
 ```sh
-npm install cesium --save
+npm install /path/to/cesium
 ```
 
 Then, import CesiumJS in your app code. Import individual modules to benefit from tree shaking optimizations through most build tools:
 
 ```js
 import { Viewer } from "cesium";
-import "cesium/Build/Cesium/Widgets/widgets.css";
+import "cesium/Build/CesiumUnminified/Widgets/widgets.css";
 
-const viewer = new Viewer("cesiumContainer");
+const viewer = await Viewer.create("cesiumContainer");
 ```
 
 In addition to the `cesium` package, CesiumJS is also [distributed as scoped npm packages for better dependency management](https://cesium.com/blog/2022/12/07/modular-structure-in-cesiumjs/):

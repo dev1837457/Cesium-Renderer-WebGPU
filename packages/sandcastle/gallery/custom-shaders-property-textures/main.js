@@ -1,7 +1,7 @@
 import * as Cesium from "cesium";
 import Sandcastle from "Sandcastle";
 
-const viewer = new Cesium.Viewer("cesiumContainer", {
+const viewer = await Cesium.Viewer.create("cesiumContainer", {
   terrain: Cesium.Terrain.fromWorldTerrain(),
 });
 const scene = viewer.scene;
@@ -22,29 +22,29 @@ const shaders = {
   NO_TEXTURE: undefined,
   UNCERTAINTY_CE90: new Cesium.CustomShader({
     fragmentShaderText: `
-        void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+        fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
         {
-          uint horizontalUncertainty = fsInput.metadata.r3dm_uncertainty_ce90sum;
-          material.diffuse = vec3(float(horizontalUncertainty) / 255.0);
+          let horizontalUncertainty = fsInput.metadata.r3dm_uncertainty_ce90sum;
+          (*material).diffuse = vec3f(f32(horizontalUncertainty) / 255.0);
         }
       `,
   }),
   UNCERTAINTY_LE90: new Cesium.CustomShader({
     fragmentShaderText: `
-        void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+        fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
         {
-          uint verticalUncertainty = fsInput.metadata.r3dm_uncertainty_le90sum;
-          material.diffuse = vec3(float(verticalUncertainty) / 255.0);
+          let verticalUncertainty = fsInput.metadata.r3dm_uncertainty_le90sum;
+          (*material).diffuse = vec3f(f32(verticalUncertainty) / 255.0);
         }
       `,
   }),
   // combined uncertainty
   UNCERTAINTY: new Cesium.CustomShader({
     fragmentShaderText: `
-        void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+        fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
         {
-          uint uncertainty = fsInput.metadata.r3dm_uncertainty_ce90sum + fsInput.metadata.r3dm_uncertainty_le90sum;
-          material.diffuse = vec3(float(uncertainty) / 255.0);
+          let uncertainty = fsInput.metadata.r3dm_uncertainty_ce90sum + fsInput.metadata.r3dm_uncertainty_le90sum;
+          (*material).diffuse = vec3f(f32(uncertainty) / 255.0);
         }
       `,
   }),

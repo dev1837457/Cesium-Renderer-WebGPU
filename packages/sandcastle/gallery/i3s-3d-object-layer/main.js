@@ -48,14 +48,19 @@ try {
 // An entity object which will hold info about the currently selected feature for infobox display
 const selectedEntity = new Cesium.Entity();
 // Show metadata in the InfoBox.
-viewer.screenSpaceEventHandler.setInputAction(function onLeftClick(movement) {
+viewer.screenSpaceEventHandler.setInputAction(async function onLeftClick(
+  movement,
+) {
   // Pick a new feature
-  const pickedFeature = viewer.scene.pick(movement.position);
+  const pickedFeature =
+    /** @type {{content?: {tile: {i3sNode?: Cesium.I3SNode}}} | undefined} */ (
+      await viewer.scene.pick(movement.position)
+    );
   if (!Cesium.defined(pickedFeature)) {
     return;
   }
 
-  const pickedPosition = viewer.scene.pickPosition(movement.position);
+  const pickedPosition = await viewer.scene.pickPosition(movement.position);
 
   if (
     Cesium.defined(pickedFeature.content) &&

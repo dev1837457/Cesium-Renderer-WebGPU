@@ -4,10 +4,18 @@ import {
   Megatexture,
   MetadataComponentType,
 } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
 
 describe("Scene/Megatexture", function () {
-  const scene = createScene();
+  let scene;
+
+  beforeAll(async function () {
+    scene = await createWebGPUScene();
+  });
+
+  afterAll(function () {
+    scene?.destroyForSpecs();
+  });
 
   it("constructs", function () {
     const dimensions = new Cartesian3(16, 16, 16);

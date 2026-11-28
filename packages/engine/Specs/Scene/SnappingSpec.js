@@ -1,7 +1,8 @@
 import { Cartesian2, Cartesian3, Ray } from "@cesium/core";
 import { EdgeDisplayMode, Pass, Snapping } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
 import createCanvas from "../../../../Specs/createCanvas.js";
+import { withWebGPUValidation } from "../../../../Specs/webgpu.js";
 import loadAndZoomToModelAsync from "./Model/loadAndZoomToModelAsync.js";
 
 describe("Scene/Snapping", function () {
@@ -209,37 +210,25 @@ describe("Scene/Snapping", function () {
   });
 
   describe("snap", function () {
-    it("throws without windowPosition", function () {
+    it("throws without windowPosition", async function () {
       const fakeScene = {
-        context: { colorBufferFloat: true },
+        context: {},
         defaultView: {},
       };
-      expect(function () {
-        Snapping.snap(fakeScene, undefined);
-      }).toThrowDeveloperError();
+      await expectAsync(
+        Snapping.snap(fakeScene, undefined),
+      ).toBeRejectedWithDeveloperError();
     });
 
-    it("returns undefined when float color attachments are unsupported", function () {
-      const fakeScene = {
-        context: { colorBufferFloat: false },
-        defaultView: {},
-      };
-      expect(
-        Snapping.snap(fakeScene, new Cartesian2(0.0, 0.0)),
-      ).toBeUndefined();
-      // The snap framebuffer must not be created when snapping is unsupported.
-      expect(fakeScene.defaultView.snapFramebuffer).toBeUndefined();
-    });
-
-    it("returns undefined for an empty scene", function () {
-      const scene = createScene();
+    it("returns undefined for an empty scene", async function () {
+      const scene = await createWebGPUScene();
       try {
         scene.renderForSpecs();
         const windowPosition = new Cartesian2(
           scene.drawingBufferWidth / 2,
           scene.drawingBufferHeight / 2,
         );
-        expect(scene.snap(windowPosition)).toBeUndefined();
+        expect(await scene.snap(windowPosition)).toBeUndefined();
       } finally {
         scene.destroyForSpecs();
       }
@@ -248,11 +237,8 @@ describe("Scene/Snapping", function () {
     it("snaps to a model surface", async function () {
       // A canvas larger than the default snap window, so off-center window
       // coordinates produce sensible pick rays.
-      const scene = createScene({ canvas: createCanvas(64, 64) });
+      const scene = await createWebGPUScene({ canvas: createCanvas(64, 64) });
       try {
-        if (!scene.frameState.context.colorBufferFloat) {
-          return;
-        }
         const model = await loadAndZoomToModelAsync(
           { url: "./Data/Models/glTF-2.0/BoxTextured/glTF/BoxTextured.gltf" },
           scene,
@@ -261,33 +247,31 @@ describe("Scene/Snapping", function () {
           scene.drawingBufferWidth / 2,
           scene.drawingBufferHeight / 2,
         );
-        expect(scene).toSnapAndCall(function (result) {
-          expect(result).toBeDefined();
-          expect(result.object.primitive).toBe(model);
-          expect(result.isEdge).toBe(false);
-          // For a surface snap, surfacePosition is the snap position itself.
-          expect(result.surfacePosition).toBe(result.position);
-          expect(result.screenPosition).toBeInstanceOf(Cartesian2);
-          // The snapped world position must lie on the model.
-          const distance = Cartesian3.distance(
-            result.position,
-            model.boundingSphere.center,
-          );
-          expect(distance).toBeLessThanOrEqual(
-            model.boundingSphere.radius * 1.01,
-          );
-        }, windowPosition);
+        const result = await withWebGPUValidation(scene.context, () =>
+          scene.snap(windowPosition),
+        );
+        expect(result).toBeDefined();
+        expect(result.object.primitive).toBe(model);
+        expect(result.isEdge).toBe(false);
+        // For a surface snap, surfacePosition is the snap position itself.
+        expect(result.surfacePosition).toBe(result.position);
+        expect(result.screenPosition).toBeInstanceOf(Cartesian2);
+        // The snapped world position must lie on the model.
+        const distance = Cartesian3.distance(
+          result.position,
+          model.boundingSphere.center,
+        );
+        expect(distance).toBeLessThanOrEqual(
+          model.boundingSphere.radius * 1.01,
+        );
       } finally {
         scene.destroyForSpecs();
       }
     });
 
     it("snaps to a model edge when edges are displayed", async function () {
-      const scene = createScene({ canvas: createCanvas(64, 64) });
+      const scene = await createWebGPUScene({ canvas: createCanvas(64, 64) });
       try {
-        if (!scene.frameState.context.colorBufferFloat) {
-          return;
-        }
         const model = await loadAndZoomToModelAsync(
           {
             url: "./Data/Models/glTF-2.0/EdgeVisibility/glTF-Binary/EdgeVisibility.glb",
@@ -300,32 +284,30 @@ describe("Scene/Snapping", function () {
           scene.drawingBufferWidth / 2,
           scene.drawingBufferHeight / 2,
         );
-        expect(scene).toSnapAndCall(function (result) {
-          expect(result).toBeDefined();
-          expect(result.object.primitive).toBe(model);
-          expect(result.isEdge).toBe(true);
-          // An adjacent surface fragment of the same object is visible, so
-          // the edge snap carries a surface seed point on the model.
-          expect(result.surfacePosition).toBeInstanceOf(Cartesian3);
-          const distance = Cartesian3.distance(
-            result.surfacePosition,
-            model.boundingSphere.center,
-          );
-          expect(distance).toBeLessThanOrEqual(
-            model.boundingSphere.radius * 1.01,
-          );
-        }, windowPosition);
+        const result = await withWebGPUValidation(scene.context, () =>
+          scene.snap(windowPosition),
+        );
+        expect(result).toBeDefined();
+        expect(result.object.primitive).toBe(model);
+        expect(result.isEdge).toBe(true);
+        // An adjacent surface fragment of the same object is visible, so
+        // the edge snap carries a surface seed point on the model.
+        expect(result.surfacePosition).toBeInstanceOf(Cartesian3);
+        const distance = Cartesian3.distance(
+          result.surfacePosition,
+          model.boundingSphere.center,
+        );
+        expect(distance).toBeLessThanOrEqual(
+          model.boundingSphere.radius * 1.01,
+        );
       } finally {
         scene.destroyForSpecs();
       }
     });
 
     it("snaps to a model edge in SURFACES_ONLY mode while edges stay hidden", async function () {
-      const scene = createScene({ canvas: createCanvas(64, 64) });
+      const scene = await createWebGPUScene({ canvas: createCanvas(64, 64) });
       try {
-        if (!scene.frameState.context.colorBufferFloat) {
-          return;
-        }
         const model = await loadAndZoomToModelAsync(
           {
             url: "./Data/Models/glTF-2.0/EdgeVisibility/glTF-Binary/EdgeVisibility.glb",
@@ -341,11 +323,12 @@ describe("Scene/Snapping", function () {
           scene.drawingBufferWidth / 2,
           scene.drawingBufferHeight / 2,
         );
-        expect(scene).toSnapAndCall(function (result) {
-          expect(result).toBeDefined();
-          expect(result.object.primitive).toBe(model);
-          expect(result.isEdge).toBe(true);
-        }, windowPosition);
+        const result = await withWebGPUValidation(scene.context, () =>
+          scene.snap(windowPosition),
+        );
+        expect(result).toBeDefined();
+        expect(result.object.primitive).toBe(model);
+        expect(result.isEdge).toBe(true);
 
         // The snap latched edge geometry on this model, but edges remain
         // hidden and the scene edge MRT stays off.
@@ -364,11 +347,8 @@ describe("Scene/Snapping", function () {
     });
 
     it("returns undefined surfacePosition for an edge snap with no visible surfaces", async function () {
-      const scene = createScene({ canvas: createCanvas(64, 64) });
+      const scene = await createWebGPUScene({ canvas: createCanvas(64, 64) });
       try {
-        if (!scene.frameState.context.colorBufferFloat) {
-          return;
-        }
         const model = await loadAndZoomToModelAsync(
           {
             url: "./Data/Models/glTF-2.0/EdgeVisibility/glTF-Binary/EdgeVisibility.glb",
@@ -381,22 +361,20 @@ describe("Scene/Snapping", function () {
           scene.drawingBufferWidth / 2,
           scene.drawingBufferHeight / 2,
         );
-        expect(scene).toSnapAndCall(function (result) {
-          expect(result).toBeDefined();
-          expect(result.isEdge).toBe(true);
-          expect(result.surfacePosition).toBeUndefined();
-        }, windowPosition);
+        const result = await withWebGPUValidation(scene.context, () =>
+          scene.snap(windowPosition),
+        );
+        expect(result).toBeDefined();
+        expect(result.isEdge).toBe(true);
+        expect(result.surfacePosition).toBeUndefined();
       } finally {
         scene.destroyForSpecs();
       }
     });
 
     it("snaps to a model with planar fill materials", async function () {
-      const scene = createScene({ canvas: createCanvas(64, 64) });
+      const scene = await createWebGPUScene({ canvas: createCanvas(64, 64) });
       try {
-        if (!scene.frameState.context.colorBufferFloat) {
-          return;
-        }
         const model = await loadAndZoomToModelAsync(
           {
             url: "./Data/Models/glTF-2.0/PlanarFill/glTF/planar-fill-polygons.gltf",
@@ -410,14 +388,15 @@ describe("Scene/Snapping", function () {
           scene.drawingBufferWidth / 2,
           scene.drawingBufferHeight / 2,
         );
-        expect(scene).toSnapAndCall(function (result) {
-          expect(result).toBeDefined();
-          expect(result.object.primitive).toBe(model);
-          // The asset also uses EXT_mesh_primitive_edge_visibility, so snap
-          // prefers an edge.
-          expect(result.isEdge).toBe(true);
-          expect(result.position).toBeInstanceOf(Cartesian3);
-        }, windowPosition);
+        const result = await withWebGPUValidation(scene.context, () =>
+          scene.snap(windowPosition),
+        );
+        expect(result).toBeDefined();
+        expect(result.object.primitive).toBe(model);
+        // The asset also uses EXT_mesh_primitive_edge_visibility, so snap
+        // prefers an edge.
+        expect(result.isEdge).toBe(true);
+        expect(result.position).toBeInstanceOf(Cartesian3);
       } finally {
         scene.destroyForSpecs();
       }

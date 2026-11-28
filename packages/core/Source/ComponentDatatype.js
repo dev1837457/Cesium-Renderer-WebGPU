@@ -1,4 +1,5 @@
 import defined from "./defined.js";
+import dequantizeComponent from "./dequantizeComponent.js";
 import DeveloperError from "./DeveloperError.js";
 import WebGLConstants from "./WebGLConstants.js";
 
@@ -348,28 +349,7 @@ ComponentDatatype.fromName = function (name) {
  * @example
  * const floatValue = Cesium.ComponentDatatype.dequantize(32767, Cesium.ComponentDatatype.SHORT); // 1.0
  */
-ComponentDatatype.dequantize = function (value, componentDatatype) {
-  switch (componentDatatype) {
-    case ComponentDatatype.BYTE:
-      return Math.max(value / 127.0, -1.0);
-    case ComponentDatatype.UNSIGNED_BYTE:
-      return value / 255.0;
-    case ComponentDatatype.SHORT:
-      return Math.max(value / 32767.0, -1.0);
-    case ComponentDatatype.UNSIGNED_SHORT:
-      return value / 65535.0;
-    case ComponentDatatype.INT:
-      return Math.max(value / 2147483647.0, -1.0);
-    case ComponentDatatype.UNSIGNED_INT:
-      return value / 4294967295.0;
-    //>>includeStart('debug', pragmas.debug);
-    default:
-      throw new DeveloperError(
-        "componentDatatype is not a valid integer type for dequantization.",
-      );
-    //>>includeEnd('debug');
-  }
-};
+ComponentDatatype.dequantize = dequantizeComponent;
 
 Object.freeze(ComponentDatatype);
 

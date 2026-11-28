@@ -16,7 +16,7 @@ import Texture from "./Texture.js";
  * Creates a wrapper object around a framebuffer and its resources.
  *
  * @param {object} options Object with the following properties:
- * @param {number} [options.numSamples=1] The multisampling rate of the render targets. Requires a WebGL2 context.
+ * @param {number} [options.numSamples=1] The multisampling rate of the render targets.
  * @param {number} [options.colorAttachmentsLength=1] The number of color attachments this FramebufferManager will create.
  * @param {boolean} [options.color=true] Whether the FramebufferManager will use color attachments.
  * @param {boolean} [options.depth=false] Whether the FramebufferManager will use depth attachments.
@@ -142,7 +142,7 @@ FramebufferManager.prototype.update = function (
     throw new DeveloperError("width and height must be defined.");
   }
   //>>includeEnd('debug');
-  numSamples = context.msaa ? (numSamples ?? 1) : 1;
+  numSamples = context.msaa && (numSamples ?? 1) > 1 ? 4 : 1;
   pixelDatatype =
     pixelDatatype ??
     (this._color
@@ -203,6 +203,7 @@ FramebufferManager.prototype.update = function (
             height: height,
             format: RenderbufferFormat.DEPTH24_STENCIL8,
             numSamples: this._numSamples,
+            sampled: true,
           });
         }
       } else {
@@ -211,6 +212,7 @@ FramebufferManager.prototype.update = function (
           width: width,
           height: height,
           format: RenderbufferFormat.DEPTH_STENCIL,
+          numSamples: this._numSamples,
         });
       }
     }
@@ -226,12 +228,23 @@ FramebufferManager.prototype.update = function (
           pixelDatatype: PixelDatatype.UNSIGNED_INT,
           sampler: Sampler.NEAREST,
         });
+        if (this._numSamples > 1) {
+          this._depthRenderbuffer = new Renderbuffer({
+            context,
+            width,
+            height,
+            format: this._depthTexture.format,
+            numSamples: this._numSamples,
+            sampled: true,
+          });
+        }
       } else {
         this._depthRenderbuffer = new Renderbuffer({
           context: context,
           width: width,
           height: height,
           format: RenderbufferFormat.DEPTH_COMPONENT16,
+          numSamples: this._numSamples,
         });
       }
     }
@@ -244,6 +257,8 @@ FramebufferManager.prototype.update = function (
         colorTextures: this._colorTextures,
         colorRenderbuffers: this._colorRenderbuffers,
         depthStencilTexture: this._depthStencilTexture,
+        depthTexture: this._depthTexture,
+        depthRenderbuffer: this._depthRenderbuffer,
         depthStencilRenderbuffer: this._depthStencilRenderbuffer,
         destroyAttachments: false,
       });
@@ -398,9 +413,17 @@ FramebufferManager.prototype.setDepthStencilTexture = function (texture) {
  *
  * @private
  */
-FramebufferManager.prototype.prepareTextures = function (context, blitStencil) {
+FramebufferManager.prototype.prepareTextures = function (
+  context,
+  blitStencil,
+  stencilMask,
+) {
   if (this._numSamples > 1) {
-    this._multisampleFramebuffer.blitFramebuffers(context, blitStencil);
+    this._multisampleFramebuffer.blitFramebuffers(
+      context,
+      blitStencil,
+      stencilMask,
+    );
   }
 };
 

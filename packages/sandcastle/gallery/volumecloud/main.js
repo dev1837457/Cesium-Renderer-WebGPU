@@ -181,6 +181,11 @@ class GeometryPrimitive {
       attributeLocations,
       vertexShaderSource: this.options.vertexShaderSource,
       fragmentShaderSource: this.options.fragmentShaderSource,
+      vertexShaderEntryPoint: "vertex",
+      fragmentShaderEntryPoint: "fragment",
+      bindingKey: "volume-cloud",
+      textureBindings: [{ texture: "map", sampler: true }],
+      uniformBinding: this.options.uniformBinding,
     });
 
     this._drawCommand = new DrawCommand({
@@ -194,6 +199,8 @@ class GeometryPrimitive {
   }
 
   destroy() {
+    this._drawCommand?.vertexArray.destroy();
+    this._drawCommand?.shaderProgram.destroy();
     return destroyObject(this);
   }
 
@@ -254,136 +261,103 @@ function makeTexture3D(context) {
       depth: size,
     },
     sampler: new Cesium.Sampler({
-      minificationFilter: Cesium.TextureMinificationFilter.LINEAR,
+      minificationFilter: Cesium.TextureMinificationFilter.LINEAR_MIPMAP_LINEAR,
       magnificationFilter: Cesium.TextureMagnificationFilter.LINEAR,
     }),
   });
 }
 
-const vertexShader = /* glsl */ `
-      in vec3 position3DHigh;
-      in vec3 position3DLow;
-      in vec3 normal;
-      in vec2 st;
-      in float batchId;
+const shader = `
+  struct VolumeUniforms {
+    modelViewProjection: mat4x4f,
+    camera: vec4f,
+    base: vec4f,
+    density: vec4f,
+    depth: vec4f,
+  }
 
-      out vec3 vOrigin;
-      out vec3 vDirection;
-      out vec3 vPosition;
+  struct VertexOutput {
+    @builtin(position) position: vec4f,
+    @location(0) direction: vec3f,
+    @location(1) depthFromNear: f32,
+  }
 
-      vec4 translateRelativeToEye(vec3 high, vec3 low) {
-          vec3 highDifference = high - czm_encodedCameraPositionMCHigh;
-          if(length(highDifference) == 0.0f) {
-              highDifference = vec3(0);
-          }
-          vec3 lowDifference = low - czm_encodedCameraPositionMCLow;
-          return vec4(highDifference + lowDifference, 1.0f);
-      }
+  struct FragmentOutput {
+    @location(0) color: vec4f,
+    @builtin(frag_depth) depth: f32,
+  }
 
-      void main()
-      {
-          vec4 p = translateRelativeToEye(position3DHigh, position3DLow);
+  @group(0) @binding(0) var volume: texture_3d<f32>;
+  @group(0) @binding(1) var volumeSampler: sampler;
+  @group(0) @binding(2) var<uniform> frame: VolumeUniforms;
 
-          vOrigin = czm_encodedCameraPositionMCHigh + czm_encodedCameraPositionMCLow;
+  @vertex fn vertex(@location(0) position: vec3f) -> VertexOutput {
+    var clip = frame.modelViewProjection * vec4f(position, 1.0);
+    let depthFromNear = clip.w - frame.depth.x + 1.0;
+    clip.z = (clip.z + clip.w) * 0.5;
+    return VertexOutput(clip, position - frame.camera.xyz, depthFromNear);
+  }
 
-          vec3 modelPosition = position3DHigh + position3DLow;
-          vPosition = modelPosition;
+  fn wangHash(initial: u32) -> u32 {
+    var seed = (initial ^ 61u) ^ (initial >> 16u);
+    seed *= 9u;
+    seed ^= seed >> 4u;
+    seed *= 0x27d4eb2du;
+    return seed ^ (seed >> 15u);
+  }
 
-          vDirection = modelPosition - vOrigin;
+  fn hitBox(origin: vec3f, direction: vec3f) -> vec2f {
+    let inverse = vec3f(1.0) / direction;
+    let a = (vec3f(-0.5) - origin) * inverse;
+    let b = (vec3f(0.5) - origin) * inverse;
+    let begin = min(a, b);
+    let end = max(a, b);
+    return vec2f(max(begin.x, max(begin.y, begin.z)), min(end.x, min(end.y, end.z)));
+  }
 
-          gl_Position = czm_modelViewProjectionRelativeToEye * p;
-      }`;
+  fn densityAt(position: vec3f) -> f32 {
+    return textureSampleLevel(volume, volumeSampler, position, 0.0).r;
+  }
 
-const fragmentShader = /* glsl */ `
-      in vec3 vOrigin;
-      in vec3 vDirection;
+  @fragment fn fragment(input: VertexOutput) -> FragmentOutput {
+    let direction = normalize(input.direction);
+    let bounds = hitBox(frame.camera.xyz, direction);
+    let start = max(bounds.x, 0.0);
+    if start >= bounds.y { discard; }
+    let inverse = vec3f(1.0) / abs(direction);
+    let step = min(inverse.x, min(inverse.y, inverse.z)) / frame.density.w;
+    let pixel = vec2u(input.position.xy);
+    let seed = pixel.x * 1973u + pixel.y * 9277u + u32(frame.depth.w) * 26699u;
+    let jitter = 2.0 * (f32(wangHash(seed)) / 4294967296.0) - 1.0;
+    let size = vec3f(textureDimensions(volume));
+    var p = frame.camera.xyz + start * direction + direction * jitter / size;
+    var color = frame.base.rgb;
+    var alpha = 0.0;
+    for (var distance = start; distance < bounds.y; distance += step) {
+      let coord = p + vec3f(0.5);
+      let density = smoothstep(frame.density.x - frame.density.y,
+                               frame.density.x + frame.density.y,
+                               densityAt(coord)) * frame.density.z;
+      let shade = densityAt(coord - vec3f(0.01)) - densityAt(coord + vec3f(0.01));
+      let brightness = 3.0 * shade + 0.25 * (p.x + p.y) + 0.2;
+      color += vec3f((1.0 - alpha) * density * brightness);
+      alpha += (1.0 - alpha) * density;
+      if alpha >= 0.95 { break; }
+      p += direction * step;
+    }
+    if alpha == 0.0 { discard; }
+    let srgb = select(color * 12.92, 1.055 * pow(max(color, vec3f()), vec3f(1.0 / 2.4)) - 0.055,
+                      color > vec3f(0.0031308));
+    var depth = input.position.z;
+    if frame.depth.z != 0.0 {
+      depth = log2(max(1.0, input.depthFromNear)) * frame.depth.y;
+    }
+    return FragmentOutput(vec4f(srgb, alpha), depth);
+  }
+`;
 
-      // https://github.com/mrdoob/three.js/blob/dev/examples/webgl_volume_cloud.html
-      uniform vec3 base;
-      uniform sampler3D map;
-			uniform float threshold;
-			uniform float range;
-			uniform float opacity;
-			uniform float steps;
-			uniform float frame;
-
-			uint wang_hash(uint seed)
-			{
-					seed = (seed ^ 61u) ^ (seed >> 16u);
-					seed *= 9u;
-					seed = seed ^ (seed >> 4u);
-					seed *= 0x27d4eb2du;
-					seed = seed ^ (seed >> 15u);
-					return seed;
-			}
-
-			float randomFloat(inout uint seed)
-			{
-					return float(wang_hash(seed)) / 4294967296.;
-			}
-
-			vec2 hitBox( vec3 orig, vec3 dir ) {
-				const vec3 box_min = vec3( - 0.5 );
-				const vec3 box_max = vec3( 0.5 );
-				vec3 inv_dir = 1.0 / dir;
-				vec3 tmin_tmp = ( box_min - orig ) * inv_dir;
-				vec3 tmax_tmp = ( box_max - orig ) * inv_dir;
-				vec3 tmin = min( tmin_tmp, tmax_tmp );
-				vec3 tmax = max( tmin_tmp, tmax_tmp );
-				float t0 = max( tmin.x, max( tmin.y, tmin.z ) );
-				float t1 = min( tmax.x, min( tmax.y, tmax.z ) );
-				return vec2( t0, t1 );
-			}
-
-		  float sample1( vec3 p ) {
-		  	return texture( map, p ).r;
-		  }
-
-		  float shading( vec3 coord ) {
-		  	float step = 0.01;
-		  	return sample1( coord + vec3( - step ) ) - sample1( coord + vec3( step ) );
-		  }
-
-		  vec4 linearToSRGB( in vec4 value ) {
-		  	return vec4( mix( pow( value.rgb, vec3( 0.41666 ) ) * 1.055 - vec3( 0.055 ), value.rgb * 12.92, vec3( lessThanEqual( value.rgb, vec3( 0.0031308 ) ) ) ), value.a );
-		  }
-
-      void main() {
-					vec3 rayDir = normalize( vDirection );
-					vec2 bounds = hitBox( vOrigin, rayDir );
-					if ( bounds.x > bounds.y ) discard;
-					bounds.x = max( bounds.x, 0.0 );
-					vec3 p = vOrigin + bounds.x * rayDir;
-					vec3 inc = 1.0 / abs( rayDir );
-					float delta = min( inc.x, min( inc.y, inc.z ) );
-					delta /= steps;
-
-					// Nice little seed from
-					// https://blog.demofox.org/2020/05/25/casual-shadertoy-path-tracing-1-basic-camera-diffuse-emissive/
-					uint seed = uint( gl_FragCoord.x ) * uint( 1973 ) + uint( gl_FragCoord.y ) * uint( 9277 ) + uint( frame ) * uint( 26699 );
-					vec3 size = vec3( textureSize( map, 0 ) );
-					float randNum = randomFloat( seed ) * 2.0 - 1.0;
-					p += rayDir * randNum * ( 1.0 / size );
-
-					vec4 ac = vec4( base, 0.0 );
-					for ( float t = bounds.x; t < bounds.y; t += delta ) {
-						float d = sample1( p + 0.5 );
-						d = smoothstep( threshold - range, threshold + range, d ) * opacity;
-						float col = shading( p + 0.5 ) * 3.0 + ( ( p.x + p.y ) * 0.25 ) + 0.2;
-						ac.rgb += ( 1.0 - ac.a ) * d * col;
-						ac.a += ( 1.0 - ac.a ) * d;
-						if ( ac.a >= 0.95 ) break;
-						p += rayDir * delta;
-					}
-					vec4 color = linearToSRGB( ac );
-          color = czm_gammaCorrect( color );
-					if ( color.a == 0.0 ) discard;
-          out_FragColor = color;
-      }
-      `;
-
-const viewer = new Cesium.Viewer("cesiumContainer", {
-  orderIndependentTranslucency: true,
+const viewer = await Cesium.Viewer.create("cesiumContainer", {
+  orderIndependentTranslucency: false,
 });
 const texture3D = makeTexture3D(viewer.scene.context);
 texture3D.generateMipmap();
@@ -406,15 +380,7 @@ const boxSize = new Cesium.Cartesian3(
 
 const renderState = Cesium.RenderState.fromCache({
   depthMask: false,
-  blending: {
-    enabled: true,
-    color: {
-      red: 0.0,
-      green: 0.0,
-      blue: 0.0,
-      alpha: 0.0,
-    },
-  },
+  blending: Cesium.BlendingState.ALPHA_BLEND,
   depthTest: {
     enabled: true,
     func: Cesium.DepthFunction.LESS_OR_EQUAL,
@@ -465,10 +431,42 @@ for (const key in uniforms) {
   }
 }
 
+const cameraPositionMC = new Cesium.Cartesian3();
+const packedUniforms = new Float32Array(32);
 const primitive = new GeometryPrimitive(boxGeometry, {
   uniformMap: cmdUniforms,
-  vertexShaderSource: vertexShader,
-  fragmentShaderSource: fragmentShader,
+  uniformBinding(uniforms, context) {
+    const state = context.uniformState;
+    Cesium.Matrix4.pack(state.modelViewProjection, packedUniforms, 0);
+    Cesium.Cartesian3.add(
+      state.encodedCameraPositionMCHigh,
+      state.encodedCameraPositionMCLow,
+      cameraPositionMC,
+    );
+    Cesium.Cartesian3.pack(cameraPositionMC, packedUniforms, 16);
+    Cesium.Color.pack(uniforms.base(), packedUniforms, 20);
+    packedUniforms.set(
+      [
+        uniforms.threshold(),
+        uniforms.range(),
+        uniforms.opacity(),
+        Math.max(1.0, uniforms.steps()),
+      ],
+      24,
+    );
+    packedUniforms.set(
+      [
+        state.currentFrustum.x,
+        state.oneOverLog2FarDepthFromNearPlusOne,
+        Number(state.frameState.useLogDepth),
+        state.frameState.frameNumber,
+      ],
+      28,
+    );
+    return packedUniforms;
+  },
+  vertexShaderSource: shader,
+  fragmentShaderSource: shader,
   renderState: renderState,
   modelMatrix,
   pass: Cesium.Pass.TRANSLUCENT,

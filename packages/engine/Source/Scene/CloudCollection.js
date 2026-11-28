@@ -7,6 +7,7 @@ import {
   EncodedCartesian3,
   Frozen,
   IndexDatatype,
+  Matrix4,
   PixelDatatype,
   PixelFormat,
   WebGLConstants,
@@ -18,26 +19,18 @@ import Buffer from "../Renderer/Buffer.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
 import ComputeCommand from "../Renderer/ComputeCommand.js";
 import CloudType from "./CloudType.js";
-import CloudCollectionFS from "../Shaders/CloudCollectionFS.js";
-import CloudCollectionVS from "../Shaders/CloudCollectionVS.js";
-import CloudNoiseFS from "../Shaders/CloudNoiseFS.js";
-import CloudNoiseVS from "../Shaders/CloudNoiseVS.js";
+import CloudCollectionShader from "../Shaders/WebGPU/CloudCollection.js";
+import CloudNoise from "../Shaders/WebGPU/CloudNoise.js";
+import WeightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
 import CumulusCloud from "./CumulusCloud.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
-import Sampler from "../Renderer/Sampler.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
 import Texture from "../Renderer/Texture.js";
-import TextureMagnificationFilter from "../Renderer/TextureMagnificationFilter.js";
-import TextureMinificationFilter from "../Renderer/TextureMinificationFilter.js";
-import TextureWrap from "../Renderer/TextureWrap.js";
-import VertexArray from "../Renderer/VertexArray.js";
 import VertexArrayFacade from "../Renderer/VertexArrayFacade.js";
 
 let attributeLocations;
-const scratchTextureDimensions = new Cartesian3();
 
 const attributeLocationsBatched = {
   positionHighAndScaleX: 0,
@@ -174,21 +167,6 @@ function CloudCollection(options) {
   this._loading = false;
   this._ready = false;
 
-  const that = this;
-  this._uniforms = {
-    u_noiseTexture: function () {
-      return that._noiseTexture;
-    },
-    u_noiseTextureDimensions: getNoiseTextureDimensions(that),
-    u_noiseDetail: function () {
-      return that.noiseDetail;
-    },
-  };
-
-  this._vaNoise = undefined;
-  this._spNoise = undefined;
-
-  this._spCreated = false;
   this._sp = undefined;
   this._rs = undefined;
 
@@ -213,31 +191,6 @@ function CloudCollection(options) {
    * @default false
    */
   this.debugBillboards = options.debugBillboards ?? false;
-  this._compiledDebugBillboards = false;
-
-  /**
-   * This property is for debugging only; it is not for production use nor is it optimized.
-   * <p>
-   * Draws the clouds as opaque, monochrome ellipsoids for the sake of debugging.
-   * If <code>debugBillboards</code> is also true, then the ellipsoids will draw on top of the billboards.
-   * </p>
-   *
-   * @type {boolean}
-   *
-   * @default false
-   */
-  this.debugEllipsoids = options.debugEllipsoids ?? false;
-  this._compiledDebugEllipsoids = false;
-}
-
-// Wraps useful texture metrics into a single vec3 for less overhead.
-function getNoiseTextureDimensions(collection) {
-  return function () {
-    scratchTextureDimensions.x = collection._textureSliceWidth;
-    scratchTextureDimensions.y = collection._noiseTextureRows;
-    scratchTextureDimensions.z = 1.0 / collection._noiseTextureRows;
-    return scratchTextureDimensions;
-  };
 }
 
 Object.defineProperties(CloudCollection.prototype, {
@@ -446,43 +399,6 @@ CloudCollection.prototype.get = function (index) {
   return this._clouds[index];
 };
 
-const texturePositions = new Float32Array([
-  -1.0, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, 1.0,
-]);
-
-const textureIndices = new Uint16Array([0, 1, 2, 0, 2, 3]);
-
-function createTextureVA(context) {
-  const positionBuffer = Buffer.createVertexBuffer({
-    context: context,
-    typedArray: texturePositions,
-    usage: BufferUsage.STATIC_DRAW,
-  });
-  const indexBuffer = Buffer.createIndexBuffer({
-    context: context,
-    typedArray: textureIndices,
-    usage: BufferUsage.STATIC_DRAW,
-    indexDatatype: IndexDatatype.UNSIGNED_SHORT,
-  });
-
-  const attributes = [
-    {
-      index: 0,
-      vertexBuffer: positionBuffer,
-      componentsPerAttribute: 2,
-      componentDatatype: ComponentDatatype.FLOAT,
-    },
-  ];
-
-  return new VertexArray({
-    context: context,
-    attributes: attributes,
-    indexBuffer: indexBuffer,
-  });
-}
-
-let getIndexBuffer;
-
 function getIndexBufferBatched(context) {
   const sixteenK = 16 * 1024;
 
@@ -532,6 +448,12 @@ function getIndexBufferInstanced(context) {
   indexBuffer.vertexArrayDestroyable = false;
   context.cache.cloudCollection_indexBufferInstanced = indexBuffer;
   return indexBuffer;
+}
+
+function getCloudIndexBuffer(context, instanced) {
+  return instanced
+    ? getIndexBufferInstanced(context)
+    : getIndexBufferBatched(context);
 }
 
 function getVertexBufferInstanced(context) {
@@ -695,16 +617,25 @@ function writeCloud(cloudCollection, frameState, vafWriters, cloud) {
   writeColor(cloudCollection, frameState, vafWriters, cloud);
 }
 
-function createNoiseTexture(cloudCollection, frameState, vsSource, fsSource) {
-  const that = cloudCollection;
+function createNoiseBindings(pipeline, command, context) {
+  const buffer = Buffer.createUniformBuffer({
+    context,
+    typedArray: command.uniformMap.noiseUniforms(),
+  });
+  context.destroyAfterFrame(buffer);
+  return [
+    context.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: { buffer: buffer._getBuffer() } }],
+    }),
+  ];
+}
 
-  const textureSliceWidth = that._textureSliceWidth;
-  const noiseTextureRows = that._noiseTextureRows;
+function createNoiseTexture(collection, frameState) {
+  const width = collection._textureSliceWidth;
+  const rows = collection._noiseTextureRows;
   //>>includeStart('debug', pragmas.debug);
-  if (
-    textureSliceWidth / noiseTextureRows < 1 ||
-    textureSliceWidth % noiseTextureRows !== 0
-  ) {
+  if (width / rows < 1 || width % rows !== 0) {
     throw new DeveloperError(
       "noiseTextureRows must evenly divide textureSliceWidth",
     );
@@ -712,56 +643,49 @@ function createNoiseTexture(cloudCollection, frameState, vsSource, fsSource) {
   //>>includeEnd('debug');
 
   const context = frameState.context;
-  that._vaNoise = createTextureVA(context);
-  that._spNoise = ShaderProgram.fromCache({
-    context: context,
-    vertexShaderSource: vsSource,
-    fragmentShaderSource: fsSource,
-    attributeLocations: {
-      position: 0,
-    },
+  const shaderProgram = ShaderProgram.fromCache({
+    context,
+    vertexShaderSource: CloudNoise,
+    fragmentShaderSource: CloudNoise,
+    vertexShaderEntryPoint: "vertex",
+    fragmentShaderEntryPoint: "fragment",
+    bindingKey: "cloudNoise",
+    getBindGroups: createNoiseBindings,
   });
 
-  const noiseDetail = that.noiseDetail;
-  const noiseOffset = that.noiseOffset;
-
-  that._noiseTexture = new Texture({
-    context: context,
-    width: (textureSliceWidth * textureSliceWidth) / noiseTextureRows,
-    height: textureSliceWidth * noiseTextureRows,
+  collection._noiseTexture = new Texture({
+    context,
+    width: (width * width) / rows,
+    height: width * rows,
     pixelDatatype: PixelDatatype.UNSIGNED_BYTE,
     pixelFormat: PixelFormat.RGBA,
-    sampler: new Sampler({
-      wrapS: TextureWrap.REPEAT,
-      wrapT: TextureWrap.REPEAT,
-      minificationFilter: TextureMinificationFilter.NEAREST,
-      magnificationFilter: TextureMagnificationFilter.NEAREST,
-    }),
   });
 
+  const { x, y, z } = collection.noiseOffset;
+  const values = new Float32Array([
+    width,
+    rows,
+    1.0 / rows,
+    collection.noiseDetail,
+    x,
+    y,
+    z,
+    0,
+  ]);
   const textureCommand = new ComputeCommand({
-    vertexArray: that._vaNoise,
-    shaderProgram: that._spNoise,
-    outputTexture: that._noiseTexture,
-    uniformMap: {
-      u_noiseTextureDimensions: getNoiseTextureDimensions(that),
-      u_noiseDetail: function () {
-        return noiseDetail;
-      },
-      u_noiseOffset: function () {
-        return noiseOffset;
-      },
-    },
+    shaderProgram,
+    outputTexture: collection._noiseTexture,
+    uniformMap: { noiseUniforms: () => values },
     persists: false,
-    owner: cloudCollection,
-    postExecute: function (texture) {
-      that._ready = true;
-      that._loading = false;
+    owner: collection,
+    postExecute: function () {
+      collection._ready = true;
+      collection._loading = false;
     },
   });
 
   frameState.commandList.push(textureCommand);
-  that._loading = true;
+  collection._loading = true;
 }
 
 function createVertexArray(cloudCollection, frameState) {
@@ -784,7 +708,7 @@ function createVertexArray(cloudCollection, frameState) {
     }
 
     // Different cloud collections share the same index buffer.
-    that._vaf.commit(getIndexBuffer(context));
+    that._vaf.commit(getCloudIndexBuffer(context, that._instanced));
   }
 }
 
@@ -836,7 +760,7 @@ function updateClouds(cloudCollection, frameState) {
       }
     }
 
-    that._vaf.commit(getIndexBuffer(context));
+    that._vaf.commit(getCloudIndexBuffer(context, that._instanced));
   } else {
     for (i = 0; i < cloudsToUpdateLength; ++i) {
       c = cloudsToUpdate[i];
@@ -858,57 +782,63 @@ function updateClouds(cloudCollection, frameState) {
   that._cloudsToUpdateIndex = 0;
 }
 
-function createShaderProgram(cloudCollection, frameState, vsSource, fsSource) {
-  const context = frameState.context;
-  const that = cloudCollection;
-  const vs = new ShaderSource({
-    defines: [],
-    sources: [vsSource],
+function createCloudBindings(pipeline, command, context) {
+  const state = context.uniformState;
+  const collection = command.owner;
+  const values = new Float32Array(52);
+  Matrix4.pack(state.projection, values, 0);
+  Matrix4.pack(state.modelViewRelativeToEye, values, 16);
+  Cartesian3.pack(state.encodedCameraPositionMCHigh, values, 32);
+  Cartesian3.pack(state.encodedCameraPositionMCLow, values, 36);
+  values[40] = collection._textureSliceWidth;
+  values[41] = collection._noiseTextureRows;
+  values[43] = collection.noiseDetail;
+  values[44] = state.currentFrustum.x;
+  values[45] = state.oneOverLog2FarDepthFromNearPlusOne;
+  values[46] = state.frameState.useLogDepth ? 1.0 : 0.0;
+  values[47] = state.farDepthFromNearPlusOne;
+  values[48] = collection.debugBillboards ? 1.0 : 0.0;
+  values[49] = collection.debugEllipsoids ? 1.0 : 0.0;
+
+  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
+  context.destroyAfterFrame(buffer);
+  const noise = collection._noiseTexture ?? context.defaultTexture;
+  return [
+    context.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: buffer._getBuffer() } },
+        { binding: 1, resource: noise.view },
+      ],
+    }),
+  ];
+}
+
+const cloudShader = `${CloudCollectionShader}\n${WeightedTranslucency}`;
+
+function createShaderProgram(collection, context) {
+  collection._sp = ShaderProgram.replaceCache({
+    context,
+    shaderProgram: collection._sp,
+    vertexShaderSource: cloudShader,
+    fragmentShaderSource: cloudShader,
+    vertexShaderEntryPoint: collection._instanced ? "instanced" : "batched",
+    fragmentShaderEntryPoint: "fragment",
+    oitFragmentEntryPoint: "oit",
+    bindingKey: "cloudCollection",
+    getBindGroups: createCloudBindings,
   });
 
-  if (that._instanced) {
-    vs.defines.push("INSTANCED");
-  }
-
-  const fs = new ShaderSource({
-    defines: [],
-    sources: [fsSource],
-  });
-
-  if (that.debugBillboards) {
-    fs.defines.push("DEBUG_BILLBOARDS");
-  }
-
-  if (that.debugEllipsoids) {
-    fs.defines.push("DEBUG_ELLIPSOIDS");
-  }
-
-  that._sp = ShaderProgram.replaceCache({
-    context: context,
-    shaderProgram: that._sp,
-    vertexShaderSource: vs,
-    fragmentShaderSource: fs,
-    attributeLocations: attributeLocations,
-  });
-
-  that._rs = RenderState.fromCache({
-    depthTest: {
-      enabled: true,
-      func: WebGLConstants.LESS,
-    },
+  collection._rs = RenderState.fromCache({
+    depthTest: { enabled: true, func: WebGLConstants.LESS },
     depthMask: false,
     blending: BlendingState.ALPHA_BLEND,
   });
-
-  that._spCreated = true;
-  that._compiledDebugBillboards = that.debugBillboards;
-  that._compiledDebugEllipsoids = that.debugEllipsoids;
 }
 
 function createDrawCommands(cloudCollection, frameState) {
   const that = cloudCollection;
   const pass = frameState.passes;
-  const uniforms = that._uniforms;
   const commandList = frameState.commandList;
   if (pass.render) {
     const colorList = that._colorCommands;
@@ -923,7 +853,6 @@ function createDrawCommands(cloudCollection, frameState) {
       }
       command.pass = Pass.TRANSLUCENT;
       command.owner = cloudCollection;
-      command.uniformMap = uniforms;
       command.count = va[i].indicesCount;
       command.vertexArray = va[i].va;
       command.shaderProgram = that._sp;
@@ -951,16 +880,13 @@ CloudCollection.prototype.update = function (frameState) {
   this._ready = debugging ? true : defined(this._noiseTexture);
 
   if (!this._ready && !this._loading && !debugging) {
-    createNoiseTexture(this, frameState, CloudNoiseVS, CloudNoiseFS);
+    createNoiseTexture(this, frameState);
   }
 
   this._instanced = frameState.context.instancedArrays;
   attributeLocations = this._instanced
     ? attributeLocationsInstanced
     : attributeLocationsBatched;
-  getIndexBuffer = this._instanced
-    ? getIndexBufferInstanced
-    : getIndexBufferBatched;
 
   const clouds = this._clouds;
   const cloudsLength = clouds.length;
@@ -984,17 +910,13 @@ CloudCollection.prototype.update = function (frameState) {
   if (
     !defined(this._vaf) ||
     !defined(this._vaf.va) ||
-    !this._ready & !debugging
+    (!this._ready && !debugging)
   ) {
     return;
   }
 
-  if (
-    !this._spCreated ||
-    this.debugBillboards !== this._compiledDebugBillboards ||
-    this.debugEllipsoids !== this._compiledDebugEllipsoids
-  ) {
-    createShaderProgram(this, frameState, CloudCollectionVS, CloudCollectionFS);
+  if (!defined(this._sp)) {
+    createShaderProgram(this, frameState.context);
   }
 
   createDrawCommands(this, frameState);

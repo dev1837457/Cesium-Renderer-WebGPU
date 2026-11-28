@@ -15,10 +15,9 @@ import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import VertexArray from "../Renderer/VertexArray.js";
-import ShadowVolumeFS from "../Shaders/ShadowVolumeFS.js";
-import VectorTileVS from "../Shaders/VectorTileVS.js";
+import vectorTileClassification from "../Shaders/WebGPU/VectorTileClassification.js";
+import vectorTileFeature from "../Shaders/WebGPU/VectorTileFeature.js";
 import BlendingState from "./BlendingState.js";
 import Cesium3DTileFeature from "./Cesium3DTileFeature.js";
 import ClassificationType from "./ClassificationType.js";
@@ -58,12 +57,12 @@ function Vector3DTilePrimitive(options) {
   this._batchTable = options.batchTable;
   this._batchIds = options.batchIds;
 
-  // These arrays are released after VAO creation.
+  // These arrays are released after vertex buffer creation.
   this._positions = options.positions;
   this._vertexBatchIds = options.vertexBatchIds;
 
   // These arrays are kept for re-batching indices based on colors.
-  // If WebGL 2 is supported, indices will be released and re-batching uses buffer-to-buffer copies.
+  // Aligned 32-bit index ranges can also be regrouped with GPU copies.
   this._indices = options.indices;
   this._indexCounts = options.indexCounts;
   this._indexOffsets = options.indexOffsets;
@@ -80,7 +79,7 @@ function Vector3DTilePrimitive(options) {
   this._spPick = undefined;
   this._uniformMap = undefined;
 
-  // Only used with WebGL 2 to ping-pong ibos after copy.
+  // Alternate index buffer for regrouping aligned 32-bit indices.
   this._vaSwap = undefined;
 
   this._rsStencilDepthPass = undefined;
@@ -133,13 +132,8 @@ function Vector3DTilePrimitive(options) {
     options.classificationType ?? ClassificationType.BOTH;
 
   // Hidden options
-  this._vertexShaderSource = options._vertexShaderSource;
-  this._fragmentShaderSource = options._fragmentShaderSource;
-  this._attributeLocations = options._attributeLocations;
   this._uniformMap = options._uniformMap;
-  this._pickId = options._pickId;
   this._modelMatrix = options._modelMatrix;
-  this._boundingSphere = options._boundingSphere;
 
   this._batchIdLookUp = {};
 
@@ -180,11 +174,6 @@ Object.defineProperties(Vector3DTilePrimitive.prototype, {
   },
 });
 
-const defaultAttributeLocations = {
-  position: 0,
-  a_batchId: 1,
-};
-
 function createVertexArray(primitive, context) {
   if (defined(primitive._va)) {
     return;
@@ -197,7 +186,7 @@ function createVertexArray(primitive, context) {
   });
   const idBuffer = Buffer.createVertexBuffer({
     context: context,
-    typedArray: primitive._vertexBatchIds,
+    typedArray: Uint32Array.from(primitive._vertexBatchIds),
     usage: BufferUsage.STATIC_DRAW,
   });
   const indexBuffer = Buffer.createIndexBuffer({
@@ -220,9 +209,7 @@ function createVertexArray(primitive, context) {
     {
       index: 1,
       vertexBuffer: idBuffer,
-      componentDatatype: ComponentDatatype.fromTypedArray(
-        primitive._vertexBatchIds,
-      ),
+      componentDatatype: ComponentDatatype.UNSIGNED_INT,
       componentsPerAttribute: 1,
     },
   ];
@@ -233,7 +220,7 @@ function createVertexArray(primitive, context) {
     indexBuffer: indexBuffer,
   });
 
-  if (context.webgl2) {
+  if (indexBuffer.indexFormat === "uint32") {
     primitive._vaSwap = new VertexArray({
       context: context,
       attributes: vertexAttributes,
@@ -251,111 +238,59 @@ function createVertexArray(primitive, context) {
   primitive._vertexBatchIds = undefined;
 }
 
+const source = `${vectorTileFeature}\n${vectorTileClassification}`;
+const vectorUniforms = new Float32Array(28);
+
+function bindVectorClassification(pipeline, command, context) {
+  const values = vectorUniforms;
+  const uniforms = command.uniformMap;
+  const state = context.uniformState;
+  Matrix4.pack(uniforms.u_modifiedModelViewProjection(), values, 0);
+  values[16] = state.currentFrustum.x;
+  values[18] = state.oneOverLog2FarDepthFromNearPlusOne;
+  values[19] = state.frameState.useLogDepth ? 1.0 : 0.0;
+  Color.pack(uniforms.u_highlightColor(), values, 20);
+  values[24] = command.owner._batchTable.featuresLength;
+  values[25] = state.frameState.highDynamicRange ? state.gamma : 1.0;
+  const buffer = Buffer.createUniformBuffer({ context, typedArray: values });
+  context.destroyAfterFrame(buffer);
+  const entries = [{ binding: 0, resource: { buffer: buffer._getBuffer() } }];
+  const entryPoint = command.shaderProgram.fragmentShaderEntryPoint;
+  if (entryPoint !== "stencil") {
+    const style = uniforms.tile_batchTexture?.() ?? context.defaultTexture;
+    entries.push({ binding: 1, resource: style.view });
+  }
+  if (entryPoint === "pick") {
+    const pick = uniforms.tile_pickTexture?.() ?? context.defaultTexture;
+    entries.push({ binding: 2, resource: pick.view });
+  }
+  return [
+    context.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries,
+    }),
+  ];
+}
+
 function createShaders(primitive, context) {
   if (defined(primitive._sp)) {
     return;
   }
-
-  const batchTable = primitive._batchTable;
-  const attributeLocations =
-    primitive._attributeLocations ?? defaultAttributeLocations;
-
-  let pickId = primitive._pickId;
-  const vertexShaderSource = primitive._vertexShaderSource;
-  let fragmentShaderSource = primitive._fragmentShaderSource;
-  if (defined(vertexShaderSource)) {
-    primitive._sp = ShaderProgram.fromCache({
-      context: context,
-      vertexShaderSource: vertexShaderSource,
-      fragmentShaderSource: fragmentShaderSource,
-      attributeLocations: attributeLocations,
-    });
-    primitive._spStencil = primitive._sp;
-
-    fragmentShaderSource = ShaderSource.replaceMain(
-      fragmentShaderSource,
-      "czm_non_pick_main",
-    );
-    fragmentShaderSource =
-      `${fragmentShaderSource}void main() \n` +
-      `{ \n` +
-      `    czm_non_pick_main(); \n` +
-      `    out_FragColor = ${pickId}; \n` +
-      `} \n`;
-    primitive._spPick = ShaderProgram.fromCache({
-      context: context,
-      vertexShaderSource: vertexShaderSource,
-      fragmentShaderSource: fragmentShaderSource,
-      attributeLocations: attributeLocations,
-    });
-    return;
-  }
-
-  const vsSource = batchTable.getVertexShaderCallback(
-    false,
-    "a_batchId",
-    undefined,
-  )(VectorTileVS);
-  let fsSource = batchTable.getFragmentShaderCallback(
-    false,
-    undefined,
-    true,
-  )(ShadowVolumeFS);
-
-  pickId = batchTable.getPickId();
-
-  let vs = new ShaderSource({
-    sources: [vsSource],
+  const program = ShaderProgram.fromCache({
+    context,
+    vertexShaderSource: source,
+    fragmentShaderSource: source,
+    vertexShaderEntryPoint: "vertex",
+    fragmentShaderEntryPoint: "color",
+    pickFragmentEntryPoint: "pick",
+    getBindGroups: bindVectorClassification,
+    bindingKey: "vector-tile-classification",
   });
-  let fs = new ShaderSource({
-    defines: ["VECTOR_TILE"],
-    sources: [fsSource],
+  primitive._sp = program;
+  primitive._spStencil = program.getDerivedProgram("stencil", {
+    fragmentShaderEntryPoint: "stencil",
   });
-
-  primitive._sp = ShaderProgram.fromCache({
-    context: context,
-    vertexShaderSource: vs,
-    fragmentShaderSource: fs,
-    attributeLocations: attributeLocations,
-  });
-
-  vs = new ShaderSource({
-    sources: [VectorTileVS],
-  });
-  fs = new ShaderSource({
-    defines: ["VECTOR_TILE"],
-    sources: [ShadowVolumeFS],
-  });
-
-  primitive._spStencil = ShaderProgram.fromCache({
-    context: context,
-    vertexShaderSource: vs,
-    fragmentShaderSource: fs,
-    attributeLocations: attributeLocations,
-  });
-
-  fsSource = ShaderSource.replaceMain(fsSource, "czm_non_pick_main");
-  fsSource =
-    `${fsSource}\n` +
-    `void main() \n` +
-    `{ \n` +
-    `    czm_non_pick_main(); \n` +
-    `    out_FragColor = ${pickId}; \n` +
-    `} \n`;
-
-  const pickVS = new ShaderSource({
-    sources: [vsSource],
-  });
-  const pickFS = new ShaderSource({
-    defines: ["VECTOR_TILE"],
-    sources: [fsSource],
-  });
-  primitive._spPick = ShaderProgram.fromCache({
-    context: context,
-    vertexShaderSource: pickVS,
-    fragmentShaderSource: pickFS,
-    attributeLocations: attributeLocations,
-  });
+  primitive._spPick = program.getPickProgram();
 }
 
 function getStencilDepthRenderState(mask3DTiles) {
@@ -496,8 +431,8 @@ function createUniformMap(primitive, context) {
     },
   };
 
-  primitive._uniformMap =
-    primitive._batchTable.getUniformMapCallback()(uniformMap);
+  const combineUniforms = primitive._batchTable.getUniformMapCallback();
+  primitive._uniformMap = combineUniforms?.(uniformMap) ?? uniformMap;
 }
 
 function copyIndicesCPU(
@@ -696,9 +631,7 @@ function compareColors(a, b) {
   return b.color.toRgba() - a.color.toRgba();
 }
 
-// PERFORMANCE_IDEA: For WebGL 2, we can use copyBufferSubData for buffer-to-buffer copies.
-// PERFORMANCE_IDEA: Not supported, but we could use glMultiDrawElements here.
-function rebatchCommands(primitive, context) {
+function rebatchCommands(primitive) {
   if (!primitive._batchDirty) {
     return false;
   }
@@ -736,7 +669,7 @@ function rebatchCommands(primitive, context) {
 
   batchedIndices.sort(compareColors);
 
-  if (context.webgl2) {
+  if (defined(primitive._vaSwap)) {
     rebatchGPU(primitive, batchedIndices);
   } else {
     rebatchCPU(primitive, batchedIndices);
@@ -749,8 +682,8 @@ function rebatchCommands(primitive, context) {
   return true;
 }
 
-function createColorCommands(primitive, context) {
-  const needsRebatch = rebatchCommands(primitive, context);
+function createColorCommands(primitive) {
+  const needsRebatch = rebatchCommands(primitive);
 
   const commands = primitive._commands;
   const batchedIndices = primitive._batchedIndices;
@@ -1229,7 +1162,7 @@ Vector3DTilePrimitive.prototype.update = function (frameState) {
 
   const passes = frameState.passes;
   if (passes.render) {
-    createColorCommands(this, context);
+    createColorCommands(this);
     createColorCommandsIgnoreShow(this, frameState);
     updateWireframe(this);
 
@@ -1273,7 +1206,6 @@ Vector3DTilePrimitive.prototype.isDestroyed = function () {
 Vector3DTilePrimitive.prototype.destroy = function () {
   this._va = this._va && this._va.destroy();
   this._sp = this._sp && this._sp.destroy();
-  this._spPick = this._spPick && this._spPick.destroy();
   this._vaSwap = this._vaSwap && this._vaSwap.destroy();
   return destroyObject(this);
 };

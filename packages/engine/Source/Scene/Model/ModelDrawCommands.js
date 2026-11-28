@@ -2,6 +2,7 @@ import {
   BoundingSphere,
   DeveloperError,
   Matrix4,
+  PrimitiveType,
   clone,
   defined,
 } from "@cesium/core";
@@ -12,9 +13,10 @@ import ShadowMode from "../ShadowMode.js";
 import ClassificationModelDrawCommand from "./ClassificationModelDrawCommand.js";
 import ModelDrawCommand from "./ModelDrawCommand.js";
 import VertexArray from "../../Renderer/VertexArray.js";
-import ModelVS from "../../Shaders/Model/ModelVS.js";
-import ModelFS from "../../Shaders/Model/ModelFS.js";
+import createModelEdgeShaderProgram from "./ModelEdgeShaderProgram.js";
+import createModelShaderProgram from "./ModelShaderProgram.js";
 import ModelUtility from "./ModelUtility.js";
+import VertexAttributeSemantic from "../VertexAttributeSemantic.js";
 
 /**
  * Internal functions to build draw commands for models.
@@ -41,10 +43,8 @@ ModelDrawCommands.buildModelDrawCommand = function (
   primitiveRenderResources,
   frameState,
 ) {
-  const shaderBuilder = primitiveRenderResources.shaderBuilder;
   const shaderProgram = createShaderProgram(
     primitiveRenderResources,
-    shaderBuilder,
     frameState,
   );
 
@@ -72,16 +72,29 @@ ModelDrawCommands.buildModelDrawCommand = function (
 /**
  * @private
  */
-function createShaderProgram(
-  primitiveRenderResources,
-  shaderBuilder,
-  frameState,
-) {
-  shaderBuilder.addVertexLines(ModelVS);
-  shaderBuilder.addFragmentLines(ModelFS);
-
+function createShaderProgram(primitiveRenderResources, frameState) {
   const model = primitiveRenderResources.model;
-  const shaderProgram = shaderBuilder.buildShaderProgram(frameState.context);
+  const shaderProgram = createModelShaderProgram(
+    primitiveRenderResources,
+    frameState,
+  );
+  const edgeGeometry = primitiveRenderResources.edgeGeometry;
+  if (defined(edgeGeometry)) {
+    edgeGeometry.shaderProgram = createModelEdgeShaderProgram(
+      primitiveRenderResources,
+      frameState.context,
+      "edge",
+    );
+    edgeGeometry.mrtShaderProgram = createModelEdgeShaderProgram(
+      primitiveRenderResources,
+      frameState.context,
+      "edgeMrt",
+    );
+    model._pipelineResources.push(
+      edgeGeometry.shaderProgram,
+      edgeGeometry.mrtShaderProgram,
+    );
+  }
   model._pipelineResources.push(shaderProgram);
   return shaderProgram;
 }
@@ -105,11 +118,29 @@ function buildDrawCommandForModel(
   frameState,
 ) {
   const indexBuffer = getIndexBuffer(primitiveRenderResources);
+  const pointCloudQuads = shaderProgram.pointCloudQuads;
 
+  const position = ModelUtility.getAttributeBySemantic(
+    primitiveRenderResources.runtimePrimitive.primitive,
+    VertexAttributeSemantic.POSITION,
+  );
   const vertexArray = new VertexArray({
     context: frameState.context,
     indexBuffer: indexBuffer,
-    attributes: primitiveRenderResources.attributes,
+    compactStaticAttributes: true,
+    numberOfVertices: position?.count,
+    instanceCount: pointCloudQuads
+      ? position?.count
+      : primitiveRenderResources.instanceCount,
+    attributes: primitiveRenderResources.attributes
+      .filter((attribute) =>
+        shaderProgram.vertexAttributeLocations.has(attribute.index),
+      )
+      .map((attribute) => ({
+        ...attribute,
+        index: shaderProgram.vertexAttributeLocations.get(attribute.index),
+        instanceDivisor: pointCloudQuads ? 1 : attribute.instanceDivisor,
+      })),
   });
 
   const model = primitiveRenderResources.model;
@@ -184,13 +215,17 @@ function buildDrawCommandForModel(
     shaderProgram: shaderProgram,
     cull: model.cull,
     pass: pass,
-    count: primitiveRenderResources.count,
+    count: pointCloudQuads ? 6 : primitiveRenderResources.count,
     owner: model,
     pickId: pickId,
     snapId: snapId,
     pickMetadataAllowed: true,
-    instanceCount: primitiveRenderResources.instanceCount,
-    primitiveType: primitiveRenderResources.primitiveType,
+    instanceCount: pointCloudQuads
+      ? primitiveRenderResources.count
+      : primitiveRenderResources.instanceCount,
+    primitiveType: pointCloudQuads
+      ? PrimitiveType.TRIANGLES
+      : primitiveRenderResources.primitiveType,
     debugShowBoundingVolume: model.debugShowBoundingVolume,
     castShadows: castShadows,
     receiveShadows: receiveShadows,

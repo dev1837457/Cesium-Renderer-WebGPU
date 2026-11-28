@@ -231,17 +231,17 @@ function describeHitFrustum(hitPosition) {
   return `none?! (depth ${eyeDepth.toFixed(1)} m)`;
 }
 
-function doSnap(screenPos, logToConsole) {
+async function doSnap(screenPos, logToConsole) {
   // Hide overlay primitives so they don't interfere with picking.
   markers.show = false;
   measurements.show = false;
-  const hit = scene.snap(screenPos, { width: 25 });
+  const hit = await scene.snap(screenPos, { width: 25 });
   // Read frustum state of the snap render before the next color frame.
   const snapFrustums = scene.numberOfFrustums;
   const hitFrustum = Cesium.defined(hit)
     ? describeHitFrustum(hit.position)
     : undefined;
-  const pickPos = scene.pickPosition(screenPos);
+  const pickPos = await scene.pickPosition(screenPos);
   markers.show = true;
   measurements.show = true;
 
@@ -302,8 +302,8 @@ function doSnap(screenPos, logToConsole) {
   return position;
 }
 
-viewer.screenSpaceEventHandler.setInputAction(function (movement) {
-  const position = doSnap(movement.endPosition, false);
+viewer.screenSpaceEventHandler.setInputAction(async function (movement) {
+  const position = await doSnap(movement.endPosition, false);
   if (
     measurementState === MeasurementState.STARTED &&
     Cesium.defined(position)
@@ -315,8 +315,8 @@ viewer.screenSpaceEventHandler.setInputAction(function (movement) {
 }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
 
 // Click: console diagnostic + measurement (A -> B -> reset).
-viewer.screenSpaceEventHandler.setInputAction(function (movement) {
-  const position = doSnap(movement.position, true);
+viewer.screenSpaceEventHandler.setInputAction(async function (movement) {
+  const position = await doSnap(movement.position, true);
   if (!Cesium.defined(position)) {
     return;
   }

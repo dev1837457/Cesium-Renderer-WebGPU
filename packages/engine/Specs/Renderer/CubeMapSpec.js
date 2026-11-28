@@ -4,7 +4,6 @@ import {
   ComponentDatatype,
   PixelDatatype,
   PixelFormat,
-  defined,
 } from "@cesium/core";
 import {
   BufferUsage,
@@ -18,66 +17,109 @@ import {
   TextureMinificationFilter,
   TextureWrap,
 } from "../../index.js";
-import createContext from "../../../../Specs/createContext.js";
+import { createWebGPUContext } from "../../../../Specs/createContext.js";
+import {
+  expectWebGPUPixels,
+  readWebGPUPixels,
+} from "../../../../Specs/webgpu.js";
 
 describe(
   "Renderer/CubeMap",
   function () {
-    let webgl2Context;
+    let context;
     let cubeMap;
 
-    function expectCubeMapFaces(options) {
-      const {
-        cubeMap,
-        expectedColors,
-        level,
-        context = webgl2Context,
-      } = options;
-
-      let fragmentShader;
-      if (defined(level)) {
-        fragmentShader =
-          `uniform samplerCube u_texture;` +
-          `uniform mediump vec3 u_direction;` +
-          `void main() { out_FragColor = czm_textureCube(u_texture, normalize(u_direction), ${level}); }`;
-      } else {
-        fragmentShader =
-          `uniform samplerCube u_texture;` +
-          `uniform mediump vec3 u_direction;` +
-          `void main() { out_FragColor = czm_textureCube(u_texture, normalize(u_direction)); }`;
-      }
-
-      let faceDirections = options.faceDirections;
-      if (!defined(faceDirections)) {
-        faceDirections = [
-          new Cartesian3(1.0, 0.0, 0.0), // +X
-          new Cartesian3(-1.0, 0.0, 0.0), // -X
-          new Cartesian3(0.0, 1.0, 0.0), // +Y
-          new Cartesian3(0.0, -1.0, 0.0), // -Y
-          new Cartesian3(0.0, 0.0, 1.0), // +Z
-          new Cartesian3(0.0, 0.0, -1.0), // -Z
-        ];
-      }
-
-      const uniformMap = {
-        direction: undefined,
-
-        u_texture: function () {
-          return cubeMap;
+    async function expectCubeMapColor(
+      cubeMap,
+      expected,
+      direction = Cartesian3.UNIT_X,
+      level = 0.0,
+      epsilon = 0,
+      texture,
+    ) {
+      const { device } = context;
+      const unfilterable =
+        cubeMap.pixelDatatype === PixelDatatype.FLOAT &&
+        !context.textureFloatLinear;
+      const layout = unfilterable
+        ? device.createBindGroupLayout({
+            entries: [
+              {
+                binding: 0,
+                visibility: GPUShaderStage.FRAGMENT,
+                texture: {
+                  sampleType: "unfilterable-float",
+                  viewDimension: "cube",
+                },
+              },
+              {
+                binding: 1,
+                visibility: GPUShaderStage.FRAGMENT,
+                sampler: { type: "non-filtering" },
+              },
+            ],
+          })
+        : undefined;
+      const extraTexture =
+        texture === undefined
+          ? ""
+          : `@group(0) @binding(2) var image: texture_2d<f32>;`;
+      const extraColor =
+        texture === undefined ? "" : " + textureLoad(image, vec2i(0), 0)";
+      const command = context.createViewportQuadCommand(
+        `
+          @group(0) @binding(0) var cube: texture_cube<f32>;
+          @group(0) @binding(1) var cubeSampler: sampler;
+          ${extraTexture}
+          @fragment fn main() -> @location(0) vec4f {
+            let direction = normalize(vec3f(${direction.x}, ${direction.y}, ${direction.z}));
+            return textureSampleLevel(cube, cubeSampler, direction, ${level})${extraColor};
+          }
+        `,
+        {
+          uniformMap: { cube: () => cubeMap, image: () => texture },
+          textureBindings: [
+            { texture: "cube", sampler: true },
+            ...(texture === undefined ? [] : ["image"]),
+          ],
+          bindGroupLayouts: layout === undefined ? undefined : [layout],
+          bindingKey: unfilterable ? "unfilterableCubeMap" : undefined,
         },
-        u_direction: function () {
-          return this.direction;
-        },
-      };
+      );
+      try {
+        const pixels = await readWebGPUPixels(context, () =>
+          command.execute(context),
+        );
+        expectWebGPUPixels(pixels, expected, epsilon);
+      } finally {
+        command.shaderProgram.destroy();
+      }
+    }
 
-      for (let i = 0; i < 6; ++i) {
-        uniformMap.direction = faceDirections[i];
-        expect({
-          context: context,
-          fragmentShader: fragmentShader,
-          uniformMap: uniformMap,
-          epsilon: options.epsilon,
-        }).contextToRender(expectedColors[i]);
+    async function expectCubeMapFaces({
+      cubeMap,
+      expectedColors,
+      faceDirections,
+      level,
+      epsilon,
+    }) {
+      const directions = faceDirections ?? [
+        Cartesian3.UNIT_X,
+        new Cartesian3(-1.0, 0.0, 0.0),
+        Cartesian3.UNIT_Y,
+        new Cartesian3(0.0, -1.0, 0.0),
+        Cartesian3.UNIT_Z,
+        new Cartesian3(0.0, 0.0, -1.0),
+      ];
+
+      for (let i = 0; i < 6; i++) {
+        await expectCubeMapColor(
+          cubeMap,
+          expectedColors[i],
+          directions[i],
+          level,
+          epsilon,
+        );
       }
     }
 
@@ -91,9 +133,9 @@ describe(
 
     let supportsImageBitmapOptions;
 
-    beforeAll(function () {
-      webgl2Context = createContext();
-      supportsImageBitmapOptions = Resource.supportsImageBitmapOptions();
+    beforeAll(async function () {
+      context = await createWebGPUContext();
+      supportsImageBitmapOptions = await Resource.supportsImageBitmapOptions();
 
       const promises = [];
       promises.push(
@@ -144,7 +186,7 @@ describe(
     });
 
     afterAll(function () {
-      webgl2Context.destroyForSpecs();
+      context.destroyForSpecs();
     });
 
     afterEach(function () {
@@ -153,7 +195,7 @@ describe(
 
     it("gets the pixel format", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 16,
         height: 16,
       });
@@ -169,7 +211,7 @@ describe(
 
     it("gets the pixel datatype", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 16,
         height: 16,
       });
@@ -197,7 +239,7 @@ describe(
 
     it("sets a sampler", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 16,
         height: 16,
       });
@@ -219,7 +261,7 @@ describe(
 
     it("gets width and height", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 16,
         height: 16,
       });
@@ -230,7 +272,7 @@ describe(
 
     it("gets size in bytes", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 16,
         height: 16,
       });
@@ -240,7 +282,7 @@ describe(
 
     it("gets flip Y", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 16,
         height: 16,
         flipY: true,
@@ -259,9 +301,9 @@ describe(
       expect(count).toBe(6);
     });
 
-    it("draws with a cube map", function () {
+    it("draws with a cube map", async function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         source: {
           positiveX: blueImage,
           negativeX: greenImage,
@@ -272,7 +314,7 @@ describe(
         },
       });
 
-      expectCubeMapFaces({
+      await expectCubeMapFaces({
         cubeMap: cubeMap,
         expectedColors: [
           [0, 0, 255, 255], // +X is blue
@@ -285,9 +327,9 @@ describe(
       });
     });
 
-    it("draws with a cube map with premultiplied alpha", function () {
+    it("draws with a cube map with premultiplied alpha", async function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         source: {
           positiveX: blueAlphaImage,
           negativeX: blueAlphaImage,
@@ -300,7 +342,7 @@ describe(
       });
       expect(cubeMap.preMultiplyAlpha).toEqual(true);
 
-      expectCubeMapFaces({
+      await expectCubeMapFaces({
         cubeMap: cubeMap,
         epsilon: 1,
         expectedColors: [
@@ -314,25 +356,34 @@ describe(
       });
     });
 
-    it("draws with a cube map while ignoring color profiles", function () {
+    it("draws with a cube map while ignoring color profiles", async function () {
       if (!supportsImageBitmapOptions) {
         return;
       }
 
+      const [rawGamma, rawProfile] = await Promise.all(
+        ["Gamma", "CustomColorProfile"].map((asset) =>
+          Resource.fetchImage({
+            url: `./Data/Images/${asset}.png`,
+            preferImageBitmap: true,
+            skipColorSpaceConversion: true,
+          }),
+        ),
+      );
+
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         source: {
-          positiveX: gammaImage,
-          negativeX: customColorProfileImage,
-          positiveY: gammaImage,
-          negativeY: customColorProfileImage,
-          positiveZ: gammaImage,
-          negativeZ: customColorProfileImage,
+          positiveX: rawGamma,
+          negativeX: rawProfile,
+          positiveY: rawGamma,
+          negativeY: rawProfile,
+          positiveZ: rawGamma,
+          negativeZ: rawProfile,
         },
-        skipColorSpaceConversion: true,
       });
 
-      expectCubeMapFaces({
+      await expectCubeMapFaces({
         cubeMap: cubeMap,
         epsilon: 1,
         expectedColors: [
@@ -346,13 +397,13 @@ describe(
       });
     });
 
-    it("draws with a cube map while allowing color profiles", function () {
+    it("draws with a cube map while allowing color profiles", async function () {
       if (!supportsImageBitmapOptions) {
         return;
       }
 
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         source: {
           positiveX: gammaImage,
           negativeX: customColorProfileImage,
@@ -361,10 +412,9 @@ describe(
           positiveZ: gammaImage,
           negativeZ: customColorProfileImage,
         },
-        skipColorSpaceConversion: false,
       });
 
-      expectCubeMapFaces({
+      await expectCubeMapFaces({
         cubeMap: cubeMap,
         epsilon: 1,
         expectedColors: [
@@ -378,9 +428,9 @@ describe(
       });
     });
 
-    it("draws the context default cube map", function () {
-      expectCubeMapFaces({
-        cubeMap: webgl2Context.defaultCubeMap,
+    it("draws the context default cube map", async function () {
+      await expectCubeMapFaces({
+        cubeMap: context.defaultCubeMap,
         expectedColors: [
           [255, 255, 255, 255], // +X
           [255, 255, 255, 255], // -X
@@ -392,9 +442,9 @@ describe(
       });
     });
 
-    it("creates a cube map with typed arrays", function () {
+    it("creates a cube map with typed arrays", async function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         source: {
           positiveX: {
             width: 1,
@@ -429,7 +479,7 @@ describe(
         },
       });
 
-      expectCubeMapFaces({
+      await expectCubeMapFaces({
         cubeMap: cubeMap,
         expectedColors: [
           [0, 255, 255, 255], // +X
@@ -442,7 +492,7 @@ describe(
       });
     });
 
-    it("loadMipmaps loads all mip levels correctly", function () {
+    it("loadMipmaps loads all mip levels correctly", async function () {
       const red = [255, 0, 0, 255];
       const green = [0, 255, 0, 255];
       const blue = [0, 0, 255, 255];
@@ -462,7 +512,7 @@ describe(
       );
 
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         source: level0,
         sampler: new Sampler({
           minificationFilter: TextureMinificationFilter.NEAREST_MIPMAP_LINEAR,
@@ -482,80 +532,20 @@ describe(
 
       cubeMap.loadMipmaps([level1]);
 
-      expectCubeMapFaces({
+      await expectCubeMapFaces({
         cubeMap: cubeMap,
         expectedColors: level0colors,
         level: "0.0",
       });
-      expectCubeMapFaces({
+      await expectCubeMapFaces({
         cubeMap: cubeMap,
         expectedColors: level1colors,
         level: "1.0",
       });
     });
 
-    it("loadMipmaps works in WebGL 1", function () {
-      const webgl1Context = createContext({
-        requestWebgl1: true,
-      });
-
-      const red = [255, 0, 0, 255];
-      const green = [0, 255, 0, 255];
-      const blue = [0, 0, 255, 255];
-      const yellow = [255, 255, 0, 255];
-      const magenta = [255, 0, 255, 255];
-      const cyan = [0, 255, 255, 255];
-
-      const level0colors = [red, green, blue, yellow, magenta, cyan];
-      const level0 = Object.values(CubeMap.FaceName).reduce(
-        (level, faceName, index) => {
-          const color = level0colors[index];
-          const colorData = new Uint8Array([color, color, color, color].flat());
-          level[faceName] = { width: 2, height: 2, arrayBufferView: colorData };
-          return level;
-        },
-        {},
-      );
-
-      cubeMap = new CubeMap({
-        context: webgl1Context,
-        source: level0,
-        sampler: new Sampler({
-          minificationFilter: TextureMinificationFilter.NEAREST_MIPMAP_LINEAR,
-        }),
-      });
-
-      const level1colors = [yellow, magenta, cyan, red, green, blue];
-      const level1 = Object.values(CubeMap.FaceName).reduce(
-        (level, faceName, index) => {
-          const color = level1colors[index];
-          const colorData = new Uint8Array(color);
-          level[faceName] = { width: 1, height: 1, arrayBufferView: colorData };
-          return level;
-        },
-        {},
-      );
-
-      cubeMap.loadMipmaps([level1]);
-
-      expectCubeMapFaces({
-        cubeMap: cubeMap,
-        expectedColors: level0colors,
-        level: "0.0",
-        context: webgl1Context,
-      });
-      expectCubeMapFaces({
-        cubeMap: cubeMap,
-        expectedColors: level1colors,
-        level: "1.0",
-        context: webgl1Context,
-      });
-
-      webgl1Context.destroyForSpecs();
-    });
-
-    it("creates a cube map with floating-point textures", function () {
-      if (!webgl2Context.floatingPointTexture) {
+    it("creates a cube map with floating-point textures", async function () {
+      if (!context.floatingPointTexture) {
         return;
       }
 
@@ -567,7 +557,7 @@ describe(
       const negativeZColor = new Color(1.0, 1.0, 0.0, 1.0);
 
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         source: {
           positiveX: {
             width: 1,
@@ -633,7 +623,7 @@ describe(
         pixelDatatype: PixelDatatype.FLOAT,
       });
 
-      expectCubeMapFaces({
+      await expectCubeMapFaces({
         cubeMap: cubeMap,
         expectedColors: [
           [0, 255, 255, 255], // +X
@@ -646,8 +636,8 @@ describe(
       });
     });
 
-    it("creates a cube map with floating-point textures and linear filtering", function () {
-      if (!webgl2Context.floatingPointTexture) {
+    it("creates a cube map with floating-point textures and linear filtering", async function () {
+      if (!context.floatingPointTexture) {
         return;
       }
 
@@ -659,7 +649,7 @@ describe(
       const negativeZColor = new Color(1.0, 1.0, 0.0, 1.0);
 
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         source: {
           positiveX: {
             width: 1,
@@ -731,38 +721,25 @@ describe(
         }),
       });
 
-      const fs =
-        "uniform samplerCube u_texture;" +
-        "void main() { out_FragColor = czm_textureCube(u_texture, normalize(vec3(1.0, 1.0, 0.0))); }";
-
-      const uniformMap = {
-        u_texture: function () {
-          return cubeMap;
-        },
-      };
-
-      if (!webgl2Context.textureFloatLinear) {
-        expect({
-          context: webgl2Context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-          epsilon: 1,
-        }).contextToRender(positiveYColor.toBytes());
+      const direction = new Cartesian3(1.0, 1.0, 0.0);
+      if (!context.textureFloatLinear) {
+        await expectCubeMapColor(
+          cubeMap,
+          positiveYColor.toBytes(),
+          direction,
+          0.0,
+          1,
+        );
       } else {
-        Color.multiplyByScalar(positiveXColor, 1.0 - 0.5, positiveXColor);
+        Color.multiplyByScalar(positiveXColor, 0.5, positiveXColor);
         Color.multiplyByScalar(positiveYColor, 0.5, positiveYColor);
         const color = Color.add(positiveXColor, positiveYColor, positiveXColor);
-        expect({
-          context: webgl2Context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-          epsilon: 1,
-        }).contextToRender(color.toBytes());
+        await expectCubeMapColor(cubeMap, color.toBytes(), direction, 0.0, 1);
       }
     });
 
-    it("creates a cube map with half floating-point textures", function () {
-      if (!webgl2Context.halfFloatingPointTexture) {
+    it("creates a cube map with half floating-point textures", async function () {
+      if (!context.halfFloatingPointTexture) {
         return;
       }
 
@@ -781,7 +758,7 @@ describe(
       const negativeZColor = new Color(0.6, 0.2, 0.4, 1.0);
 
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         source: {
           positiveX: {
             width: 1,
@@ -817,7 +794,7 @@ describe(
         pixelDatatype: PixelDatatype.HALF_FLOAT,
       });
 
-      expectCubeMapFaces({
+      await expectCubeMapFaces({
         cubeMap: cubeMap,
         expectedColors: [
           positiveXColor.toBytes(),
@@ -830,8 +807,8 @@ describe(
       });
     });
 
-    it("creates a cube map with half floating-point textures and linear filtering", function () {
-      if (!webgl2Context.halfFloatingPointTexture) {
+    it("creates a cube map with half floating-point textures and linear filtering", async function () {
+      if (!context.halfFloatingPointTexture) {
         return;
       }
 
@@ -846,7 +823,7 @@ describe(
       const positiveYColor = new Color(0.6, 0.4, 0.2, 1.0);
 
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         source: {
           positiveX: {
             width: 1,
@@ -888,39 +865,26 @@ describe(
         }),
       });
 
-      const fs =
-        "uniform samplerCube u_texture;" +
-        "void main() { out_FragColor = czm_textureCube(u_texture, normalize(vec3(1.0, 1.0, 0.0))); }";
-
-      const uniformMap = {
-        u_texture: function () {
-          return cubeMap;
-        },
-      };
-
-      if (!webgl2Context.textureHalfFloatLinear) {
-        expect({
-          context: webgl2Context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-          epsilon: 1,
-        }).contextToRender(positiveYColor.toBytes());
+      const direction = new Cartesian3(1.0, 1.0, 0.0);
+      if (!context.textureHalfFloatLinear) {
+        await expectCubeMapColor(
+          cubeMap,
+          positiveYColor.toBytes(),
+          direction,
+          0.0,
+          1,
+        );
       } else {
-        Color.multiplyByScalar(positiveXColor, 1.0 - 0.5, positiveXColor);
+        Color.multiplyByScalar(positiveXColor, 0.5, positiveXColor);
         Color.multiplyByScalar(positiveYColor, 0.5, positiveYColor);
         const color = Color.add(positiveXColor, positiveYColor, positiveXColor);
-        expect({
-          context: webgl2Context,
-          fragmentShader: fs,
-          uniformMap: uniformMap,
-          epsilon: 1,
-        }).contextToRender(color.toBytes());
+        await expectCubeMapColor(cubeMap, color.toBytes(), direction, 0.0, 1);
       }
     });
 
-    it("creates a cube map with typed arrays and images", function () {
+    it("creates a cube map with typed arrays and images", async function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         source: {
           positiveX: blueImage,
           negativeX: greenImage,
@@ -947,7 +911,7 @@ describe(
         },
       });
 
-      expectCubeMapFaces({
+      await expectCubeMapFaces({
         cubeMap: cubeMap,
         expectedColors: [
           [0, 0, 255, 255], // +X
@@ -960,9 +924,9 @@ describe(
       });
     });
 
-    it("copies to a cube map", function () {
+    it("copies to a cube map", async function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 1,
         height: 1,
       });
@@ -973,7 +937,7 @@ describe(
       cubeMap.positiveZ.copyFrom({ source: blueImage });
       cubeMap.negativeZ.copyFrom({ source: greenImage });
 
-      expectCubeMapFaces({
+      await expectCubeMapFaces({
         cubeMap: cubeMap,
         expectedColors: [
           [0, 0, 255, 255], // +X
@@ -986,9 +950,9 @@ describe(
       });
     });
 
-    it("copies from a typed array", function () {
+    it("copies from a typed array", async function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 1,
         height: 1,
       });
@@ -1035,7 +999,7 @@ describe(
         },
       });
 
-      expectCubeMapFaces({
+      await expectCubeMapFaces({
         cubeMap: cubeMap,
         expectedColors: [
           [0, 255, 255, 255], // +X
@@ -1048,9 +1012,9 @@ describe(
       });
     });
 
-    it("sub copies images to a cube map", function () {
+    it("sub copies images to a cube map", async function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 2,
         height: 2,
       });
@@ -1102,7 +1066,7 @@ describe(
       const negativeZDirection = new Cartesian3(0.25, 0.0, -1.0);
       Cartesian3.normalize(negativeZDirection, negativeZDirection);
 
-      expectCubeMapFaces({
+      await expectCubeMapFaces({
         cubeMap: cubeMap,
         expectedColors: [
           [0, 64, 64, 255], // +X
@@ -1123,9 +1087,9 @@ describe(
       });
     });
 
-    it("sub copies array buffers to a cube map", function () {
+    it("sub copies array buffers to a cube map", async function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 2,
         height: 2,
       });
@@ -1153,7 +1117,7 @@ describe(
       const negativeZDirection = new Cartesian3(0.25, 0.0, -1.0);
       Cartesian3.normalize(negativeZDirection, negativeZDirection);
 
-      expectCubeMapFaces({
+      await expectCubeMapFaces({
         cubeMap: cubeMap,
         expectedColors: [
           [0, 0, 64, 255], // +X
@@ -1174,62 +1138,23 @@ describe(
       });
     });
 
-    it("copies from the framebuffer", function () {
-      const cxt = createContext({
-        webgl: {
-          alpha: true, // Seems to be required for copyFromFramebuffer()
-        },
-      });
-
-      cubeMap = new CubeMap({
-        context: cxt,
-        width: 1,
-        height: 1,
-      });
+    it("copies from the framebuffer", async function () {
+      cubeMap = new CubeMap({ context, width: 1, height: 1 });
       cubeMap.positiveX.copyFrom({ source: blueImage });
+      await expectCubeMapColor(cubeMap, [0, 0, 255, 255]);
 
-      const fs =
-        "uniform samplerCube u_cubeMap;" +
-        "void main() { out_FragColor = czm_textureCube(u_cubeMap, vec3(1.0, 0.0, 0.0)); }";
-
-      const uniformMap = {
-        u_cubeMap: function () {
-          return cubeMap;
-        },
-      };
-
-      // +X is blue
-      expect({
-        context: cxt,
-        fragmentShader: fs,
-        uniformMap: uniformMap,
-      }).contextToRender([0, 0, 255, 255]);
-
-      // Clear framebuffer to red and copy to +X face
-      const clearCommand = new ClearCommand({
-        color: new Color(1.0, 0.0, 0.0, 1.0),
+      const clear = new ClearCommand({ color: Color.RED });
+      const pixels = await readWebGPUPixels(context, () => {
+        clear.execute(context);
+        cubeMap.positiveX.copyFromFramebuffer();
       });
-
-      clearCommand.execute(cxt);
-      expect(cxt).toReadPixels([255, 0, 0, 255]);
-      cubeMap.positiveX.copyFromFramebuffer();
-
-      ClearCommand.ALL.execute(cxt);
-      expect(cxt).toReadPixels([0, 0, 0, 0]);
-
-      // +X is red now
-      expect({
-        context: cxt,
-        fragmentShader: fs,
-        uniformMap: uniformMap,
-      }).contextToRender([255, 0, 0, 255]);
-
-      cxt.destroyForSpecs();
+      expectWebGPUPixels(pixels, [255, 0, 0, 255]);
+      await expectCubeMapColor(cubeMap, [255, 0, 0, 255]);
     });
 
-    it("draws with a cube map and a texture", function () {
+    it("draws with a cube map and a texture", async function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         source: {
           positiveX: greenImage,
           negativeX: greenImage,
@@ -1240,44 +1165,35 @@ describe(
         },
       });
 
-      let texture = new Texture({
-        context: webgl2Context,
+      const texture = new Texture({
+        context: context,
         source: blueImage,
       });
 
-      const fs =
-        "uniform samplerCube u_cubeMap;" +
-        "uniform sampler2D u_texture;" +
-        "void main() { out_FragColor = czm_textureCube(u_cubeMap, vec3(1.0, 0.0, 0.0)) + texture(u_texture, vec2(0.0)); }";
-
-      const uniformMap = {
-        u_cubeMap: function () {
-          return cubeMap;
-        },
-        u_texture: function () {
-          return texture;
-        },
-      };
-
-      expect({
-        context: webgl2Context,
-        fragmentShader: fs,
-        uniformMap: uniformMap,
-      }).contextToRender([0, 255, 255, 255]);
-
-      texture = texture.destroy();
+      try {
+        await expectCubeMapColor(
+          cubeMap,
+          [0, 255, 255, 255],
+          Cartesian3.UNIT_X,
+          0.0,
+          0,
+          texture,
+        );
+      } finally {
+        texture.destroy();
+      }
     });
 
-    it("generates mipmaps", function () {
+    it("generates mipmaps", async function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         source: {
-          positiveX: blueImage,
-          negativeX: greenImage,
-          positiveY: blueImage,
-          negativeY: greenImage,
-          positiveZ: blueImage,
-          negativeZ: greenImage,
+          positiveX: red16x16Image,
+          negativeX: red16x16Image,
+          positiveY: red16x16Image,
+          negativeY: red16x16Image,
+          positiveZ: red16x16Image,
+          negativeZ: red16x16Image,
         },
       });
 
@@ -1286,26 +1202,17 @@ describe(
         minificationFilter: TextureMinificationFilter.NEAREST_MIPMAP_LINEAR,
       });
 
-      const fs =
-        "uniform samplerCube u_cubeMap;" +
-        "void main() { out_FragColor = czm_textureCube(u_cubeMap, vec3(1.0, 0.0, 0.0)); }";
-
-      const uniformMap = {
-        u_cubeMap: function () {
-          return cubeMap;
-        },
-      };
-
-      expect({
-        context: webgl2Context,
-        fragmentShader: fs,
-        uniformMap: uniformMap,
-      }).contextToRender([0, 0, 255, 255]);
+      await expectCubeMapColor(
+        cubeMap,
+        [255, 0, 0, 255],
+        Cartesian3.UNIT_X,
+        4.0,
+      );
     });
 
     it("gets size in bytes for mipmap", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         source: {
           positiveX: red16x16Image,
           negativeX: red16x16Image,
@@ -1325,7 +1232,7 @@ describe(
     });
 
     it("createVertexArray produces expected ", function () {
-      const va = CubeMap.createVertexArray(webgl2Context);
+      const va = CubeMap.createVertexArray(context);
 
       expect(va.numberOfAttributes).toBe(1);
       expect(va.indexBuffer).toBeDefined();
@@ -1344,7 +1251,7 @@ describe(
 
     it("destroys", function () {
       const c = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 16,
         height: 16,
       });
@@ -1363,7 +1270,7 @@ describe(
     it("fails to create (source)", function () {
       expect(function () {
         cubeMap = new CubeMap({
-          context: webgl2Context,
+          context: context,
         });
       }).toThrowDeveloperError();
     });
@@ -1371,7 +1278,7 @@ describe(
     it("fails to create (width, no height)", function () {
       expect(function () {
         cubeMap = new CubeMap({
-          context: webgl2Context,
+          context: context,
           width: 16,
         });
       }).toThrowDeveloperError();
@@ -1380,7 +1287,7 @@ describe(
     it("fails to create (width != height)", function () {
       expect(function () {
         cubeMap = new CubeMap({
-          context: webgl2Context,
+          context: context,
           width: 16,
           height: 32,
         });
@@ -1390,7 +1297,7 @@ describe(
     it("fails to create (small width)", function () {
       expect(function () {
         cubeMap = new CubeMap({
-          context: webgl2Context,
+          context: context,
           width: 0,
           height: 0,
         });
@@ -1400,7 +1307,7 @@ describe(
     it("fails to create (large width)", function () {
       expect(function () {
         cubeMap = new CubeMap({
-          context: webgl2Context,
+          context: context,
           width: ContextLimits.maximumCubeMapSize + 1,
           height: ContextLimits.maximumCubeMapSize + 1,
         });
@@ -1410,7 +1317,7 @@ describe(
     it("fails to create (PixelFormat)", function () {
       expect(function () {
         cubeMap = new CubeMap({
-          context: webgl2Context,
+          context: context,
           width: 16,
           height: 16,
           pixelFormat: "invalid PixelFormat",
@@ -1421,7 +1328,7 @@ describe(
     it("throws during creation if pixel format is depth or depth-stencil", function () {
       expect(function () {
         cubeMap = new CubeMap({
-          context: webgl2Context,
+          context: context,
           width: 16,
           height: 16,
           pixelFormat: PixelFormat.DEPTH_COMPONENT,
@@ -1429,36 +1336,10 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("throws during creation if pixelDatatype is FLOAT, and OES_texture_float is not supported", function () {
-      if (!webgl2Context.floatingPointTexture) {
-        expect(function () {
-          cubeMap = new CubeMap({
-            context: webgl2Context,
-            width: 16,
-            height: 16,
-            pixelDatatype: PixelDatatype.FLOAT,
-          });
-        }).toThrowDeveloperError();
-      }
-    });
-
-    it("throws during creation if pixelDatatype is HALF_FLOAT, and OES_texture_half_float is not supported", function () {
-      if (!webgl2Context.halfFloatingPointTexture) {
-        expect(function () {
-          cubeMap = new CubeMap({
-            context: webgl2Context,
-            width: 16,
-            height: 16,
-            pixelDatatype: PixelDatatype.HALF_FLOAT,
-          });
-        }).toThrowDeveloperError();
-      }
-    });
-
     it("fails to create (pixelDatatype)", function () {
       expect(function () {
         cubeMap = new CubeMap({
-          context: webgl2Context,
+          context: context,
           width: 16,
           height: 16,
           pixelFormat: PixelFormat.RGBA,
@@ -1470,7 +1351,7 @@ describe(
     it("fails to create (source)", function () {
       expect(function () {
         cubeMap = new CubeMap({
-          context: webgl2Context,
+          context: context,
           source: {},
         });
       }).toThrowDeveloperError();
@@ -1479,7 +1360,7 @@ describe(
     it("fails to create (source width and height)", function () {
       expect(function () {
         cubeMap = new CubeMap({
-          context: webgl2Context,
+          context: context,
           source: {
             positiveX: greenImage, // 1x1
             negativeX: greenImage, // 1x1
@@ -1494,7 +1375,7 @@ describe(
 
     it("fails to copy from no options", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 16,
         height: 16,
       });
@@ -1506,7 +1387,7 @@ describe(
 
     it("fails to copy from no image (source)", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 16,
         height: 16,
       });
@@ -1521,7 +1402,7 @@ describe(
 
     it("fails to copy from an image (xOffset)", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 16,
         height: 16,
       });
@@ -1537,7 +1418,7 @@ describe(
 
     it("fails to copy from an image (yOffset)", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 16,
         height: 16,
       });
@@ -1554,7 +1435,7 @@ describe(
 
     it("fails to copy from an image (width)", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 16,
         height: 16,
       });
@@ -1570,7 +1451,7 @@ describe(
 
     it("fails to copy from an image (height)", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 16,
         height: 16,
       });
@@ -1584,24 +1465,9 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("fails to copy from the framebuffer (invalid data type)", function () {
-      if (webgl2Context.floatingPointTexture) {
-        cubeMap = new CubeMap({
-          context: webgl2Context,
-          width: 1,
-          height: 1,
-          pixelDatatype: PixelDatatype.FLOAT,
-        });
-
-        expect(function () {
-          cubeMap.positiveX.copyFromFramebuffer();
-        }).toThrowDeveloperError();
-      }
-    });
-
     it("fails to copy from the framebuffer (xOffset)", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 1,
         height: 1,
       });
@@ -1613,7 +1479,7 @@ describe(
 
     it("fails to copy from the framebuffer (yOffset)", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 1,
         height: 1,
       });
@@ -1625,7 +1491,7 @@ describe(
 
     it("fails to copy from the framebuffer (framebufferXOffset)", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 1,
         height: 1,
       });
@@ -1637,7 +1503,7 @@ describe(
 
     it("fails to copy from the framebuffer (framebufferYOffset)", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 1,
         height: 1,
       });
@@ -1649,7 +1515,7 @@ describe(
 
     it("fails to copy from the framebuffer (width)", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 1,
         height: 1,
       });
@@ -1661,7 +1527,7 @@ describe(
 
     it("fails to copy from the framebuffer (height)", function () {
       cubeMap = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 1,
         height: 1,
       });
@@ -1678,67 +1544,30 @@ describe(
       }).toThrowDeveloperError();
     });
 
-    it("fails to copy from the framebuffer (FLOAT", function () {
-      if (!webgl2Context.floatingPointTexture) {
-        return;
-      }
-
-      cubeMap = new CubeMap({
-        context: webgl2Context,
-        width: 1,
-        height: 1,
-        pixelDatatype: PixelDatatype.FLOAT,
-      });
-
-      expect(function () {
-        cubeMap.negativeX.copyFromFramebuffer(0, 0, 0, 0, 0, 0);
-      }).toThrowDeveloperError();
-    });
-
-    it("fails to copy from the framebuffer (HALF_FLOAT", function () {
-      if (!webgl2Context.halfFloatingPointTexture) {
-        return;
-      }
-
-      cubeMap = new CubeMap({
-        context: webgl2Context,
-        width: 1,
-        height: 1,
-        pixelDatatype: PixelDatatype.HALF_FLOAT,
-      });
-
-      expect(function () {
-        cubeMap.negativeX.copyFromFramebuffer(0, 0, 0, 0, 0, 0);
-      }).toThrowDeveloperError();
-    });
-
-    it("fails to generate mipmaps (width)", function () {
-      cubeMap = new CubeMap({
-        context: webgl2Context,
+    it("generates mipmaps for non-power-of-two faces", async function () {
+      const source = {
         width: 3,
         height: 3,
-      });
-
-      expect(function () {
-        cubeMap.generateMipmap();
-      }).toThrowDeveloperError();
-    });
-
-    it("fails to generate mipmaps (hint)", function () {
+        arrayBufferView: new Uint8Array(9 * 4).fill(255),
+      };
       cubeMap = new CubeMap({
-        context: webgl2Context,
-        width: 16,
-        height: 16,
+        context,
+        source: Object.fromEntries(
+          Array.from(CubeMap.faceNames(), (face) => [face, source]),
+        ),
       });
-
-      expect(function () {
-        cubeMap.generateMipmap("invalid hint");
-      }).toThrowDeveloperError();
+      cubeMap.generateMipmap();
+      await expectCubeMapColor(
+        cubeMap,
+        [255, 255, 255, 255],
+        Cartesian3.UNIT_X,
+        1.0,
+      );
     });
 
     it("fails to destroy", function () {
       const c = new CubeMap({
-        context: webgl2Context,
+        context: context,
         width: 16,
         height: 16,
       });

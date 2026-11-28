@@ -178,13 +178,15 @@ document.getElementById("toolbar").appendChild(info);
 
 const highlightedColor = new Cesium.Color();
 const handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-handler.setInputAction(function (movement) {
+handler.setInputAction(async function (movement) {
   if (Cesium.defined(highlighted)) {
     highlighted.color = highlightedColor;
     highlighted = undefined;
   }
 
-  const picked = scene.pick(movement.position);
+  const picked = /** @type {Cesium.Cesium3DTileFeature | undefined} */ (
+    await scene.pick(movement.position)
+  );
   if (!Cesium.defined(picked) || typeof picked.getProperty !== "function") {
     info.textContent = "Click a feature";
     return;

@@ -1,5 +1,4 @@
 import {
-  Cartesian2,
   Cartesian4,
   Check,
   DeveloperError,
@@ -15,7 +14,6 @@ import {
   destroyObject,
 } from "@cesium/core";
 import createWorldImageryAsync from "../Scene/createWorldImageryAsync.js";
-import FeatureDetection from "../Core/FeatureDetection.js";
 import Request from "../Core/Request.js";
 import RequestState from "../Core/RequestState.js";
 import RequestType from "../Core/RequestType.js";
@@ -27,15 +25,13 @@ import ComputeCommand from "../Renderer/ComputeCommand.js";
 import ContextLimits from "../Renderer/ContextLimits.js";
 import MipmapHint from "../Renderer/MipmapHint.js";
 import Sampler from "../Renderer/Sampler.js";
+import ReprojectWebMercator from "../Shaders/WebGPU/ReprojectWebMercator.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
-import ShaderSource from "../Renderer/ShaderSource.js";
 import Texture from "../Renderer/Texture.js";
 import TextureMagnificationFilter from "../Renderer/TextureMagnificationFilter.js";
 import TextureMinificationFilter from "../Renderer/TextureMinificationFilter.js";
 import TextureWrap from "../Renderer/TextureWrap.js";
 import VertexArray from "../Renderer/VertexArray.js";
-import ReprojectWebMercatorFS from "../Shaders/ReprojectWebMercatorFS.js";
-import ReprojectWebMercatorVS from "../Shaders/ReprojectWebMercatorVS.js";
 import Imagery from "./Imagery.js";
 import ImageryState from "./ImageryState.js";
 import SplitDirection from "./SplitDirection.js";
@@ -1482,58 +1478,25 @@ function getImageryCacheKey(x, y, level) {
   return JSON.stringify([x, y, level]);
 }
 
-const uniformMap = {
-  u_textureDimensions: function () {
-    return this.textureDimensions;
-  },
-  u_texture: function () {
-    return this.texture;
-  },
+const reprojectionRows = 64;
 
-  textureDimensions: new Cartesian2(),
-  texture: undefined,
-};
-
-const float32ArrayScratch = FeatureDetection.supportsTypedArrays()
-  ? new Float32Array(2 * 64)
-  : undefined;
+function createReprojectionBindings(pipeline, command, context) {
+  const { rows, texture } = command.uniformMap;
+  const uniform = Buffer.createUniformBuffer({ context, typedArray: rows });
+  context.destroyAfterFrame(uniform);
+  return [
+    context.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: uniform._getBuffer() } },
+        { binding: 1, resource: texture.view },
+        { binding: 2, resource: texture.gpuSampler },
+      ],
+    }),
+  ];
+}
 
 function reprojectToGeographic(command, context, texture, rectangle) {
-  // This function has gone through a number of iterations, because GPUs are awesome.
-  //
-  // Originally, we had a very simple vertex shader and computed the Web Mercator texture coordinates
-  // per-fragment in the fragment shader.  That worked well, except on mobile devices, because
-  // fragment shaders have limited precision on many mobile devices.  The result was smearing artifacts
-  // at medium zoom levels because different geographic texture coordinates would be reprojected to Web
-  // Mercator as the same value.
-  //
-  // Our solution was to reproject to Web Mercator in the vertex shader instead of the fragment shader.
-  // This required far more vertex data.  With fragment shader reprojection, we only needed a single quad.
-  // But to achieve the same precision with vertex shader reprojection, we needed a vertex for each
-  // output pixel.  So we used a grid of 256x256 vertices, because most of our imagery
-  // tiles are 256x256.  Fortunately the grid could be created and uploaded to the GPU just once and
-  // re-used for all reprojections, so the performance was virtually unchanged from our original fragment
-  // shader approach.  See https://github.com/CesiumGS/cesium/pull/714.
-  //
-  // Over a year later, we noticed (https://github.com/CesiumGS/cesium/issues/2110)
-  // that our reprojection code was creating a rare but severe artifact on some GPUs (Intel HD 4600
-  // for one).  The problem was that the GLSL sin function on these GPUs had a discontinuity at fine scales in
-  // a few places.
-  //
-  // We solved this by implementing a more reliable sin function based on the CORDIC algorithm
-  // (https://github.com/CesiumGS/cesium/pull/2111).  Even though this was a fair
-  // amount of code to be executing per vertex, the performance seemed to be pretty good on most GPUs.
-  // Unfortunately, on some GPUs, the performance was absolutely terrible
-  // (https://github.com/CesiumGS/cesium/issues/2258).
-  //
-  // So that brings us to our current solution, the one you see here.  Effectively, we compute the Web
-  // Mercator texture coordinates on the CPU and store the T coordinate with each vertex (the S coordinate
-  // is the same in Geographic and Web Mercator).  To make this faster, we reduced our reprojection mesh
-  // to be only 2 vertices wide and 64 vertices high.  We should have reduced the width to 2 sooner,
-  // because the extra vertices weren't buying us anything.  The height of 64 means we are technically
-  // doing a slightly less accurate reprojection than we were before, but we can't see the difference
-  // so it's worth the 4x speedup.
-
   let reproject = context.cache.imageryLayer_reproject;
 
   if (!defined(reproject)) {
@@ -1542,9 +1505,6 @@ function reprojectToGeographic(command, context, texture, rectangle) {
       shaderProgram: undefined,
       sampler: undefined,
       destroy: function () {
-        if (defined(this.framebuffer)) {
-          this.framebuffer.destroy();
-        }
         if (defined(this.vertexArray)) {
           this.vertexArray.destroy();
         }
@@ -1554,22 +1514,17 @@ function reprojectToGeographic(command, context, texture, rectangle) {
       },
     };
 
-    const positions = new Float32Array(2 * 64 * 2);
+    const positions = new Float32Array(2 * reprojectionRows * 2);
     let index = 0;
-    for (let j = 0; j < 64; ++j) {
-      const y = j / 63.0;
+    for (let j = 0; j < reprojectionRows; ++j) {
+      const y = j / (reprojectionRows - 1);
       positions[index++] = 0.0;
       positions[index++] = y;
       positions[index++] = 1.0;
       positions[index++] = y;
     }
 
-    const reprojectAttributeIndices = {
-      position: 0,
-      webMercatorT: 1,
-    };
-
-    const indices = TerrainProvider.getRegularGridIndices(2, 64);
+    const indices = TerrainProvider.getRegularGridIndices(2, reprojectionRows);
     const indexBuffer = Buffer.createIndexBuffer({
       context: context,
       typedArray: indices,
@@ -1581,7 +1536,7 @@ function reprojectToGeographic(command, context, texture, rectangle) {
       context: context,
       attributes: [
         {
-          index: reprojectAttributeIndices.position,
+          index: 0,
           vertexBuffer: Buffer.createVertexBuffer({
             context: context,
             typedArray: positions,
@@ -1589,28 +1544,18 @@ function reprojectToGeographic(command, context, texture, rectangle) {
           }),
           componentsPerAttribute: 2,
         },
-        {
-          index: reprojectAttributeIndices.webMercatorT,
-          vertexBuffer: Buffer.createVertexBuffer({
-            context: context,
-            sizeInBytes: 64 * 2 * 4,
-            usage: BufferUsage.STREAM_DRAW,
-          }),
-          componentsPerAttribute: 1,
-        },
       ],
       indexBuffer: indexBuffer,
     });
 
-    const vs = new ShaderSource({
-      sources: [ReprojectWebMercatorVS],
-    });
-
     reproject.shaderProgram = ShaderProgram.fromCache({
       context: context,
-      vertexShaderSource: vs,
-      fragmentShaderSource: ReprojectWebMercatorFS,
-      attributeLocations: reprojectAttributeIndices,
+      vertexShaderSource: ReprojectWebMercator,
+      fragmentShaderSource: ReprojectWebMercator,
+      vertexShaderEntryPoint: "vertex",
+      fragmentShaderEntryPoint: "fragment",
+      bindingKey: "imageryReprojection",
+      getBindGroups: createReprojectionBindings,
     });
 
     reproject.sampler = new Sampler({
@@ -1625,10 +1570,6 @@ function reprojectToGeographic(command, context, texture, rectangle) {
 
   const width = texture.width;
   const height = texture.height;
-
-  uniformMap.textureDimensions.x = width;
-  uniformMap.textureDimensions.y = height;
-  uniformMap.texture = texture;
 
   let sinLatitude = Math.sin(rectangle.south);
   const southMercatorY = 0.5 * Math.log((1 + sinLatitude) / (1 - sinLatitude));
@@ -1646,38 +1587,24 @@ function reprojectToGeographic(command, context, texture, rectangle) {
     preMultiplyAlpha: texture.preMultiplyAlpha,
   });
 
-  // Allocate memory for the mipmaps.  Failure to do this before rendering
-  // to the texture via the FBO, and calling generateMipmap later,
-  // will result in the texture appearing blank.  I can't pretend to
-  // understand exactly why this is.
-  if (CesiumMath.isPowerOfTwo(width) && CesiumMath.isPowerOfTwo(height)) {
-    outputTexture.generateMipmap(MipmapHint.NICEST);
-  }
-
-  const south = rectangle.south;
-  const north = rectangle.north;
-
-  const webMercatorT = float32ArrayScratch;
-
-  let outputIndex = 0;
-  for (let webMercatorTIndex = 0; webMercatorTIndex < 64; ++webMercatorTIndex) {
-    const fraction = webMercatorTIndex / 63.0;
-    const latitude = CesiumMath.lerp(south, north, fraction);
+  // Compute latitudes in double precision so neighboring rows stay distinct
+  // even at high zoom. Give each queued reprojection its own row data.
+  const rows = new Float32Array(reprojectionRows);
+  for (let row = 0; row < reprojectionRows; row++) {
+    const fraction = row / (reprojectionRows - 1);
+    const latitude = CesiumMath.lerp(
+      rectangle.south,
+      rectangle.north,
+      fraction,
+    );
     sinLatitude = Math.sin(latitude);
     const mercatorY = 0.5 * Math.log((1.0 + sinLatitude) / (1.0 - sinLatitude));
-    const mercatorFraction =
-      (mercatorY - southMercatorY) * oneOverMercatorHeight;
-    webMercatorT[outputIndex++] = mercatorFraction;
-    webMercatorT[outputIndex++] = mercatorFraction;
+    rows[row] = (mercatorY - southMercatorY) * oneOverMercatorHeight;
   }
-
-  reproject.vertexArray
-    .getAttribute(1)
-    .vertexBuffer.copyFromArrayView(webMercatorT);
 
   command.shaderProgram = reproject.shaderProgram;
   command.outputTexture = outputTexture;
-  command.uniformMap = uniformMap;
+  command.uniformMap = { rows, texture };
   command.vertexArray = reproject.vertexArray;
 }
 

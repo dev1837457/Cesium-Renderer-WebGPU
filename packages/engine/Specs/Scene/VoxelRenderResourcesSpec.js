@@ -1,23 +1,29 @@
 import { VoxelPrimitive, VoxelRenderResources } from "../../index.js";
-import createScene from "../../../../Specs/createScene.js";
+import { createWebGPUScene } from "../../../../Specs/createScene.js";
+import pollToPromise from "../../../../Specs/pollToPromise.js";
 
 describe("Scene/VoxelRenderResources", function () {
   let scene;
 
-  beforeEach(function () {
-    scene = createScene();
+  beforeEach(async function () {
+    scene = await createWebGPUScene();
   });
 
   afterEach(function () {
-    scene.destroyForSpecs();
+    scene?.destroyForSpecs();
   });
 
-  it("constructs", function () {
-    const primitive = new VoxelPrimitive();
-    primitive.show = false;
-    primitive.update(scene.frameState);
-    const renderResources = new VoxelRenderResources(primitive);
-    expect(renderResources.shaderBuilder).toBeDefined();
-    expect(renderResources.uniformMap).toBeDefined();
+  it("reserves one intersection for the shape and one for scene depth", async function () {
+    const primitive = scene.primitives.add(new VoxelPrimitive());
+    await pollToPromise(() => {
+      scene.renderForSpecs();
+      return primitive._traversal?.isRenderable(primitive._traversal.rootNode);
+    });
+    const resources = new VoxelRenderResources(primitive);
+    expect(resources.uniformMap).toBeDefined();
+    expect(resources.sampleCount).toBe(1);
+    expect(resources.intersectionCount).toBe(2);
+    primitive.depthTest = false;
+    expect(new VoxelRenderResources(primitive).intersectionCount).toBe(1);
   });
 });

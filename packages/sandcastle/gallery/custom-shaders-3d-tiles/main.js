@@ -3,16 +3,18 @@
 import * as Cesium from "cesium";
 import Sandcastle from "Sandcastle";
 
-const viewer = new Cesium.Viewer("cesiumContainer");
+const viewer = await Cesium.Viewer.create("cesiumContainer", {
+  shouldAnimate: true,
+});
 
 const colorShader = new Cesium.CustomShader({
   lightingModel: Cesium.LightingModel.UNLIT,
   fragmentShaderText: `
             // Color tiles by distance to the camera
-            void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+            fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
             {
-                material.diffuse = vec3(0.0, 0.0, 1.0);
-                material.diffuse.g = -fsInput.attributes.positionEC.z / 1.0e4;
+                (*material).diffuse = vec3f(0.0, 0.0, 1.0);
+                (*material).diffuse.g = -fsInput.attributes.positionEC.z / 1.0e4;
             }`,
 });
 
@@ -42,6 +44,17 @@ viewer.scene.camera.setView({
   endTransform: Cesium.Matrix4.IDENTITY,
 });
 
+const startTime = Cesium.JulianDate.clone(viewer.clock.currentTime);
+let stripeShader;
+viewer.scene.preRender.addEventListener((scene, time) => {
+  if (stripeShader !== undefined && tileset?.customShader === stripeShader) {
+    stripeShader.setUniform(
+      "u_time",
+      Cesium.JulianDate.secondsDifference(time, startTime),
+    );
+  }
+});
+
 const options = [
   {
     text: "Color",
@@ -52,7 +65,7 @@ const options = [
   {
     text: "Stripes",
     onselect: function () {
-      tileset.customShader = new Cesium.CustomShader({
+      stripeShader ??= new Cesium.CustomShader({
         uniforms: {
           // elapsed time in seconds for animation
           u_time: {
@@ -70,12 +83,13 @@ const options = [
         // Apply the texture to the model, but move the texture coordinates
         // a bit over time so it's animated.
         fragmentShaderText: `
-                  void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material)
+                  fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>)
                   {
-                      vec2 texCoord = vec2(fsInput.attributes.positionMC.y / 100., 0.) + 0.01 * vec2(czm_frameNumber, 0.0);
-                      material.diffuse = texture(u_stripes, texCoord).rgb;
+                      let texCoord = vec2f(fsInput.attributes.positionMC.y / 100.0 + 0.1 * customUniforms.u_time, 0.0);
+                      (*material).diffuse = textureSample(u_stripes, u_stripesSampler, texCoord).rgb;
                   }`,
       });
+      tileset.customShader = stripeShader;
     },
   },
   {

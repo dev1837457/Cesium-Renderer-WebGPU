@@ -5,7 +5,6 @@ import {
   JulianDate,
   Math as CesiumMath,
   Matrix4,
-  combine,
   defined,
   destroyObject,
   getTimestamp,
@@ -172,7 +171,6 @@ function TimeDynamicPointCloud(options) {
   this.clippingPlanes = options.clippingPlanes; // Call setter
   this._pointCloudEyeDomeLighting = new PointCloudEyeDomeLighting();
   this._loadTimestamp = undefined;
-  this._clippingPlanesState = 0;
   this._styleDirty = false;
   this._pickId = undefined;
   this._totalMemoryUsageInBytes = 0;
@@ -240,24 +238,6 @@ Object.defineProperties(TimeDynamicPointCloud.prototype, {
     },
   },
 });
-
-function getFragmentShaderLoaded(fs) {
-  return `uniform vec4 czm_pickColor;\n${fs}`;
-}
-
-function getUniformMapLoaded(stream) {
-  return function (uniformMap) {
-    return combine(uniformMap, {
-      czm_pickColor: function () {
-        return stream._pickId.color;
-      },
-    });
-  };
-}
-
-function getPickIdLoaded() {
-  return "czm_pickColor";
-}
 
 /**
  * Marks the point cloud's {@link TimeDynamicPointCloud#style} as dirty, which forces all
@@ -388,9 +368,7 @@ function requestFrame(that, interval, frameState) {
         frame.pointCloud = new PointCloud({
           arrayBuffer: arrayBuffer,
           cull: true,
-          fragmentShaderLoaded: getFragmentShaderLoaded,
-          uniformMapLoaded: getUniformMapLoaded(that),
-          pickIdLoaded: getPickIdLoaded,
+          pickId: that._pickId,
         });
       })
       .catch(handleFrameFailure(that, uri));
@@ -590,14 +568,13 @@ function getNearestReadyInterval(
   return previousInterval;
 }
 
-function setFramesDirty(that, clippingPlanesDirty, styleDirty) {
+function setFramesStyleDirty(that) {
   const frames = that._frames;
   const framesLength = frames.length;
   for (let i = 0; i < framesLength; ++i) {
     const frame = frames[i];
     if (defined(frame) && defined(frame.pointCloud)) {
-      frame.pointCloud.clippingPlanesDirty = clippingPlanesDirty;
-      frame.pointCloud.styleDirty = styleDirty;
+      frame.pointCloud.styleDirty = true;
     }
   }
 }
@@ -605,7 +582,6 @@ function setFramesDirty(that, clippingPlanesDirty, styleDirty) {
 const updateState = {
   timeSinceLoad: 0,
   isClipped: false,
-  clippingPlanesDirty: false,
 };
 
 /**
@@ -638,25 +614,15 @@ TimeDynamicPointCloud.prototype.update = function (frameState) {
 
   // Update clipping planes
   const clippingPlanes = this._clippingPlanes;
-  let clippingPlanesState = 0;
-  let clippingPlanesDirty = false;
   const isClipped = defined(clippingPlanes) && clippingPlanes.enabled;
 
   if (isClipped) {
     clippingPlanes.update(frameState);
-    clippingPlanesState = clippingPlanes.clippingPlanesState;
   }
 
-  if (this._clippingPlanesState !== clippingPlanesState) {
-    this._clippingPlanesState = clippingPlanesState;
-    clippingPlanesDirty = true;
-  }
-
-  const styleDirty = this._styleDirty;
-  this._styleDirty = false;
-
-  if (clippingPlanesDirty || styleDirty) {
-    setFramesDirty(this, clippingPlanesDirty, styleDirty);
+  if (this._styleDirty) {
+    setFramesStyleDirty(this);
+    this._styleDirty = false;
   }
 
   updateState.timeSinceLoad = timeSinceLoad;
