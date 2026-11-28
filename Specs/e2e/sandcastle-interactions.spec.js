@@ -12,21 +12,28 @@ test("Sandcastle picks a fresh voxel sample after switching shapes", async ({
   const coordinate = /^Sample center x = -?\d+, y = -?\d+, z = -?\d+$/;
   await expect(canvas).toBeVisible();
   await expect(menu.locator("option")).toHaveCount(3);
-  const { x, y, width, height } = await canvas.boundingBox();
 
   for (const index of [0, 1, 2]) {
     if (index !== 0) {
       await menu.selectOption({ index });
       await expect(picked).toHaveText("Sample center");
     }
+    const shape = await menu.locator("option:checked").textContent();
     await expect(async () => {
+      const { width, height } = await canvas.boundingBox();
       for (const [u, v] of [
+        [0.51, 0.54],
+        [0.58, 0.62],
+        [0.44, 0.46],
+        [0.42, 0.52],
+        [0.6, 0.4],
         [0.5, 0.5],
-        [0.6, 0.55],
-        [0.45, 0.45],
-        [0.5, 0.65],
       ]) {
-        await page.mouse.move(x + width * u, y + height * v);
+        await canvas.hover({
+          position: { x: width * u, y: height * v },
+          force: true,
+          timeout: 1000,
+        });
         await expect(picked)
           .toHaveText(coordinate, { timeout: 650 })
           .catch(() => {});
@@ -35,7 +42,7 @@ test("Sandcastle picks a fresh voxel sample after switching shapes", async ({
         }
       }
       await expect(picked).toHaveText(coordinate, { timeout: 650 });
-    }).toPass({ timeout: 18000 });
+    }, `Can pick a sample from ${shape}`).toPass({ timeout: 18000 });
   }
 });
 
