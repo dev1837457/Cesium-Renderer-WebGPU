@@ -13,14 +13,13 @@ import {
   ContextLimits,
   Cesium3DTileBatchTable,
   Cesium3DTileStyle,
+  parseBatchTable,
 } from "../../index.js";
 import Cesium3DTilesTester from "../../../../Specs/Cesium3DTilesTester.js";
 import createScene from "../../../../Specs/createScene.js";
 import concatTypedArrays from "../../../../Specs/concatTypedArrays.js";
 
-// Since b3dm tilesets now use ModelFeatureTable, disabling these tests until Cesium3DTileBatchTable and
-// ModelFeatureTable can be consolidated
-xdescribe(
+describe(
   "Scene/Cesium3DTileBatchTable",
   function () {
     let scene;
@@ -66,8 +65,7 @@ xdescribe(
       scene.camera.lookAt(center, new HeadingPitchRange(0.0, -1.57, 20.0));
 
       // Keep the error from logging to the console when running tests
-      spyOn(Cesium3DTileBatchTable, "_deprecationWarning");
-      // spyOn(Batched3DModel3DTileContent, "_deprecationWarning");
+      spyOn(parseBatchTable, "_deprecationWarning");
     });
 
     afterAll(function () {
@@ -681,7 +679,8 @@ xdescribe(
       );
     });
 
-    it("renders when vertex texture fetch is not supported", function () {
+    // WebGPU has no render path without vertex texture sampling.
+    xit("renders when vertex texture fetch is not supported", function () {
       // Disable VTF
       const maximumVertexTextureImageUnits =
         ContextLimits.maximumVertexTextureImageUnits;
@@ -770,7 +769,8 @@ xdescribe(
       );
     });
 
-    it("renders translucent style when vertex texture fetch is not supported", function () {
+    // WebGPU has no render path without vertex texture sampling.
+    xit("renders translucent style when vertex texture fetch is not supported", function () {
       // Disable VTF
       const maximumVertexTextureImageUnits =
         ContextLimits.maximumVertexTextureImageUnits;
@@ -980,9 +980,6 @@ xdescribe(
     function checkHierarchyProperties(tileset, multipleParents) {
       // Check isExactClass, isClass, and getExactClassName in Cesium3DTileFeature
       const content = tileset.root.content;
-      const batchTable = content.batchTable;
-      const hierarchy = batchTable._batchTableHierarchy;
-
       const doorFeature = content.getFeature(4);
       const roofFeature = content.getFeature(8);
       expect(doorFeature.isExactClass("door")).toBe(true);
@@ -1034,19 +1031,6 @@ xdescribe(
       expect(function () {
         doorFeature.setProperty("building_name", "new_building");
       }).toThrowDeveloperError();
-
-      // Check properties when there is no hierarchy
-      batchTable._batchTableHierarchy = undefined;
-      expect(doorFeature.isExactClass("door")).toBe(false);
-      expect(doorFeature.isClass("door")).toBe(false);
-      expect(doorFeature.getExactClassName()).toBeUndefined();
-      expect(doorFeature.hasProperty("door_name")).toBe(false);
-      expect(doorFeature.hasProperty("height")).toBe(true);
-      expect(doorFeature.getPropertyIds()).toEqual(["height", "area"]);
-      expect(doorFeature.getProperty("height")).toBe(10.0);
-      expect(doorFeature.getProperty("door_name")).toBeUndefined();
-      expect(doorFeature.getProperty("building_name")).toBeUndefined();
-      batchTable._batchTableHierarchy = hierarchy;
     }
 
     function checkHierarchyPropertiesNoParents(tileset) {
@@ -1129,80 +1113,45 @@ xdescribe(
     it("warns about deprecated batch hierarchy (pre-version 1.0)", function () {
       return checkBatchTableHierarchy(batchTableHierarchyLegacyUrl, false).then(
         function (tileset) {
-          expect(Cesium3DTileBatchTable._deprecationWarning).toHaveBeenCalled();
+          expect(parseBatchTable._deprecationWarning).toHaveBeenCalled();
         },
       );
     });
 
-    it("computes batchTableByteLength without a batch table", function () {
-      return Cesium3DTilesTester.loadTileset(scene, withoutBatchTableUrl).then(
-        async function (tileset) {
-          const content = tileset.root.content;
-          const batchTable = content.batchTable;
-          expect(batchTable.batchTableByteLength).toBe(0);
+    async function checkBatchTableByteLength(url, hasBinaryProperties) {
+      const tileset = await Cesium3DTilesTester.loadTileset(scene, url);
+      const { content } = tileset.root;
+      const { batchTable } = content;
+      const propertyBytes = batchTable._propertyTable.byteLength;
+      if (hasBinaryProperties) {
+        expect(propertyBytes).toBeGreaterThan(0);
+      } else {
+        expect(propertyBytes).toBe(0);
+      }
+      expect(batchTable.batchTextureByteLength).toBe(0);
+      expect(content.batchTableByteLength).toBe(propertyBytes);
 
-          // The batch texture isn't created until the first pick pass
-          await scene.pickForSpecs();
-          const batchTextureSize = batchTable._batchTexture.byteLength;
-          expect(batchTable.batchTableByteLength).toBe(batchTextureSize);
-        },
+      await scene.pickForSpecs();
+      expect(batchTable.batchTextureByteLength).toBeGreaterThan(0);
+      expect(content.batchTableByteLength).toBe(
+        propertyBytes + batchTable.batchTextureByteLength,
       );
+    }
+
+    it("computes batchTableByteLength without a batch table", async function () {
+      await checkBatchTableByteLength(withoutBatchTableUrl, false);
     });
 
-    it("batchTableByteLength does not count JSON batch table properties", function () {
-      return Cesium3DTilesTester.loadTileset(scene, withBatchTableUrl).then(
-        async function (tileset) {
-          const content = tileset.root.content;
-          const batchTable = content.batchTable;
-          expect(batchTable.batchTableByteLength).toBe(0);
-
-          // The batch texture isn't created until the first pick pass
-          await scene.pickForSpecs();
-          const batchTextureSize = batchTable._batchTexture.byteLength;
-          expect(batchTable.batchTableByteLength).toBe(batchTextureSize);
-        },
-      );
+    it("batchTableByteLength does not count JSON batch table properties", async function () {
+      await checkBatchTableByteLength(withBatchTableUrl, false);
     });
 
-    it("computes batchTableByteLength for binary batch table", function () {
-      return Cesium3DTilesTester.loadTileset(
-        scene,
-        withBatchTableBinaryUrl,
-      ).then(async function (tileset) {
-        const content = tileset.root.content;
-        const batchTable = content.batchTable;
-        const binaryPropertiesByteLength =
-          batchTable._binaryPropertiesByteLength;
-        expect(batchTable.batchTableByteLength).toBe(
-          binaryPropertiesByteLength,
-        );
-
-        // The batch texture isn't created until the first pick pass
-        await scene.pickForSpecs();
-        const batchTextureSize = batchTable._batchTexture.byteLength;
-        expect(batchTable.batchTableByteLength).toBe(
-          binaryPropertiesByteLength + batchTextureSize,
-        );
-      });
+    it("computes batchTableByteLength for binary batch table", async function () {
+      await checkBatchTableByteLength(withBatchTableBinaryUrl, true);
     });
 
-    it("computes batchTableByteLength with a batch table hierarchy", function () {
-      return Cesium3DTilesTester.loadTileset(
-        scene,
-        batchTableHierarchyUrl,
-      ).then(async function (tileset) {
-        const content = tileset.root.content;
-        const batchTable = content.batchTable;
-        const hierarchySize = batchTable._batchTableHierarchy.byteLength;
-        expect(batchTable.batchTableByteLength).toBe(hierarchySize);
-
-        // The batch texture isn't created until the first pick pass
-        await scene.pickForSpecs();
-        const batchTextureSize = batchTable._batchTexture.byteLength;
-        expect(batchTable.batchTableByteLength).toBe(
-          hierarchySize + batchTextureSize,
-        );
-      });
+    it("computes batchTableByteLength with a batch table hierarchy", async function () {
+      await checkBatchTableByteLength(batchTableHierarchyUrl, true);
     });
 
     it("destroys", function () {

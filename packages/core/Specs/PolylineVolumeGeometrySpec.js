@@ -112,8 +112,7 @@ describe("Core/PolylineVolumeGeometry", function () {
     expect(m.indices.length).toEqual(numTriangles * 3);
   });
 
-  //https://github.com/CesiumGS/cesium/issues/3609
-  xit("compute all vertex attributes", function () {
+  it("compute all vertex attributes", function () {
     const m = PolylineVolumeGeometry.createGeometry(
       new PolylineVolumeGeometry({
         vertexFormat: VertexFormat.ALL,
@@ -132,6 +131,8 @@ describe("Core/PolylineVolumeGeometry", function () {
     expect(m.attributes.normal.values.length).toEqual(numVertices * 3);
     expect(m.attributes.tangent.values.length).toEqual(numVertices * 3);
     expect(m.attributes.bitangent.values.length).toEqual(numVertices * 3);
+    expect(m.attributes.tangent.values.every(Number.isFinite)).toBeTrue();
+    expect(m.attributes.bitangent.values.every(Number.isFinite)).toBeTrue();
     expect(m.indices.length).toEqual(numTriangles * 3);
   });
 

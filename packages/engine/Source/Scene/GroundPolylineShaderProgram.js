@@ -5,6 +5,7 @@ import ShaderProgram from "../Renderer/ShaderProgram.js";
 import shaderMath from "../Shaders/WebGPU/ShaderMath.js";
 import groundPolyline from "../Shaders/WebGPU/GroundPolyline.js";
 import windowToEye from "../Shaders/WebGPU/WindowToEye.js";
+import { inDisplayRange } from "./PrimitiveShaderProgram.js";
 
 const attributes3D = {
   position3DHigh: "vec3f",
@@ -71,6 +72,8 @@ const materialMappings = {
 function createBindings(groundPrimitive, primitive) {
   const batch = primitive._batchTable;
   const indices = primitive._batchTableAttributeIndices;
+  const range = indices.distanceDisplayCondition;
+  const bounds = primitive._batchTableBoundingSphereAttributeIndices;
   const instanceData = new Float32Array(12 * primitive._pickIds.length);
 
   return (pipeline, command, context) => {
@@ -143,10 +146,13 @@ function createBindings(groundPrimitive, primitive) {
         index,
         indices.width,
       );
+      const show =
+        indices.show === undefined ||
+        batch.getBatchedAttribute(index, indices.show);
       instanceData[offset + 9] =
-        indices.show === undefined
-          ? 1.0
-          : batch.getBatchedAttribute(index, indices.show);
+        show &&
+        (range === undefined ||
+          inDisplayRange(batch, index, range, bounds, frame, state));
     }
 
     const buffer = context.allocateUniformBuffer(values);

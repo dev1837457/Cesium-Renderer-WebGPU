@@ -67,7 +67,13 @@ async function renderFixture(page, workload, webgpu) {
         await new Promise(requestAnimationFrame);
         scene.initializeFrame();
         scene.render(date);
-        readyFrames = fixture.ready() ? readyFrames + 1 : 0;
+        const globeReady =
+          scene.globe === undefined ||
+          (scene.globe.tilesLoaded &&
+            scene.frameState.commandList.some(
+              (command) => command.uniformMap?.u_dayTextures?.().length > 0,
+            ));
+        readyFrames = fixture.ready() && globeReady ? readyFrames + 1 : 0;
       }
       await scene.context.device?.queue.onSubmittedWorkDone();
       return {

@@ -1,0 +1,79 @@
+import { test, expect } from "./test.js";
+
+test("Sandcastle picks a fresh voxel sample after switching shapes", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  await page.goto("/Apps/Sandcastle2/standalone.html?id=voxel-picking");
+  const frame = page.frameLocator("iframe").first();
+  const menu = frame.locator("#toolbar select");
+  const canvas = frame.locator(".cesium-widget canvas");
+  const picked = frame.locator("#pickedCoordinate");
+  const coordinate = /^Sample center x = -?\d+, y = -?\d+, z = -?\d+$/;
+  await expect(canvas).toBeVisible();
+  await expect(menu.locator("option")).toHaveCount(3);
+  const { x, y, width, height } = await canvas.boundingBox();
+
+  for (const index of [0, 1, 2]) {
+    if (index !== 0) {
+      await menu.selectOption({ index });
+      await expect(picked).toHaveText("Sample center");
+    }
+    await expect(async () => {
+      for (const [u, v] of [
+        [0.5, 0.5],
+        [0.6, 0.55],
+        [0.45, 0.45],
+        [0.5, 0.65],
+      ]) {
+        await page.mouse.move(x + width * u, y + height * v);
+        await expect(picked)
+          .toHaveText(coordinate, { timeout: 650 })
+          .catch(() => {});
+        if (coordinate.test(await picked.textContent())) {
+          return;
+        }
+      }
+      await expect(picked).toHaveText(coordinate, { timeout: 650 });
+    }).toPass({ timeout: 18000 });
+  }
+});
+
+test("Sandcastle raises camera change events during user zoom", async ({
+  page,
+}) => {
+  await page.goto("/Apps/Sandcastle2/standalone.html?id=camera");
+  const frame = page.frameLocator("iframe").first();
+  const menu = frame.locator("#toolbar select");
+  const canvas = frame.locator(".cesium-widget canvas");
+  const changed = frame.locator("#cameraChanged");
+
+  await menu.selectOption({ label: "Camera changed event" });
+  await expect(changed).toBeHidden();
+  await canvas.hover();
+  await expect(async () => {
+    await page.mouse.wheel(0, -500);
+    await expect(changed).toHaveText(/^Camera Changed: \d+, [\d.]+$/, {
+      timeout: 700,
+    });
+    await expect(changed).toBeVisible();
+  }).toPass({ timeout: 8000 });
+});
+
+test("Sandcastle switches between 2D, Columbus View, and 3D", async ({
+  page,
+}) => {
+  await page.goto("/Apps/Sandcastle2/standalone.html?id=hello-world");
+  const frame = page.frameLocator("iframe").first();
+  const picker = frame.locator(".cesium-sceneModePicker-wrapper");
+  const selected = picker.locator("button").first();
+  await expect(selected).toHaveAttribute("title", "3D");
+
+  for (const mode of ["2D", "Columbus View", "3D"]) {
+    await selected.click();
+    await picker.locator(`button[title="${mode}"]`).click();
+    await expect(selected).toHaveAttribute("title", mode);
+    await expect(frame.locator(".cesium-widget canvas")).toBeVisible();
+    await expect(frame.locator(".cesium-widget-errorPanel")).toHaveCount(0);
+  }
+});

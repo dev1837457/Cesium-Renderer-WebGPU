@@ -4,7 +4,9 @@ fn intersectCylinder(ray: Ray, radius: f32, convex: bool) -> RayShapeIntersectio
   let a = dot(direction, direction);
   let b = dot(position, direction);
   let c = dot(position, position) - radius * radius;
-  if (a < 0.0000000000001) {
+  // Local ray directions retain world-space distance units. Scale the
+  // parallelism threshold with the direction so large cylinders still intersect.
+  if (a <= 0.000000000001 * dot(ray.direction, ray.direction)) {
     if (c > 0.0) {
       return missingIntersection();
     }

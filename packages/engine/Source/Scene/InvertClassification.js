@@ -199,6 +199,7 @@ InvertClassification.prototype.update = function (
           height: height,
           format: RenderbufferFormat.DEPTH24_STENCIL8,
           numSamples: numSamples,
+          sampled: true,
         });
       }
     }
@@ -224,9 +225,7 @@ InvertClassification.prototype.update = function (
     }
 
     this._fbo.setDepthStencilTexture(depthStencilTexture);
-    if (defined(depthStencilRenderbuffer)) {
-      this._fbo.setDepthStencilRenderbuffer(depthStencilRenderbuffer);
-    }
+    this._fbo.setDepthStencilRenderbuffer(depthStencilRenderbuffer);
     this._fbo.update(context, width, height, numSamples);
 
     if (!defined(this._previousFramebuffer)) {

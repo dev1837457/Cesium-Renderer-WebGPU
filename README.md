@@ -72,7 +72,8 @@ comparison records both screenshots. The Sandcastle smoke tests use local assets
 SANDCASTLE_NO_EMBEDDINGS=1 SANDCASTLE_ORIGIN=http://localhost:8080 npm run build-sandcastle
 CESIUM_REQUIRE_WEBGPU=1 CESIUM_WEBGL_BUILD=/path/to/upstream/Build/Cesium \
   npm run test-e2e-release-all -- --project=webkit \
-  webgpu.spec.js renderer-parity.spec.js voxel-cameras.spec.js sandcastle-release.spec.js
+  webgpu.spec.js renderer-parity.spec.js voxel-cameras.spec.js sandcastle-release.spec.js \
+  sandcastle-interactions.spec.js
 ```
 
 To run the packaged rendering specs in headless Chrome, use
@@ -89,6 +90,12 @@ repeat specific cases.
 node scripts/audit-sandcastle.js
 SANDCASTLE_BROWSER=webkit node scripts/audit-sandcastle.js
 ```
+
+Set `SANDCASTLE_AUDIT_INTERACTIONS=1` to exercise example menus, toggles,
+sliders, and camera input after startup. Each record lists the controls used.
+The browser outcome tests verify voxel picking after shape changes,
+camera events during zoom, and scene mode switches in
+`sandcastle-interactions.spec.js`.
 
 ### npm & yarn
 

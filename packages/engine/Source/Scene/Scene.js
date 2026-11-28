@@ -4947,7 +4947,10 @@ Scene.prototype.pickVoxel = async function (windowPosition, width, height) {
     return;
   }
   const voxelPrimitive = pickedObject.primitive;
-  if (!(voxelPrimitive instanceof VoxelPrimitive)) {
+  if (
+    !(voxelPrimitive instanceof VoxelPrimitive) ||
+    voxelPrimitive.isDestroyed()
+  ) {
     return;
   }
   const voxelCoordinate = await this._picking.pickVoxelCoordinate(
@@ -4956,6 +4959,9 @@ Scene.prototype.pickVoxel = async function (windowPosition, width, height) {
     width,
     height,
   );
+  if (voxelPrimitive.isDestroyed()) {
+    return;
+  }
   // The pick pass writes tileIndex * samplesPerTile + sampleIndex + 1,
   // most significant byte first. 0 means no voxel sample was rendered there.
   const pickId =

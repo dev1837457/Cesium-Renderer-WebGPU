@@ -166,6 +166,8 @@ describe(
     });
 
     afterEach(function () {
+      scene.msaaSamples = 1;
+      scene.invertClassification = false;
       scene.primitives.removeAll();
       primitive = primitive && !primitive.isDestroyed() && primitive.destroy();
       globePrimitive =
@@ -390,9 +392,7 @@ describe(
       await verifyClassificationPrimitiveRender(primitive, boxColor);
     });
 
-    // Rendering in 2D/CV is broken:
-    // https://github.com/CesiumGS/cesium/issues/6308
-    xit("renders in Columbus view when scene3DOnly is false", async function () {
+    it("renders in Columbus view when scene3DOnly is false", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -406,7 +406,7 @@ describe(
       await verifyClassificationPrimitiveRender(primitive, boxColor);
     });
 
-    xit("renders in 2D when scene3DOnly is false", async function () {
+    it("renders in 2D when scene3DOnly is false", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {
         return;
       }
@@ -525,56 +525,65 @@ describe(
       scene.invertClassification = false;
     });
 
-    it("renders with invert classification and a translucent color", async function () {
-      if (!ClassificationPrimitive.isSupported(scene)) {
-        return;
-      }
+    function testTranslucentInvertClassification(samples) {
+      it(`renders translucent invert classification with ${samples} samples`, async function () {
+        if (!ClassificationPrimitive.isSupported(scene)) {
+          return;
+        }
 
-      if (!InvertClassification.isTranslucencySupported(scene.context)) {
-        return;
-      }
+        if (
+          !InvertClassification.isTranslucencySupported(scene.context) ||
+          (samples > 1 && !scene.context.msaa)
+        ) {
+          return;
+        }
 
-      scene.invertClassification = true;
-      scene.invertClassificationColor = new Color(0.25, 0.25, 0.25, 0.25);
+        scene.msaaSamples = samples;
+        scene.invertClassification = true;
+        scene.invertClassificationColor = new Color(0.25, 0.25, 0.25, 0.25);
 
-      boxInstance.attributes.show = new ShowGeometryInstanceAttribute(true);
+        boxInstance.attributes.show = new ShowGeometryInstanceAttribute(true);
 
-      primitive = new ClassificationPrimitive({
-        geometryInstances: boxInstance,
-        asynchronous: false,
+        primitive = new ClassificationPrimitive({
+          geometryInstances: boxInstance,
+          asynchronous: false,
+        });
+
+        scene.camera.setView({ destination: rectangle });
+
+        const invertedColor = new Array(4);
+        invertedColor[0] = Color.floatToByte(
+          Color.byteToFloat(depthColor[0]) *
+            scene.invertClassificationColor.red *
+            scene.invertClassificationColor.alpha,
+        );
+        invertedColor[1] = Color.floatToByte(
+          Color.byteToFloat(depthColor[1]) *
+            scene.invertClassificationColor.green *
+            scene.invertClassificationColor.alpha,
+        );
+        invertedColor[2] = Color.floatToByte(
+          Color.byteToFloat(depthColor[2]) *
+            scene.invertClassificationColor.blue *
+            scene.invertClassificationColor.alpha,
+        );
+        invertedColor[3] = 255;
+
+        scene.primitives.add(tilesetPrimitive);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), invertedColor);
+
+        scene.primitives.add(primitive);
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), boxColor);
+
+        primitive.getGeometryInstanceAttributes("box").show = [0];
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), depthColor);
+
+        scene.invertClassification = false;
       });
+    }
 
-      scene.camera.setView({ destination: rectangle });
-
-      const invertedColor = new Array(4);
-      invertedColor[0] = Color.floatToByte(
-        Color.byteToFloat(depthColor[0]) *
-          scene.invertClassificationColor.red *
-          scene.invertClassificationColor.alpha,
-      );
-      invertedColor[1] = Color.floatToByte(
-        Color.byteToFloat(depthColor[1]) *
-          scene.invertClassificationColor.green *
-          scene.invertClassificationColor.alpha,
-      );
-      invertedColor[2] = Color.floatToByte(
-        Color.byteToFloat(depthColor[2]) *
-          scene.invertClassificationColor.blue *
-          scene.invertClassificationColor.alpha,
-      );
-      invertedColor[3] = 255;
-
-      scene.primitives.add(tilesetPrimitive);
-      expectWebGPUPixels(await readWebGPUScenePixels(scene), invertedColor);
-
-      scene.primitives.add(primitive);
-      expectWebGPUPixels(await readWebGPUScenePixels(scene), boxColor);
-
-      primitive.getGeometryInstanceAttributes("box").show = [0];
-      expectWebGPUPixels(await readWebGPUScenePixels(scene), depthColor);
-
-      scene.invertClassification = false;
-    });
+    testTranslucentInvertClassification(1);
+    testTranslucentInvertClassification(4);
 
     it("renders bounding volume with debugShowBoundingVolume", async function () {
       if (!ClassificationPrimitive.isSupported(scene)) {

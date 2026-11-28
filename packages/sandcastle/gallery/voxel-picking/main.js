@@ -117,7 +117,20 @@ const customShader = new Cesium.CustomShader({
   },
 });
 
+const pickedCoordinate = document.getElementById("pickedCoordinate");
+const pickedColor = document.getElementById("pickedColor");
+let pickSequence = 0;
+
+function clearSelection() {
+  pickedCoordinate.textContent = "Sample center";
+  pickedColor.style.backgroundColor = "";
+  customShader.setUniform("u_selectedTile", -1);
+  customShader.setUniform("u_selectedSample", -1);
+}
+
 function createPrimitive(provider) {
+  ++pickSequence;
+  clearSelection();
   viewer.scene.primitives.removeAll();
 
   const voxelPrimitive = new Cesium.VoxelPrimitive({
@@ -168,22 +181,23 @@ Sandcastle.addToolbarMenu([
 ]);
 
 const handler = new Cesium.ScreenSpaceEventHandler(scene.canvas);
-const pickedCoordinate = document.getElementById("pickedCoordinate");
-const pickedColor = document.getElementById("pickedColor");
 handler.setInputAction(async function (movement) {
-  const mousePosition = movement.endPosition;
-  const voxelCell = await scene.pickVoxel(mousePosition);
+  const sequence = ++pickSequence;
+  const voxelCell = await scene.pickVoxel(movement.endPosition);
+  if (sequence !== pickSequence) {
+    return;
+  }
   if (!Cesium.defined(voxelCell)) {
+    clearSelection();
     return;
   }
   const { tileIndex, sampleIndex, orientedBoundingBox } = voxelCell;
   const [x, y, z] = Object.values(orientedBoundingBox.center).map(Math.round);
-  pickedCoordinate.innerHTML = `Sample center x = ${x}, y = ${y}, z = ${z}`;
+  pickedCoordinate.textContent = `Sample center x = ${x}, y = ${y}, z = ${z}`;
   const rgbaValues = voxelCell.getProperty("color");
   const color = new Cesium.Color(...rgbaValues);
   pickedColor.style.backgroundColor = color.toCssColorString();
 
-  const { customShader } = voxelCell.primitive;
   customShader.setUniform("u_selectedTile", tileIndex);
   customShader.setUniform("u_selectedSample", sampleIndex);
 }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);

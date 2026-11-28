@@ -65,6 +65,22 @@ struct SurfaceFragment {
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
 
+fn terrainSlope(world: vec3f, normalEC: vec3f) -> f32 {
+  let up = normalize(world * uniforms.inverseRadii.xyz);
+  let upEC = normalize((uniforms.view * vec4f(up, 0.0)).xyz);
+  return acos(clamp(dot(upEC, normalize(normalEC)), -1.0, 1.0));
+}
+
+fn terrainAspect(world: vec3f, normalEC: vec3f) -> f32 {
+  let up = normalize(world * uniforms.inverseRadii.xyz);
+  let east = normalize(vec3f(-up.y, up.x, 0.0));
+  let north = cross(up, east);
+  let normal = normalize(normalEC);
+  let x = dot(normal, (uniforms.view * vec4f(east, 0.0)).xyz);
+  let y = dot(normal, (uniforms.view * vec4f(north, 0.0)).xyz);
+  return fract(atan2(y, x) / 6.283185307 + 1.0);
+}
+
 IMAGERY_BINDINGS
 
 fn decompress(value: f32) -> vec2f {

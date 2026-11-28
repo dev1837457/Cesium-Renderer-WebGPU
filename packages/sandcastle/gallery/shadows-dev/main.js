@@ -333,7 +333,7 @@ function updateSettings() {
   scene.skyAtmosphere.show = viewModel.globe;
 }
 
-const sunCamera = scene._sunCamera;
+const sunCamera = scene._shadowMapCamera;
 const fixedLightCamera = new Cesium.Camera(scene);
 const pointLightCamera = new Cesium.Camera(scene);
 const spotLightCamera = new Cesium.Camera(scene);
@@ -382,8 +382,9 @@ function updateShadows() {
     };
   }
 
+  const nextShadowMap = new Cesium.ShadowMap(shadowOptions);
   scene.shadowMap.destroy();
-  scene.shadowMap = new Cesium.ShadowMap(shadowOptions);
+  scene.shadowMap = nextShadowMap;
 
   shadowMap = scene.shadowMap;
   shadowMap.enabled = true;

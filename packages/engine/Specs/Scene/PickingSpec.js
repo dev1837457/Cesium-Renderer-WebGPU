@@ -523,6 +523,21 @@ describe(
           expect(voxelCell.sampleIndex).toBe(sampleIndex);
         });
 
+        it("discards a voxel pick when its primitive is removed during readback", async function () {
+          const primitive = await addVoxelPrimitive(
+            await Cesium3DTilesVoxelProvider.fromUrl(voxelTilesetUrl),
+          );
+          spyOn(scene, "pick").and.resolveTo({ primitive });
+          spyOn(scene._picking, "pickVoxelCoordinate").and.callFake(
+            async () => {
+              scene.primitives.remove(primitive);
+              return new Uint8Array([0, 0, 0, 1]);
+            },
+          );
+
+          expect(await scene.pickVoxel(canvasCenter)).toBeUndefined();
+        });
+
         it("returns undefined when no voxel sample is rendered at the pick position", async function () {
           const primitive = await addVoxelPrimitive(
             await Cesium3DTilesVoxelProvider.fromUrl(voxelTilesetUrl),

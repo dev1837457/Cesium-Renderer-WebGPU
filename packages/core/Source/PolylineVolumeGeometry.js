@@ -140,7 +140,7 @@ function computeAttributes(
     primitiveType: PrimitiveType.TRIANGLES,
   });
 
-  if (vertexFormat.normal) {
+  if (vertexFormat.normal || vertexFormat.tangent || vertexFormat.bitangent) {
     geometry = GeometryPipeline.computeNormal(geometry);
   }
 
@@ -152,9 +152,11 @@ function computeAttributes(
         "polyline-volume-tangent-bitangent",
         "Unable to compute tangents and bitangents for polyline volume geometry",
       );
-      //TODO https://github.com/CesiumGS/cesium/issues/3609
     }
 
+    if (!vertexFormat.normal) {
+      geometry.attributes.normal = undefined;
+    }
     if (!vertexFormat.tangent) {
       geometry.attributes.tangent = undefined;
     }

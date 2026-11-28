@@ -116,8 +116,6 @@ describe(
       "./Data/Models/glTF-2.0/TwoSidedPlane/glTF/TwoSidedPlane.gltf";
     const vertexColorTestUrl =
       "./Data/Models/glTF-2.0/VertexColorTest/glTF/VertexColorTest.gltf";
-    const emissiveTextureUrl =
-      "./Data/Models/glTF-2.0/BoxEmissive/glTF/BoxEmissive.gltf";
     const boomBoxUrl =
       "./Data/Models/glTF-2.0/BoomBox/glTF-pbrSpecularGlossiness/BoomBox.gltf";
     const boxSpecularUrl =
@@ -744,15 +742,22 @@ describe(
       );
     });
 
-    // This test does not yet work since models without normals are
-    // rendered as unlit. See https://github.com/CesiumGS/cesium/issues/6506
-    xit("renders model with emissive texture", async function () {
-      const resource = Resource.createIfNeeded(emissiveTextureUrl);
+    it("renders model with emissive texture", async function () {
+      const resource = Resource.createIfNeeded(boxTexturedGltfUrl);
       const gltf = await resource.fetchJson();
+      // Use a mesh with normals so the lit glTF material evaluates emission.
+      const material = gltf.materials[0];
+      material.emissiveTexture = material.pbrMetallicRoughness.baseColorTexture;
+      material.emissiveFactor = [1.0, 0.0, 0.0];
+      material.pbrMetallicRoughness = {
+        baseColorFactor: [0.0, 0.0, 0.0, 1.0],
+        metallicFactor: 0.0,
+      };
       await loadAndZoomToModelAsync(
         {
           gltf: gltf,
-          basePath: emissiveTextureUrl,
+          basePath: boxTexturedGltfUrl,
+          incrementallyLoadTextures: false,
         },
         scene,
       );

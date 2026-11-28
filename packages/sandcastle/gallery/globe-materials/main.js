@@ -22,7 +22,7 @@ function getElevationContourMaterial() {
       },
       components: {
         diffuse:
-          "contourMaterial.alpha == 0.0 ? elevationRampMaterial.diffuse : contourMaterial.diffuse",
+          "select(contourMaterial.diffuse, elevationRampMaterial.diffuse, contourMaterial.alpha == 0.0)",
         alpha: "max(contourMaterial.alpha, elevationRampMaterial.alpha)",
       },
     },
@@ -45,7 +45,7 @@ function getSlopeContourMaterial() {
       },
       components: {
         diffuse:
-          "contourMaterial.alpha == 0.0 ? slopeRampMaterial.diffuse : contourMaterial.diffuse",
+          "select(contourMaterial.diffuse, slopeRampMaterial.diffuse, contourMaterial.alpha == 0.0)",
         alpha: "max(contourMaterial.alpha, slopeRampMaterial.alpha)",
       },
     },
@@ -68,7 +68,7 @@ function getAspectContourMaterial() {
       },
       components: {
         diffuse:
-          "contourMaterial.alpha == 0.0 ? aspectRampMaterial.diffuse : contourMaterial.diffuse",
+          "select(contourMaterial.diffuse, aspectRampMaterial.diffuse, contourMaterial.alpha == 0.0)",
         alpha: "max(contourMaterial.alpha, aspectRampMaterial.alpha)",
       },
     },

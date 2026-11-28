@@ -32,6 +32,7 @@ const centerHighScratch = new Cartesian3();
 const centerLowScratch = new Cartesian3();
 const center3DScratch = new Cartesian3();
 const center2DScratch = new Cartesian3();
+
 const debugTypes = {
   float: [1, "vec4f(vec3f(value), 1.0)"],
   vec2: [2, "vec4f(value, 0.0, 1.0)"],
@@ -120,7 +121,7 @@ function instanceCenter(batchTable, index, highIndex, lowIndex, result) {
   return Cartesian3.add(high, low, result);
 }
 
-function inDisplayRange(
+export function inDisplayRange(
   batchTable,
   index,
   rangeIndex,
@@ -160,7 +161,6 @@ function inDisplayRange(
     distanceSquared >= range.x * range.x && distanceSquared <= range.y * range.y
   );
 }
-
 function createSource(
   primitive,
   material,

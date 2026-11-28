@@ -18,28 +18,12 @@ fn elevationRamp(input: SurfaceVertex) -> vec4f {
   return textureSample(materialImage, materialSampler, vec2f(fraction, 0.5));
 }
 
-fn terrainSlope(input: SurfaceVertex) -> f32 {
-  let up = normalize(input.world * uniforms.inverseRadii.xyz);
-  let upEC = normalize((uniforms.view * vec4f(up, 0.0)).xyz);
-  return acos(clamp(dot(upEC, normalize(input.normalEC)), -1.0, 1.0));
-}
-
-fn terrainAspect(input: SurfaceVertex) -> f32 {
-  let up = normalize(input.world * uniforms.inverseRadii.xyz);
-  let east = normalize(vec3f(-up.y, up.x, 0.0));
-  let north = cross(up, east);
-  let normal = normalize(input.normalEC);
-  let x = dot(normal, (uniforms.view * vec4f(east, 0.0)).xyz);
-  let y = dot(normal, (uniforms.view * vec4f(north, 0.0)).xyz);
-  return fract(atan2(y, x) / 6.283185307 + 1.0);
-}
-
 fn slopeRamp(input: SurfaceVertex) -> vec4f {
-  return textureSample(materialImage, materialSampler, vec2f(terrainSlope(input) / 1.570796327, 0.5));
+  return textureSample(materialImage, materialSampler, vec2f(terrainSlope(input.world, input.normalEC) / 1.570796327, 0.5));
 }
 
 fn aspectRamp(input: SurfaceVertex) -> vec4f {
-  return textureSample(materialImage, materialSampler, vec2f(terrainAspect(input), 0.5));
+  return textureSample(materialImage, materialSampler, vec2f(terrainAspect(input.world, input.normalEC), 0.5));
 }
 
 fn heightAt(index: i32) -> f32 {

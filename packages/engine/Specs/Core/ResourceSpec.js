@@ -2096,20 +2096,6 @@ describe("Core/Resource", function () {
           });
         });
       });
-
-      xit("can support 2xx HTTP status (other than 200)", function () {
-        return loadWithXhr({
-          method: "POST",
-          url: "http://jsonplaceholder.typicode.com/posts",
-          data: {
-            title: "foo",
-            body: "bar",
-            userId: 1,
-          },
-        }).then(function (result) {
-          expect(JSON.parse(result).id).toEqual(101);
-        });
-      });
     });
 
     describe("URL loading using XHR", function () {
@@ -2211,6 +2197,16 @@ describe("Core/Resource", function () {
         requestConstructorSpy = spyOn(window, "XMLHttpRequest").and.returnValue(
           fakeXHR,
         );
+      });
+
+      it("accepts an HTTP 201 response to a POST", async function () {
+        const promise = loadWithXhr({
+          method: "POST",
+          url: "http://example.invalid/posts",
+          data: JSON.stringify({ title: "example" }),
+        });
+        fakeXHR.simulateHttpResponse(201, '{"id":101}');
+        expect(JSON.parse(await promise)).toEqual({ id: 101 });
       });
 
       describe("returns a promise that rejects when the request", function () {

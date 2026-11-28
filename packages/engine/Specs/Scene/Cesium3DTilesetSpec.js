@@ -2244,22 +2244,29 @@ describe(
       expect(spy).toHaveBeenCalled();
     });
 
-    // https://github.com/CesiumGS/cesium/issues/6482
-    xit("does not request tiles when the request scheduler is full", async function () {
-      viewRootOnly(); // Root tiles are loaded initially
+    it("limits concurrent tile requests to the server capacity", async function () {
+      viewRootOnly();
       const tileset = await Cesium3DTilesTester.loadTileset(scene, tilesetUrl, {
         skipLevelOfDetail: false,
       });
-      // Try to load 4 children. Only 3 requests will go through, 1 will be attempted.
       const oldMaximumRequestsPerServer =
         RequestScheduler.maximumRequestsPerServer;
       RequestScheduler.maximumRequestsPerServer = 3;
-      viewAllTiles();
-      scene.renderForSpecs();
-      expect(tileset._statistics.numberOfPendingRequests).toEqual(3);
-      expect(tileset._statistics.numberOfAttemptedRequests).toEqual(1);
-      RequestScheduler.maximumRequestsPerServer = oldMaximumRequestsPerServer;
-      return Cesium3DTilesTester.waitForTilesLoaded(scene, tileset);
+      try {
+        viewAllTiles();
+        scene.renderForSpecs();
+        // Tile traversal queues requests, and the scheduler enforces the
+        // server limit when it starts them.
+        RequestScheduler.update();
+        expect(
+          RequestScheduler.numberOfActiveRequestsByServer(
+            tileset.root._serverKey,
+          ),
+        ).toBe(3);
+      } finally {
+        RequestScheduler.maximumRequestsPerServer = oldMaximumRequestsPerServer;
+      }
+      await Cesium3DTilesTester.waitForTilesLoaded(scene, tileset);
     });
 
     it("load progress events are raised", async function () {

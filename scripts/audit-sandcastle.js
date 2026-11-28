@@ -1,7 +1,9 @@
 import { chromium, webkit } from "@playwright/test";
 import { globSync } from "node:fs";
 import { basename, dirname } from "node:path";
+import auditInteractions from "./audit-sandcastle-interactions.js";
 
+const interact = process.env.SANDCASTLE_AUDIT_INTERACTIONS === "1";
 const engine = process.env.SANDCASTLE_BROWSER ?? "chromium";
 const launchers = { chromium, webkit };
 const launcher = launchers[engine];
@@ -127,13 +129,16 @@ await Promise.all(
           try {
             record = await auditExample(session.context, slug);
           } catch (error) {
-            if (session.browser.isConnected()) {
+            if (
+              session.browser.isConnected() &&
+              !/has been closed|target crashed/i.test(error.message)
+            ) {
               throw error;
             }
             record = {
               slug,
               complete: false,
-              infrastructureError: "Browser disconnected",
+              infrastructureError: "Browser or context closed",
             };
           }
           if (record.infrastructureError === undefined) {
@@ -176,6 +181,7 @@ async function auditExample(context, slug) {
     pageCrashed = true;
   });
   const errors = [];
+  const actions = [];
   const failedRequests = new Set();
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("response", (response) => {
@@ -209,6 +215,10 @@ async function auditExample(context, slug) {
     );
     // Give content requests and the initial render loop time to report failures.
     await page.waitForTimeout(1500);
+    if (interact) {
+      await auditInteractions(page, actions);
+      await page.waitForTimeout(700);
+    }
   } catch (error) {
     errors.push(error.message);
   }
@@ -233,6 +243,7 @@ async function auditExample(context, slug) {
   const active = probes.filter(Boolean);
   return {
     slug,
+    ...(interact ? { actions } : {}),
     complete: active.some((probe) => probe.complete),
     webgpu: active.reduce((total, probe) => total + probe.webgpu, 0),
     submissions: active.reduce((total, probe) => total + probe.submissions, 0),

@@ -6,8 +6,6 @@ import {
   DistanceDisplayConditionGeometryInstanceAttribute,
   Ellipsoid,
   GeometryInstance,
-  HeadingPitchRange,
-  Math as CesiumMath,
   Rectangle,
   RectangleGeometry,
   ShowGeometryInstanceAttribute,
@@ -32,7 +30,6 @@ describe(
   "Scene/GroundPolylinePrimitive",
   function () {
     let scene;
-    let context;
 
     let ellipsoid;
 
@@ -59,8 +56,6 @@ describe(
       });
       scene.postProcessStages.fxaa.enabled = false;
       scene.msaaSamples = 1;
-
-      context = scene.context;
 
       ellipsoid = Ellipsoid.WGS84;
       return GroundPolylinePrimitive.initializeTerrainHeights();
@@ -711,78 +706,42 @@ describe(
       );
     });
 
-    xit("renders with distance display condition per instance attribute", async function () {
-      if (!context.floatingPointTexture) {
-        return;
-      }
-
+    it("renders with distance display condition per instance attribute", async function () {
       if (!GroundPolylinePrimitive.isSupported(scene)) {
         return;
       }
 
-      const near = 10.0;
-      const far = 1000.0;
-
-      const geometryInstance = new GeometryInstance({
-        geometry: new GroundPolylineGeometry({
-          positions: positions,
-          granularity: 0.0,
-          width: 1000.0,
-          loop: false,
-          ellipsoid: ellipsoid,
+      const instance = groundPolylineInstance;
+      instance.attributes.distanceDisplayCondition =
+        new DistanceDisplayConditionGeometryInstanceAttribute(0.0, 1.0e9);
+      groundPolylinePrimitive = scene.groundPrimitives.add(
+        new GroundPolylinePrimitive({
+          geometryInstances: instance,
+          appearance: new PolylineColorAppearance(),
+          asynchronous: false,
         }),
-        id: "polyline on terrain",
-        attributes: {
-          distanceDisplayCondition:
-            new DistanceDisplayConditionGeometryInstanceAttribute(near, far),
-          color: polylineColorAttribute,
-        },
-      });
-
-      groundPolylinePrimitive = new GroundPolylinePrimitive({
-        geometryInstances: geometryInstance,
-        asynchronous: false,
-      });
-
+      );
       scene.groundPrimitives.add(depthRectanglePrimitive);
-      scene.groundPrimitives.add(groundPolylinePrimitive);
       scene.camera.lookAt(lookPosition, Cartesian3.UNIT_Z);
-      scene.renderForSpecs();
 
-      const boundingSphere =
-        groundPolylinePrimitive.getGeometryInstanceAttributes(
-          "polyline on terrain",
-        ).boundingSphere;
-      const center = boundingSphere.center;
-      const radius = boundingSphere.radius;
+      function expectPolyline(visible) {
+        return renderAndCall(function (rgba) {
+          expect(
+            coordinateOfPixelColor(rgba, polylineColor) !== undefined,
+          ).toBe(visible);
+        });
+      }
 
-      scene.camera.lookAt(
-        center,
-        new HeadingPitchRange(0.0, -CesiumMath.PI_OVER_TWO, radius),
+      await expectPolyline(true);
+
+      const attributes = groundPolylinePrimitive.getGeometryInstanceAttributes(
+        instance.id,
       );
-      await renderAndCall(function (rgba) {
-        expect(coordinateOfPixelColor(rgba, depthColor)).toBeDefined();
-      });
+      attributes.distanceDisplayCondition = new Float32Array([1.0e8, 1.0e9]);
+      await expectPolyline(false);
 
-      scene.camera.lookAt(
-        center,
-        new HeadingPitchRange(
-          0.0,
-          -CesiumMath.PI_OVER_TWO,
-          radius + near + 1.0,
-        ),
-      );
-      await renderAndCall(function (rgba) {
-        expect(coordinateOfPixelColor(rgba, depthColor)).toBeUndefined();
-      });
-
-      scene.camera.lookAt(
-        center,
-        new HeadingPitchRange(0.0, -CesiumMath.PI_OVER_TWO, radius + far + 1.0),
-      );
-      await renderAndCall(function (rgba) {
-        expect(coordinateOfPixelColor(rgba, depthColor)).toBeDefined();
-      });
+      attributes.distanceDisplayCondition = new Float32Array([0.0, 1.0e9]);
+      await expectPolyline(true);
     });
 
     it("getGeometryInstanceAttributes returns same object each time", async function () {

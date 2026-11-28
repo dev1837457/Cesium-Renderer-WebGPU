@@ -13,7 +13,27 @@ const bumpTexelSize = "(1.0 / vec2f(textureDimensions(image)))";
 const bumpHeight = `${imageSample}.channel`;
 const bumpRight = `textureSample(image, imageSampler, fabricTextureUv(${bumpCoordinates} + vec2f(${bumpTexelSize}.x, 0.0))).channel`;
 const bumpAbove = `textureSample(image, imageSampler, fabricTextureUv(${bumpCoordinates} + vec2f(0.0, ${bumpTexelSize}.y))).channel`;
+function terrainRampSource(coordinate) {
+  return {
+    uniforms: ["image"],
+    source: `
+    fn getMaterial(input: FabricMaterialInput, image: texture_2d<f32>, imageSampler: sampler) -> FabricMaterialComponents {
+      var result = defaultFabricMaterial(input);
+      let color = textureSample(image, imageSampler, vec2f(${coordinate}, 0.5));
+      result.diffuse = color.rgb;
+      result.alpha = color.a;
+      return result;
+    }`,
+  };
+}
+
 const terrainSources = {
+  [Material.SlopeRampMaterialType]: terrainRampSource(
+    "terrainSlope(input.world, input.terrainNormalEC) / 1.570796327",
+  ),
+  [Material.AspectRampMaterialType]: terrainRampSource(
+    "terrainAspect(input.world, input.terrainNormalEC)",
+  ),
   [Material.WaterMaskType]: {
     uniforms: ["waterColor", "landColor"],
     source: `
@@ -260,7 +280,7 @@ function createFabricMaterial(material, firstBinding, globe = false) {
   if (globe) {
     declarations.push(`
       fn renderGlobeFabricMaterial(input: SurfaceVertex) -> vec4f {
-        return renderFabricMaterialAtHeight(input.uv.xy, input.positionEC, input.height, uniforms.pixelRatio);
+        return renderFabricMaterialAtHeight(input.uv.xy, input.positionEC, input.height, uniforms.pixelRatio, input.world, input.normalEC);
       }
     `);
   }

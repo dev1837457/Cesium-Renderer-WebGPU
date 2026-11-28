@@ -1403,7 +1403,12 @@ GeometryPipeline.computeTangentAndBitangent = function (geometry) {
     const t1 = st[i12 + 1] - wy;
     const t2 = st[i22 + 1] - wy;
 
-    const r = 1.0 / ((st[i12] - wx) * t2 - (st[i22] - wx) * t1);
+    const determinant = (st[i12] - wx) * t2 - (st[i22] - wx) * t1;
+    if (determinant === 0.0) {
+      // A collapsed UV triangle does not define a tangent direction.
+      continue;
+    }
+    const r = 1.0 / determinant;
     const sdirx = (t2 * (vertices[i13] - ux) - t1 * (vertices[i23] - ux)) * r;
     const sdiry =
       (t2 * (vertices[i13 + 1] - uy) - t1 * (vertices[i23 + 1] - uy)) * r;
@@ -1435,7 +1440,12 @@ GeometryPipeline.computeTangentAndBitangent = function (geometry) {
     const t = Cartesian3.fromArray(tan1, i03, tScratch);
     const scalar = Cartesian3.dot(n, t);
     Cartesian3.multiplyByScalar(n, scalar, normalScale);
-    Cartesian3.normalize(Cartesian3.subtract(t, normalScale, t), t);
+    Cartesian3.subtract(t, normalScale, t);
+    if (Cartesian3.magnitudeSquared(t) === 0.0) {
+      Cartesian3.mostOrthogonalAxis(n, t);
+      Cartesian3.cross(n, t, t);
+    }
+    Cartesian3.normalize(t, t);
 
     tangentValues[i03] = t.x;
     tangentValues[i13] = t.y;
