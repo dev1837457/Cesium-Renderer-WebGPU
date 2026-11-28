@@ -1,0 +1,23 @@
+name: check-cla
+on:
+  pull_request_target:
+    types: [opened]
+
+jobs:
+  check-cla:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/install-dependencies
+        with:
+          working-directory: ./.github/actions/check-for-CLA
+      - name: run script
+        working-directory: ./.github/actions/check-for-CLA
+        run: node index.js
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PULL_REQUEST_ID: ${{ github.event.number }}
+          MICROSOFT_GRAPH_INFO_JSON: ${{ secrets.MICROSOFT_GRAPH_INFO_JSON }}

@@ -1,0 +1,42 @@
+id: no-jsdoc-class-declaration-params
+valid:
+  - >
+    /**
+     * Constructor description.
+     * @param {string} a
+     * @param {string} b
+     */
+    function MyClass (a, b) {}
+  - >
+    /**
+     * Class description.
+     */
+    class MyClass () {
+      /**
+       * Constructor description.
+       * @param {string} a
+       * @param {string} b
+       */
+      constructor(a, b) {}
+    }
+  - >
+    class MyClass () {
+      /** @exception {DeveloperError} Fails during Mercury retrograde. */
+      constructor(a, b) {}
+    }
+invalid:
+  - >
+    /**
+     * Class description.
+     * @param {string} a
+     * @param {string} b
+     */
+    class MyClass () {
+      /** Constructor description. */
+      constructor(a, b) {}
+    }
+  - >
+    /** @exception {DeveloperError} Fails during Mercury retrograde. */
+    class MyClass () {
+      constructor(a, b) {}
+    }
