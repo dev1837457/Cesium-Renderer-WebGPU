@@ -334,14 +334,52 @@ function createBindings(count, options, vectors, material, usesWaterMask) {
     baseUniformFloats + Math.max(1, count) * layerUniformFloats,
   );
   const pipelineBindings = new BindGroupCache();
+  let packedDrawRevision;
+  values[93] = clippedByBoundaries ? 1 : 0;
+  values[95] = useWebMercatorProjection ? 1 : 0;
+  values[124] = enableLighting ? 1.0 : 0.0;
+  values[125] = hasVertexNormals ? 1.0 : 0.0;
+  values[178] = enableFog ? 1.0 : 0.0;
+  values[179] = showGroundAtmosphere ? 1.0 : 0.0;
+  values[183] = enableLighting && dynamicAtmosphereLighting ? 1.0 : 0.0;
+  values[184] = perFragmentGroundAtmosphere ? 1.0 : 0.0;
 
   return (pipeline, command, context) => {
     const uniformMap = command.uniformMap;
     const state = context.uniformState;
+
+    // Every tile in a viewport and frustum uses the same camera and lighting.
+    // The uniform upload copies the packed bytes before the next tile draw.
+    const revision = state._drawUniformRevision;
+    if (packedDrawRevision !== revision) {
+      packedDrawRevision = revision;
+      Matrix4.pack(state.viewProjection, values, 48);
+      values[84] = state.currentFrustum.x;
+      values[85] = state.farDepthFromNearPlusOne;
+      values[86] = state.oneOverLog2FarDepthFromNearPlusOne;
+      values[90] = frameState.mapProjection.ellipsoid.minimumRadius;
+      values[91] = state.pixelRatio;
+      Matrix4.pack(state.view, values, 100);
+      Cartesian3.pack(state.lightDirectionEC, values, 116);
+      Cartesian3.pack(state.lightColor, values, 120);
+      values[130] = Cartesian3.magnitude(frameState.camera.positionWC);
+      const ellipsoid = frameState.mapProjection.ellipsoid;
+      Cartesian3.pack(ellipsoid.oneOverRadiiSquared, values, 132);
+      Cartesian3.pack(frameState.camera.positionWC, values, 164);
+      Cartesian3.pack(
+        dynamicAtmosphereLightingFromSun
+          ? state.sunDirectionWC
+          : state.lightDirectionWC,
+        values,
+        180,
+      );
+      values[186] = state.fogVisualDensityScalar;
+      values[190] = state.fogDensity;
+      values[191] = state.gamma;
+    }
     Matrix4.pack(uniformMap.u_modifiedModelViewProjection(), values, 0);
     Matrix4.pack(uniformMap.u_scaleAndBias(), values, 16);
     Matrix4.pack(uniformMap.u_modifiedModelView(), values, 32);
-    Matrix4.pack(state.viewProjection, values, 48);
     Cartesian4.pack(uniformMap.u_initialColor(), values, 64);
     Cartesian4.pack(uniformMap.u_tileRectangle(), values, 68);
     Cartesian3.pack(uniformMap.u_center3D(), values, 72);
@@ -350,32 +388,17 @@ function createBindings(count, options, vectors, material, usesWaterMask) {
     Cartesian2.pack(uniformMap.u_minMaxHeight(), values, 80);
     values[82] = frameState.morphTime;
     values[83] = frameState.mode;
-    values[84] = state.currentFrustum.x;
-    values[85] = state.farDepthFromNearPlusOne;
-    values[86] = state.oneOverLog2FarDepthFromNearPlusOne;
     values[87] = frameState.useLogDepth ? 1 : 0;
     Cartesian2.pack(
       uniformMap.u_verticalExaggerationAndRelativeHeight(),
       values,
       88,
     );
-    values[90] = frameState.mapProjection.ellipsoid.minimumRadius;
-    values[91] = state.pixelRatio;
     values[92] = state.splitPosition ?? 0;
-    values[93] = clippedByBoundaries ? 1 : 0;
-    values[95] = useWebMercatorProjection ? 1 : 0;
     Cartesian4.pack(uniformMap.u_cartographicLimitRectangle(), values, 96);
-    Matrix4.pack(state.view, values, 100);
-    Cartesian3.pack(state.lightDirectionEC, values, 116);
-    Cartesian3.pack(state.lightColor, values, 120);
-    values[124] = enableLighting ? 1.0 : 0.0;
-    values[125] = hasVertexNormals ? 1.0 : 0.0;
     values[126] = uniformMap.u_lambertDiffuseMultiplier();
     values[127] = uniformMap.u_vertexShadowDarkness();
     Cartesian2.pack(uniformMap.u_lightingFadeDistance(), values, 128);
-    values[130] = Cartesian3.magnitude(frameState.camera.positionWC);
-    const ellipsoid = frameState.mapProjection.ellipsoid;
-    Cartesian3.pack(ellipsoid.oneOverRadiiSquared, values, 132);
     if (enableClippingPlanes) {
       Matrix4.pack(uniformMap.u_clippingPlanesMatrix(), values, 136);
       Color.pack(uniformMap.u_clippingPlanesEdgeStyle(), values, 152);
@@ -389,30 +412,15 @@ function createBindings(count, options, vectors, material, usesWaterMask) {
         (Math.abs(state.projection[5]) * context.drawingBufferHeight);
       values[160] = state.projection[15] === 1.0 ? 1.0 : 0.0;
     }
-    Cartesian3.pack(frameState.camera.positionWC, values, 164);
     Cartesian3.pack(uniformMap.u_atmosphereRayleighCoefficient(), values, 168);
     values[171] = uniformMap.u_atmosphereRayleighScaleHeight();
     Cartesian3.pack(uniformMap.u_atmosphereMieCoefficient(), values, 172);
     values[175] = uniformMap.u_atmosphereMieScaleHeight();
     values[176] = uniformMap.u_atmosphereLightIntensity();
     values[177] = uniformMap.u_atmosphereMieAnisotropy();
-    values[178] = enableFog ? 1.0 : 0.0;
-    values[179] = showGroundAtmosphere ? 1.0 : 0.0;
-    Cartesian3.pack(
-      dynamicAtmosphereLightingFromSun
-        ? state.sunDirectionWC
-        : state.lightDirectionWC,
-      values,
-      180,
-    );
-    values[183] = enableLighting && dynamicAtmosphereLighting ? 1.0 : 0.0;
-    values[184] = perFragmentGroundAtmosphere ? 1.0 : 0.0;
     values[185] = frameState.highDynamicRange ? 1.0 : 0.0;
-    values[186] = state.fogVisualDensityScalar;
     values[187] = uniformMap.u_minimumBrightness();
     Cartesian2.pack(uniformMap.u_nightFadeDistance(), values, 188);
-    values[190] = state.fogDensity;
-    values[191] = state.gamma;
     Cartesian3.pack(
       colorCorrect ? uniformMap.u_hsbShift() : Cartesian3.ZERO,
       values,

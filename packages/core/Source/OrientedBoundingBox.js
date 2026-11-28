@@ -797,106 +797,33 @@ class OrientedBoundingBox {
       result = new Interval();
     }
 
-    let minDist = Number.POSITIVE_INFINITY;
-    let maxDist = Number.NEGATIVE_INFINITY;
-
-    const center = box.center;
+    const distance = Cartesian3.dot(
+      direction,
+      Cartesian3.subtract(box.center, position, scratchToCenter),
+    );
+    // Each half-axis contributes independently to the extreme projection.
     const halfAxes = box.halfAxes;
-
-    const u = Matrix3.getColumn(halfAxes, 0, scratchCartesianU);
-    const v = Matrix3.getColumn(halfAxes, 1, scratchCartesianV);
-    const w = Matrix3.getColumn(halfAxes, 2, scratchCartesianW);
-
-    // project first corner
-    const corner = Cartesian3.add(u, v, scratchCorner);
-    Cartesian3.add(corner, w, corner);
-    Cartesian3.add(corner, center, corner);
-
-    const toCenter = Cartesian3.subtract(corner, position, scratchToCenter);
-    let mag = Cartesian3.dot(direction, toCenter);
-
-    minDist = Math.min(mag, minDist);
-    maxDist = Math.max(mag, maxDist);
-
-    // project second corner
-    Cartesian3.add(center, u, corner);
-    Cartesian3.add(corner, v, corner);
-    Cartesian3.subtract(corner, w, corner);
-
-    Cartesian3.subtract(corner, position, toCenter);
-    mag = Cartesian3.dot(direction, toCenter);
-
-    minDist = Math.min(mag, minDist);
-    maxDist = Math.max(mag, maxDist);
-
-    // project third corner
-    Cartesian3.add(center, u, corner);
-    Cartesian3.subtract(corner, v, corner);
-    Cartesian3.add(corner, w, corner);
-
-    Cartesian3.subtract(corner, position, toCenter);
-    mag = Cartesian3.dot(direction, toCenter);
-
-    minDist = Math.min(mag, minDist);
-    maxDist = Math.max(mag, maxDist);
-
-    // project fourth corner
-    Cartesian3.add(center, u, corner);
-    Cartesian3.subtract(corner, v, corner);
-    Cartesian3.subtract(corner, w, corner);
-
-    Cartesian3.subtract(corner, position, toCenter);
-    mag = Cartesian3.dot(direction, toCenter);
-
-    minDist = Math.min(mag, minDist);
-    maxDist = Math.max(mag, maxDist);
-
-    // project fifth corner
-    Cartesian3.subtract(center, u, corner);
-    Cartesian3.add(corner, v, corner);
-    Cartesian3.add(corner, w, corner);
-
-    Cartesian3.subtract(corner, position, toCenter);
-    mag = Cartesian3.dot(direction, toCenter);
-
-    minDist = Math.min(mag, minDist);
-    maxDist = Math.max(mag, maxDist);
-
-    // project sixth corner
-    Cartesian3.subtract(center, u, corner);
-    Cartesian3.add(corner, v, corner);
-    Cartesian3.subtract(corner, w, corner);
-
-    Cartesian3.subtract(corner, position, toCenter);
-    mag = Cartesian3.dot(direction, toCenter);
-
-    minDist = Math.min(mag, minDist);
-    maxDist = Math.max(mag, maxDist);
-
-    // project seventh corner
-    Cartesian3.subtract(center, u, corner);
-    Cartesian3.subtract(corner, v, corner);
-    Cartesian3.add(corner, w, corner);
-
-    Cartesian3.subtract(corner, position, toCenter);
-    mag = Cartesian3.dot(direction, toCenter);
-
-    minDist = Math.min(mag, minDist);
-    maxDist = Math.max(mag, maxDist);
-
-    // project eighth corner
-    Cartesian3.subtract(center, u, corner);
-    Cartesian3.subtract(corner, v, corner);
-    Cartesian3.subtract(corner, w, corner);
-
-    Cartesian3.subtract(corner, position, toCenter);
-    mag = Cartesian3.dot(direction, toCenter);
-
-    minDist = Math.min(mag, minDist);
-    maxDist = Math.max(mag, maxDist);
-
-    result.start = minDist;
-    result.stop = maxDist;
+    const radius =
+      Math.abs(
+        Cartesian3.dot(
+          direction,
+          Matrix3.getColumn(halfAxes, 0, scratchCartesianU),
+        ),
+      ) +
+      Math.abs(
+        Cartesian3.dot(
+          direction,
+          Matrix3.getColumn(halfAxes, 1, scratchCartesianV),
+        ),
+      ) +
+      Math.abs(
+        Cartesian3.dot(
+          direction,
+          Matrix3.getColumn(halfAxes, 2, scratchCartesianW),
+        ),
+      );
+    result.start = distance - radius;
+    result.stop = distance + radius;
     return result;
   }
 
@@ -1254,7 +1181,6 @@ const scratchValidAxis2 = new Cartesian3();
 const scratchValidAxis3 = new Cartesian3();
 const scratchPPrime = new Cartesian3();
 
-const scratchCorner = new Cartesian3();
 const scratchToCenter = new Cartesian3();
 
 const scratchXAxis = new Cartesian3();

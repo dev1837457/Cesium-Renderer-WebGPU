@@ -7,6 +7,33 @@ import {
 import FramebufferManager from "../Renderer/FramebufferManager.js";
 import RenderState from "../Renderer/RenderState.js";
 import pickDepthShader from "../Shaders/WebGPU/PickDepth.js";
+import StencilConstants from "./StencilConstants.js";
+
+const pickTileDepthShader = /* wgsl */ `
+${pickDepthShader}
+@group(0) @binding(2) var tileStencil: texture_2d<u32>;
+
+@fragment fn pickTileDepth(@location(0) uv: vec2f) -> @location(0) f32 {
+  let texel = texelAt(uv, textureDimensions(depthTexture));
+  let depth = textureLoad(depthTexture, texel, 0);
+  let selected = selectPickDepth(uv, depth);
+  if (selected != depth && (textureLoad(tileStencil, texel, 0).r & ${StencilConstants.CESIUM_3D_TILE_MASK}u) != 0u) {
+    return depth;
+  }
+  return selected;
+}
+`;
+const stencilViews = new WeakMap();
+
+function getStencilView(texture) {
+  const gpuTexture = texture.gpuTexture;
+  let resource = stencilViews.get(gpuTexture);
+  if (resource === undefined) {
+    resource = { view: gpuTexture.createView({ aspect: "stencil-only" }) };
+    stencilViews.set(gpuTexture, resource);
+  }
+  return resource;
+}
 
 /**
  * @alias PickDepth
@@ -21,6 +48,7 @@ function PickDepth() {
   });
 
   this._textureToCopy = undefined;
+  this._copyDepthCommands = [];
   this._copyDepthCommand = undefined;
 }
 
@@ -37,35 +65,47 @@ function updateFramebuffers(pickDepth, context, depthTexture) {
   pickDepth._framebuffer.update(context, width, height);
 }
 
-function updateCopyCommands(pickDepth, context, depthTexture) {
-  if (!defined(pickDepth._copyDepthCommand)) {
-    pickDepth._copyDepthCommand = context.createViewportQuadCommand(
-      pickDepthShader,
+function updateCopyCommands(
+  pickDepth,
+  context,
+  depthTexture,
+  resolveTileDepth,
+) {
+  const index = Number(resolveTileDepth);
+  let command = pickDepth._copyDepthCommands[index];
+  if (!defined(command)) {
+    command = context.createViewportQuadCommand(
+      resolveTileDepth ? pickTileDepthShader : pickDepthShader,
       {
+        fragmentShaderEntryPoint: resolveTileDepth ? "pickTileDepth" : "main",
         renderState: RenderState.fromCache(),
-        textureBindings: ["colorTexture", "globeDepthTexture"],
+        textureBindings: resolveTileDepth
+          ? ["colorTexture", "globeDepthTexture", "tileStencil"]
+          : ["colorTexture", "globeDepthTexture"],
         uniformMap: {
-          colorTexture: function () {
-            return pickDepth._textureToCopy;
-          },
-          globeDepthTexture: function () {
-            return (
-              context.uniformState.globeDepthTexture ?? context.defaultTexture
-            );
-          },
+          colorTexture: () => pickDepth._textureToCopy,
+          globeDepthTexture: () =>
+            context.uniformState.globeDepthTexture ?? context.defaultTexture,
+          tileStencil: () => getStencilView(pickDepth._textureToCopy),
         },
         owner: pickDepth,
       },
     );
+    pickDepth._copyDepthCommands[index] = command;
   }
 
   pickDepth._textureToCopy = depthTexture;
-  pickDepth._copyDepthCommand.framebuffer = pickDepth.framebuffer;
+  command.framebuffer = pickDepth.framebuffer;
+  pickDepth._copyDepthCommand = command;
 }
 
-PickDepth.prototype.update = function (context, depthTexture) {
+PickDepth.prototype.update = function (
+  context,
+  depthTexture,
+  resolveTileDepth = false,
+) {
   updateFramebuffers(this, context, depthTexture);
-  updateCopyCommands(this, context, depthTexture);
+  updateCopyCommands(this, context, depthTexture, resolveTileDepth);
 };
 
 /**
@@ -105,10 +145,8 @@ PickDepth.prototype.isDestroyed = function () {
 
 PickDepth.prototype.destroy = function () {
   this._framebuffer.destroy();
-  if (defined(this._copyDepthCommand)) {
-    this._copyDepthCommand.shaderProgram =
-      defined(this._copyDepthCommand.shaderProgram) &&
-      this._copyDepthCommand.shaderProgram.destroy();
+  for (const command of this._copyDepthCommands) {
+    command?.shaderProgram.destroy();
   }
 
   return destroyObject(this);

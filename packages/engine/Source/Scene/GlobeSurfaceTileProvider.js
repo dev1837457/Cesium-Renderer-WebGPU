@@ -14,6 +14,7 @@ import {
   IndexDatatype,
   Intersect,
   Math as CesiumMath,
+  Matrix3,
   Matrix4,
   NearFarScalar,
   OrientedBoundingBox,
@@ -1626,6 +1627,7 @@ const tileDirectionScratch = new Cartesian3();
 const modifiedModelViewScratch = new Matrix4();
 const modifiedModelViewProjectionScratch = new Matrix4();
 const tileRectangleScratch = new Cartesian4();
+const scratchProjectedHalfAxes = new Cartesian3();
 const localizedCartographicLimitRectangleScratch = new Cartesian4();
 const localizedTranslucencyRectangleScratch = new Cartesian4();
 const rtcScratch = new Cartesian3();
@@ -3289,7 +3291,26 @@ function addDrawCommandsForTile(tileProvider, tile, frameState) {
     const boundingVolume = command.boundingVolume;
     const orientedBoundingBox = command.orientedBoundingBox;
 
-    if (frameState.mode !== SceneMode.SCENE3D) {
+    if (frameState.mode === SceneMode.SCENE2D) {
+      // The planar vertex shader puts the entire tile at zero height in 2D.
+      // Keep the round visibility bound but use the flat box for depth binning.
+      const box = orientedBoundingBox ?? new OrientedBoundingBox();
+      Cartesian3.clone(rtc, box.center);
+      const halfWidth = (tileRectangle.z - tileRectangle.x) * 0.5;
+      const halfHeight = (tileRectangle.w - tileRectangle.y) * 0.5;
+      Matrix3.fromScale(
+        Cartesian3.fromElements(
+          0,
+          halfWidth,
+          halfHeight,
+          scratchProjectedHalfAxes,
+        ),
+        box.halfAxes,
+      );
+      Cartesian3.clone(box.center, boundingVolume.center);
+      boundingVolume.radius = Math.hypot(halfWidth, halfHeight);
+      command.orientedBoundingBox = box;
+    } else if (frameState.mode !== SceneMode.SCENE3D) {
       BoundingSphere.fromRectangleWithHeights2D(
         tile.rectangle,
         frameState.mapProjection,

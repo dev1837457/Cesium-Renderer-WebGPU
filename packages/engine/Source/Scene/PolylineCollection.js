@@ -715,6 +715,7 @@ function createCommandLists(
       const polylines = bucketLocator.bucket.polylines;
       const polylineLength = polylines.length;
       let currentId;
+      let currentColor;
       let currentMaterial;
       let count = 0;
       let command;
@@ -722,9 +723,19 @@ function createCommandLists(
 
       for (let s = 0; s < polylineLength; ++s) {
         const polyline = polylines[s];
-        const mId = createMaterialId(polyline._material);
-        if (mId !== currentId) {
-          if (defined(currentId) && count > 0) {
+        const material = polyline._material;
+        const color =
+          material.type === Material.ColorType
+            ? material.uniforms.color
+            : undefined;
+        const simpleColor = color instanceof Color;
+        const materialId = simpleColor ? undefined : createMaterialId(material);
+        // Solid colors can be compared directly even when Material instances differ.
+        const sameMaterial = simpleColor
+          ? Color.equals(color, currentColor)
+          : materialId === currentId;
+        if (!sameMaterial) {
+          if (defined(currentMaterial) && count > 0) {
             const translucent = currentMaterial.isTranslucent();
 
             if (commandIndex >= commandsLength) {
@@ -765,9 +776,10 @@ function createCommandLists(
             commandList.push(command);
           }
 
-          currentMaterial = polyline._material;
+          currentMaterial = material;
           currentMaterial.update(context);
-          currentId = mId;
+          currentId = materialId;
+          currentColor = simpleColor ? color : undefined;
         }
 
         const locators = polyline._locatorBuckets;
@@ -815,7 +827,7 @@ function createCommandLists(
         }
       }
 
-      if (defined(currentId) && count > 0) {
+      if (defined(currentMaterial) && count > 0) {
         if (commandIndex >= commandsLength) {
           command = new DrawCommand({
             owner: polylineCollection,
@@ -853,8 +865,6 @@ function createCommandLists(
 
         commandList.push(command);
       }
-
-      currentId = undefined;
     }
   }
 

@@ -66,7 +66,12 @@ function createWebGpuTimer(device, context, passNames) {
       if (passNames) {
         context.draw = function (command, passState) {
           draw.call(this, command, passState);
-          observed.get(this._pass)?.add(names.get(command.pass) ?? "renderer");
+          const owner = command.owner?.constructor?.name;
+          const entryPoint = command.shaderProgram?.fragmentShaderEntryPoint;
+          const name =
+            names.get(command.pass) ??
+            (owner ? `${owner}/${entryPoint ?? "draw"}` : "renderer");
+          observed.get(this._pass)?.add(name);
         };
       }
       try {

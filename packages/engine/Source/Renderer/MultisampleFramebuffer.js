@@ -124,24 +124,27 @@ MultisampleFramebuffer.prototype.blitFramebuffers = function (
       framebuffer: this._resolvedDepthFramebuffer,
     });
   }
-  this._resolveCommand.execute(context);
+  let stencilResolve;
   if (
     blitStencil &&
     this._resolvedDepthFramebuffer.depthStencilTexture !== undefined
   ) {
-    let resolve = this._stencilResolves.get(stencilMask);
-    if (resolve === undefined) {
-      resolve = createStencilResolve(
+    stencilResolve = this._stencilResolves.get(stencilMask);
+    if (stencilResolve === undefined) {
+      stencilResolve = createStencilResolve(
         context,
         this._renderFramebuffer.depthAttachment,
         this._resolvedDepthFramebuffer,
         stencilMask,
       );
-      this._stencilResolves.set(stencilMask, resolve);
+      this._stencilResolves.set(stencilMask, stencilResolve);
     }
-    const { clear, commands } = resolve;
-    clear.execute(context);
-    for (const command of commands) {
+    // Clear before the depth draw so the stencil resolve shares its pass.
+    stencilResolve.clear.execute(context);
+  }
+  this._resolveCommand.execute(context);
+  if (stencilResolve !== undefined) {
+    for (const command of stencilResolve.commands) {
       command.execute(context);
     }
   }

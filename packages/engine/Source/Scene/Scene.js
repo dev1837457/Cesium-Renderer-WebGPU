@@ -2824,8 +2824,7 @@ function executeCommands(scene, passState) {
   const depthPlane = scene._depthPlane;
 
   const height2D = camera.position.z;
-  const canCopyGlobePickDepthDirectly =
-    scene.mode === SceneMode.SCENE2D &&
+  const canDeferGlobeDepth =
     passes.render &&
     !picking &&
     useGlobeDepthFramebuffer &&
@@ -2835,6 +2834,14 @@ function executeCommands(scene, passState) {
     !globeTranslucencyState.translucent &&
     scene._overlayCommandList.length === 0 &&
     BoundingRectangle.equals(scene._view.viewport, passState.viewport);
+  const canCopyGlobePickDepthDirectly =
+    canDeferGlobeDepth && scene.mode === SceneMode.SCENE2D;
+  const canResolveTileDepthAtPick =
+    canDeferGlobeDepth &&
+    clearGlobeDepth &&
+    scene.msaaSamples === 1 &&
+    context.stencilBuffer &&
+    scene.useDepthPicking;
 
   function performPass(frustumCommands, passId) {
     uniformState.updatePass(passId);
@@ -2901,7 +2908,7 @@ function executeCommands(scene, passState) {
     // frustum that could need packed globe depth or change the pick result.
     if (
       canCopyGlobePickDepthDirectly &&
-      !hasCommandsAfterGlobe(frustumCommands)
+      !hasCommandsAfterPass(frustumCommands, Pass.GLOBE)
     ) {
       if (context.depthTexture && scene.useDepthPicking) {
         uniformState.globeDepthTexture = context.emptyGlobeDepthTexture;
@@ -3009,6 +3016,7 @@ function executeCommands(scene, passState) {
       uniformState.planarFillIdTexture = context.defaultTexture;
     }
 
+    let resolveTileDepthAtPick = false;
     if (!useInvertClassification || picking || renderTranslucentDepthForPick) {
       // Common/fastest path. Draw 3D Tiles and classification normally.
 
@@ -3016,7 +3024,12 @@ function executeCommands(scene, passState) {
       commandCount = performPass(frustumCommands, Pass.CESIUM_3D_TILE);
 
       if (commandCount > 0) {
-        if (useGlobeDepthFramebuffer) {
+        // When nothing after the tiles consumes packed globe depth, combine it
+        // with tile depth during the existing pick-depth pass.
+        resolveTileDepthAtPick =
+          canResolveTileDepthAtPick &&
+          !hasCommandsAfterPass(frustumCommands, Pass.CESIUM_3D_TILE);
+        if (useGlobeDepthFramebuffer && !resolveTileDepthAtPick) {
           globeDepth.prepareColorTextures(context, clearGlobeDepth);
           globeDepth.executeUpdateDepth(
             context,
@@ -3138,8 +3151,14 @@ function executeCommands(scene, passState) {
       scene.useDepthPicking &&
       (useGlobeDepthFramebuffer || renderTranslucentDepthForPick)
     ) {
-      // PERFORMANCE_IDEA: Use MRT to avoid the extra copy.
-      copyPickDepth(scene, index, globeDepth, context, passState);
+      copyPickDepth(
+        scene,
+        index,
+        globeDepth,
+        context,
+        passState,
+        resolveTileDepthAtPick,
+      );
     }
 
     if (picking || !usePostProcessSelected) {
@@ -3188,9 +3207,9 @@ function executeCommands(scene, passState) {
   }
 }
 
-function hasCommandsAfterGlobe(frustumCommands) {
+function hasCommandsAfterPass(frustumCommands, previousPass) {
   const { indices } = frustumCommands;
-  for (let pass = Pass.GLOBE + 1; pass < Pass.NUMBER_OF_PASSES; ++pass) {
+  for (let pass = previousPass + 1; pass < Pass.NUMBER_OF_PASSES; ++pass) {
     if (indices[pass] !== 0) {
       return true;
     }
@@ -3198,10 +3217,17 @@ function hasCommandsAfterGlobe(frustumCommands) {
   return false;
 }
 
-function copyPickDepth(scene, index, globeDepth, context, passState) {
+function copyPickDepth(
+  scene,
+  index,
+  globeDepth,
+  context,
+  passState,
+  resolveTileDepth = false,
+) {
   const pickDepth = scene._picking.getPickDepth(scene, index);
   globeDepth.prepareColorTextures(context);
-  pickDepth.update(context, globeDepth.depthStencilTexture);
+  pickDepth.update(context, globeDepth.depthStencilTexture, resolveTileDepth);
   pickDepth.executeCopyDepth(context, passState);
 }
 

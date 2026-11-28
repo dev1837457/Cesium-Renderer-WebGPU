@@ -4,6 +4,7 @@ import { compareCanvases, hasUpstream, openUpstream } from "./visualParity.js";
 for (const workload of [
   "textured-tiles",
   "terrain-imagery",
+  "globe-2d",
   "shadowed-tiles",
   "voxels",
 ]) {
@@ -24,10 +25,39 @@ for (const workload of [
       await openUpstream(reference, baseURL);
       const webgl = await renderFixture(reference, workload, false);
       const webgpu = await renderFixture(page, workload, true);
-      await compareCanvases(page, webgpu, webgl, testInfo, {
-        changedRatio: 0.12,
-        meanError: 12,
-      });
+      await compareCanvases(
+        page,
+        webgpu.screenshot,
+        webgl.screenshot,
+        testInfo,
+        {
+          changedRatio: 0.12,
+          meanError: 12,
+        },
+      );
+      if (workload === "textured-tiles") {
+        expect(webgl.depthSamples.map(({ tile }) => tile)).toEqual([
+          true,
+          false,
+        ]);
+        expect(webgpu.depthSamples.map(({ tile }) => tile)).toEqual([
+          true,
+          false,
+        ]);
+        for (let i = 0; i < webgl.depthSamples.length; ++i) {
+          const reference = webgl.depthSamples[i].position;
+          const actual = webgpu.depthSamples[i].position;
+          expect(reference).toHaveLength(3);
+          expect(actual).toHaveLength(3);
+          const distance = Math.hypot(
+            actual[0] - reference[0],
+            actual[1] - reference[1],
+            actual[2] - reference[2],
+          );
+          // The renderers reconstruct the ray using different pixel conventions.
+          expect(distance).toBeLessThan(2.0);
+        }
+      }
     } finally {
       await reference.close();
     }
@@ -76,7 +106,25 @@ async function renderFixture(page, workload, webgpu) {
         readyFrames = fixture.ready() && globeReady ? readyFrames + 1 : 0;
       }
       await scene.context.device?.queue.onSubmittedWorkDone();
+      const depthSamples = [];
+      if (workload === "textured-tiles" && readyFrames === 4) {
+        const pixels = [
+          new Cesium.Cartesian2(146, 250),
+          new Cesium.Cartesian2(72, 160),
+        ];
+        for (const pixel of pixels) {
+          const position = await scene.pickPosition(pixel);
+          depthSamples.push({
+            position: position ? Cesium.Cartesian3.pack(position, []) : [],
+          });
+        }
+        for (let i = 0; i < pixels.length; ++i) {
+          const picked = await scene.pick(pixels[i], 1, 1);
+          depthSamples[i].tile = picked instanceof Cesium.Cesium3DTileFeature;
+        }
+      }
       return {
+        depthSamples,
         ready: readyFrames === 4,
         errors,
         commands: scene.frameState.commandList.length,
@@ -87,5 +135,8 @@ async function renderFixture(page, workload, webgpu) {
   expect(result.errors).toEqual([]);
   expect(result.ready).toBe(true);
   expect(result.commands).toBeGreaterThan(0);
-  return page.locator("canvas").screenshot();
+  return {
+    screenshot: await page.locator("canvas").screenshot(),
+    depthSamples: result.depthSamples,
+  };
 }

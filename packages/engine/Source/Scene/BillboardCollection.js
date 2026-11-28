@@ -175,6 +175,7 @@ function BillboardCollection(options) {
   this._colorCommands = [];
 
   this._allBillboardsReady = false;
+  this._textureScanRequired = true;
 
   /**
    * Determines if billboards in this collection will be shown.
@@ -541,6 +542,7 @@ BillboardCollection.prototype.add = function (options) {
   billboard._index = this._billboards.length;
 
   this._billboards.push(billboard);
+  this._textureScanRequired = true;
   this._createVertexArray = true;
 
   return billboard;
@@ -636,6 +638,9 @@ BillboardCollection.prototype._updateBillboard = function (
   }
 
   ++this._propertiesChanged[propertyChanged];
+  if (propertyChanged === SHOW_INDEX) {
+    this._textureScanRequired = true;
+  }
 };
 
 /**
@@ -1604,21 +1609,25 @@ BillboardCollection.prototype.update = function (frameState) {
   let billboards = this._billboards;
   let billboardsLength = billboards.length;
   let allBillboardsReady = true;
-  for (let i = 0; i < billboardsLength; ++i) {
-    const billboard = billboards[i];
-    if (defined(billboard.loadError)) {
-      console.error(
-        `Error loading image for billboard: ${billboard.loadError}`,
-      );
-      billboard.image = undefined;
-    }
+  // Ready billboards stay ready until their visibility or texture changes.
+  if (!this._allBillboardsReady || this._textureScanRequired) {
+    this._textureScanRequired = false;
+    for (let i = 0; i < billboardsLength; ++i) {
+      const billboard = billboards[i];
+      if (defined(billboard.loadError)) {
+        console.error(
+          `Error loading image for billboard: ${billboard.loadError}`,
+        );
+        billboard.image = undefined;
+      }
 
-    if (billboard.textureDirty) {
-      this._updateBillboard(billboard, IMAGE_INDEX_INDEX);
-    }
+      if (billboard.textureDirty) {
+        this._updateBillboard(billboard, IMAGE_INDEX_INDEX);
+      }
 
-    if (billboard.show) {
-      allBillboardsReady = allBillboardsReady && billboard.ready;
+      if (billboard.show) {
+        allBillboardsReady = allBillboardsReady && billboard.ready;
+      }
     }
   }
 

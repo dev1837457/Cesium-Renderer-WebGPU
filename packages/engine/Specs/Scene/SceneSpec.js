@@ -1654,6 +1654,8 @@ describe(
         );
       });
 
+      expect(scene.frustumCommandsList.length).toBe(1);
+
       const canvas = scene.canvas;
       const windowPosition = new Cartesian2(
         canvas.clientWidth / 2,

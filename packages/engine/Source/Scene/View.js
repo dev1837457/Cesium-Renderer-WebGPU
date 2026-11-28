@@ -292,6 +292,7 @@ View.prototype.createPotentiallyVisibleSet = function (scene) {
   const { frameState } = scene;
   const { camera, commandList, shadowState } = frameState;
   const { positionWC, directionWC, frustum } = camera;
+  const scene2D = frameState.mode === SceneMode.SCENE2D;
 
   const computeList = scene._computeCommandList;
   const overlayList = scene._overlayCommandList;
@@ -353,7 +354,11 @@ View.prototype.createPotentiallyVisibleSet = function (scene) {
           continue;
         }
 
-        const nearFarInterval = boundingVolume.computePlaneDistances(
+        const depthVolume =
+          scene2D && pass === Pass.GLOBE
+            ? (command.orientedBoundingBox ?? boundingVolume)
+            : boundingVolume;
+        const nearFarInterval = depthVolume.computePlaneDistances(
           positionWC,
           directionWC,
           scratchNearFarInterval,

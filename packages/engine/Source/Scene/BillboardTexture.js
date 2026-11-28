@@ -27,15 +27,28 @@ function BillboardTexture(billboardCollection) {
 
   this._hasSubregion = false;
 
-  /**
-   * Used by billboardCollection to track whcih billboards to update.
-   * @type {boolean}
-   * @private
-   */
-  this.dirty = false;
+  this._dirty = false;
 }
 
 Object.defineProperties(BillboardTexture.prototype, {
+  /**
+   * Indicates whether the collection needs to rewrite the image attributes.
+   * @memberof BillboardTexture.prototype
+   * @type {boolean}
+   * @private
+   */
+  dirty: {
+    get: function () {
+      return this._dirty;
+    },
+    set: function (value) {
+      this._dirty = value;
+      if (value) {
+        this._billboardCollection._textureScanRequired = true;
+      }
+    },
+  },
+
   /**
    * If defined, this error was encountered during the loading process.
    * @memberof BillboardTexture.prototype
@@ -174,6 +187,7 @@ BillboardTexture.prototype.loadImage = async function (
   }
 
   const collection = this._billboardCollection;
+  collection._textureScanRequired = true;
   const cache = collection.billboardTextureCache;
   let billboardTexture = cache.get(id);
   if (
@@ -216,6 +230,7 @@ BillboardTexture.prototype.loadImage = async function (
 
     this._loadState = BillboardLoadState.ERROR;
     this._loadError = error;
+    this._billboardCollection._textureScanRequired = true;
     return;
   }
 
@@ -263,6 +278,7 @@ BillboardTexture.prototype.loadImage = async function (
  * @param {BoundingRectangle} subRegion An {@link BoundingRectangle} defining a region of an existing image, measured in pixels from the bottom-left of the image.
  */
 BillboardTexture.prototype.addImageSubRegion = function (id, subRegion) {
+  this._billboardCollection._textureScanRequired = true;
   this._id = id;
   this._loadError = undefined;
   this._hasSubregion = true;
@@ -298,6 +314,7 @@ BillboardTexture.prototype.loadImageSubRegion = async function (
     // There was an error loading the referenced image
     this._loadState = BillboardLoadState.ERROR;
     this._loadError = error;
+    this._billboardCollection._textureScanRequired = true;
     return;
   }
 
@@ -356,6 +373,7 @@ BillboardTexture.prototype.computeTextureCoordinates = function (result) {
  * @returns {BillboardTexture} target
  */
 BillboardTexture.clone = function (billboardTexture, target) {
+  target._billboardCollection._textureScanRequired = true;
   target._id = billboardTexture._id;
   target._loadState = billboardTexture._loadState;
   target._loadError = undefined;
