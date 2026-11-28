@@ -8,6 +8,7 @@ for (const workload of [
   "globe-2d",
   "globe-2d-wrapped",
   "shadowed-tiles",
+  "postprocess-msaa",
   "voxels",
 ]) {
   test(`WebGPU matches upstream WebGL for ${workload}`, async ({

@@ -272,8 +272,8 @@ function updateSunPosition(postProcess, context, viewport) {
   }
 }
 
-SunPostProcess.prototype.clear = function (context, passState, clearColor) {
-  this._sceneFramebuffer.clear(context, passState, clearColor);
+SunPostProcess.prototype.clear = function (context, passState) {
+  this._sceneFramebuffer.clear(context, passState);
   this._textureCache.clear(context);
 };
 

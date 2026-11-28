@@ -379,13 +379,16 @@ Object.defineProperties(PostProcessStage.prototype, {
 /**
  * @private
  */
-PostProcessStage.prototype._isSupported = function (context) {
-  const usesDepth = this._textureBindings?.some(
+PostProcessStage.prototype._usesDepthTexture = function () {
+  return this._textureBindings?.some(
     (binding) =>
       (typeof binding === "string" ? binding : binding.texture) ===
       "depthTexture",
   );
-  return !usesDepth || context.depthTexture;
+};
+
+PostProcessStage.prototype._isSupported = function (context) {
+  return context.depthTexture || !this._usesDepthTexture();
 };
 
 function getUniformValueGetterAndSetter(stage, uniforms, name) {

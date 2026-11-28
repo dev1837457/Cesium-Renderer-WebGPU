@@ -8,6 +8,7 @@ import {
 import ClearCommand from "../Renderer/ClearCommand.js";
 import FramebufferManager from "../Renderer/FramebufferManager.js";
 import RenderState from "../Renderer/RenderState.js";
+import packDepth from "../Shaders/WebGPU/PackDepth.js";
 import PassThroughDepth from "../Shaders/WebGPU/PassThroughDepth.js";
 
 /**
@@ -131,7 +132,7 @@ function updateCommands(globeTranslucency, context, width, height, passState) {
 
   if (!defined(globeTranslucency._packedDepthCommand)) {
     globeTranslucency._packedDepthCommand = context.createViewportQuadCommand(
-      PassThroughDepth,
+      `${packDepth}\n${PassThroughDepth}`,
       {
         textureBindings: ["u_depthTexture"],
         uniformMap: {

@@ -10,10 +10,13 @@ import ClearCommand from "../Renderer/ClearCommand.js";
 import FramebufferManager from "../Renderer/FramebufferManager.js";
 import RenderState from "../Renderer/RenderState.js";
 import PassThrough from "../Shaders/WebGPU/PassThrough.js";
+import nearestMultisampleDepth from "../Shaders/WebGPU/NearestMultisampleDepth.js";
+import packDepth from "../Shaders/WebGPU/PackDepth.js";
 import PassThroughDepth from "../Shaders/WebGPU/PassThroughDepth.js";
 import StencilConstants from "./StencilConstants.js";
 
 const updateTileDepthSource = /* wgsl */ `
+${packDepth}
 ${PassThroughDepth}
 @group(0) @binding(1) var tileStencil: texture_2d<u32>;
 
@@ -23,6 +26,16 @@ ${PassThroughDepth}
     discard;
   }
   return packDepth(textureLoad(depthTexture, texel, 0));
+}
+`;
+
+const packMultisampleDepth = /* wgsl */ `
+${nearestMultisampleDepth}
+${packDepth}
+@group(0) @binding(0) var depthTexture: texture_depth_multisampled_2d;
+
+@fragment fn main(@builtin(position) position: vec4f) -> @location(0) vec4f {
+  return packDepth(nearestMultisampleDepth(depthTexture, vec2i(position.xy)));
 }
 `;
 
@@ -62,6 +75,7 @@ function GlobeDepth() {
   this._clearGlobeColorCommand = undefined;
   this._copyColorCommand = undefined;
   this._copyDepthCommand = undefined;
+  this._copyMultisampleDepthCommand = undefined;
   this._updateDepthCommand = undefined;
   this._updateDepthSource = undefined;
   this._updateStencilSource = undefined;
@@ -160,7 +174,7 @@ function updateCopyCommands(globeDepth, context, width, height, passState) {
 
   if (!defined(globeDepth._copyDepthCommand)) {
     globeDepth._copyDepthCommand = context.createViewportQuadCommand(
-      PassThroughDepth,
+      `${packDepth}\n${PassThroughDepth}`,
       {
         textureBindings: ["u_depthTexture"],
         uniformMap: {
@@ -272,12 +286,30 @@ GlobeDepth.prototype.prepareColorTextures = function (context, blitStencil) {
 };
 
 GlobeDepth.prototype.executeCopyDepth = function (context, passState) {
-  if (defined(this._copyDepthCommand)) {
-    this.prepareColorTextures(context);
-    this._copyDepthCommand.execute(context, passState);
-    context.uniformState.globeDepthTexture =
-      this._activeCopyDepthFramebuffer.getColorTexture();
+  let command = this._copyDepthCommand;
+  if (!this.picking && !this.snapping && this._numSamples > 1) {
+    // The packed globe depth only needs the nearest sample. Read it directly
+    // rather than resolving an intermediate single-sample depth attachment.
+    this._copyMultisampleDepthCommand ??= context.createViewportQuadCommand(
+      packMultisampleDepth,
+      {
+        textureBindings: ["depthTexture"],
+        uniformMap: {
+          depthTexture: () => ({
+            view: this._outputFramebuffer.getDepthStencilRenderbuffer()
+              .sampleView,
+          }),
+        },
+        owner: this,
+      },
+    );
+    command = this._copyMultisampleDepthCommand;
+    command.framebuffer = this._activeCopyDepthFramebuffer.framebuffer;
+    command.renderState = this._rs;
   }
+  command.execute(context, passState);
+  context.uniformState.globeDepthTexture =
+    this._activeCopyDepthFramebuffer.getColorTexture();
 };
 
 /**
@@ -359,6 +391,7 @@ GlobeDepth.prototype.destroy = function () {
   this._outputFramebuffer.destroy();
   this._copyDepthFramebuffer.destroy();
   this._pickCopyDepthFramebuffer.destroy();
+  this._copyMultisampleDepthCommand?.shaderProgram.destroy();
 
   if (defined(this._copyColorCommand)) {
     this._copyColorCommand.shaderProgram =

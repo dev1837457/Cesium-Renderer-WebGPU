@@ -142,6 +142,12 @@ for (const useOIT of [false, true]) {
         );
         const occluded = await sampleCenter();
 
+        const grayscale = scene.postProcessStages.add(
+          Cesium.PostProcessStageLibrary.createBlackAndWhiteStage(),
+        );
+        const postProcessedTiles = await sampleCenter();
+        scene.postProcessStages.remove(grayscale);
+
         // Leave only a point drawn after the globe and 3D Tiles passes. The
         // post-process stage must see that point's depth without depth picking.
         scene.useDepthPicking = false;
@@ -179,6 +185,7 @@ for (const useOIT of [false, true]) {
           emptyDepth,
           occluded,
           postProcessed,
+          postProcessedTiles,
           imageryVisible,
           terrainHeight,
           usedOIT,
@@ -202,6 +209,11 @@ for (const useOIT of [false, true]) {
     expect(result.blended[1]).toBeGreaterThan(130);
     expect(result.occluded[0]).toBeGreaterThan(225);
     expect(result.occluded[1]).toBeLessThan(80);
+    const [red, green, blue, alpha] = result.postProcessedTiles;
+    expect(red).toBeGreaterThan(0);
+    expect(red).toBe(green);
+    expect(red).toBe(blue);
+    expect(alpha).toBe(255);
     expect(result.postProcessed).toEqual([0, 255, 0, 255]);
     expect(result.emptyDepth).toEqual([255, 0, 0, 255]);
   });

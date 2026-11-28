@@ -274,21 +274,34 @@ function createSource(
     .concat("\n", vectors.sources.join("\n"));
 }
 
-function packImagery(uniformMap, count, values, defaultGamma) {
-  const translation = uniformMap.u_dayTextureTranslationAndScale();
-  const rectangles = uniformMap.u_dayTextureTexCoordsRectangle();
-  const alpha = uniformMap.u_dayTextureAlpha();
-  const brightness = uniformMap.u_dayTextureBrightness();
-  const contrast = uniformMap.u_dayTextureContrast();
-  const saturation = uniformMap.u_dayTextureSaturation();
-  const webMercator = uniformMap.u_dayTextureUseWebMercatorT();
-  const hue = uniformMap.u_dayTextureHue();
-  const gamma = uniformMap.u_dayTextureOneOverGamma();
-  const split = uniformMap.u_dayTextureSplit();
-  const cutout = uniformMap.u_dayTextureCutoutRectangles();
-  const colorToAlpha = uniformMap.u_colorsToAlpha();
-  const dayAlpha = uniformMap.u_dayTextureDayAlpha();
-  const nightAlpha = uniformMap.u_dayTextureNightAlpha();
+function packTileTranslation(matrix, center, values, offset) {
+  const { x, y, z } = center;
+  for (let row = 0; row < 4; row++) {
+    values[offset + row] =
+      matrix[row] * x +
+      matrix[4 + row] * y +
+      matrix[8 + row] * z +
+      matrix[12 + row];
+  }
+}
+
+function packImagery(properties, count, values, defaultGamma) {
+  const {
+    dayTextureTranslationAndScale: translation,
+    dayTextureTexCoordsRectangle: rectangles,
+    dayTextureAlpha: alpha,
+    dayTextureBrightness: brightness,
+    dayTextureContrast: contrast,
+    dayTextureSaturation: saturation,
+    dayTextureUseWebMercatorT: webMercator,
+    dayTextureHue: hue,
+    dayTextureOneOverGamma: gamma,
+    dayTextureSplit: split,
+    dayTextureCutoutRectangles: cutout,
+    colorsToAlpha: colorToAlpha,
+    dayTextureDayAlpha: dayAlpha,
+    dayTextureNightAlpha: nightAlpha,
+  } = properties;
   for (let i = 0; i < count; i++) {
     const offset = baseUniformFloats + i * layerUniformFloats;
     Cartesian4.pack(translation[i], values, offset);
@@ -346,20 +359,25 @@ function createBindings(count, options, vectors, material, usesWaterMask) {
 
   return (pipeline, command, context) => {
     const uniformMap = command.uniformMap;
+    const properties = uniformMap.properties;
     const state = context.uniformState;
+    const viewProjection = state.viewProjection;
+    const view = state.view;
 
     // Every tile in a viewport and frustum uses the same camera and lighting.
     // The uniform upload copies the packed bytes before the next tile draw.
     const revision = state._drawUniformRevision;
     if (packedDrawRevision !== revision) {
       packedDrawRevision = revision;
-      Matrix4.pack(state.viewProjection, values, 48);
+      Matrix4.pack(viewProjection, values, 0);
+      Matrix4.pack(view, values, 32);
+      Matrix4.pack(viewProjection, values, 48);
       values[84] = state.currentFrustum.x;
       values[85] = state.farDepthFromNearPlusOne;
       values[86] = state.oneOverLog2FarDepthFromNearPlusOne;
       values[90] = frameState.mapProjection.ellipsoid.minimumRadius;
       values[91] = state.pixelRatio;
-      Matrix4.pack(state.view, values, 100);
+      Matrix4.pack(view, values, 100);
       Cartesian3.pack(state.lightDirectionEC, values, 116);
       Cartesian3.pack(state.lightColor, values, 120);
       values[130] = Cartesian3.magnitude(frameState.camera.positionWC);
@@ -377,9 +395,11 @@ function createBindings(count, options, vectors, material, usesWaterMask) {
       values[190] = state.fogDensity;
       values[191] = state.gamma;
     }
-    Matrix4.pack(uniformMap.u_modifiedModelViewProjection(), values, 0);
+    // The per-tile origin changes only the translation column. Use the
+    // original double-precision matrices when computing it.
+    packTileTranslation(viewProjection, properties.rtc, values, 12);
     Matrix4.pack(uniformMap.u_scaleAndBias(), values, 16);
-    Matrix4.pack(uniformMap.u_modifiedModelView(), values, 32);
+    packTileTranslation(view, properties.rtc, values, 44);
     Cartesian4.pack(uniformMap.u_initialColor(), values, 64);
     Cartesian4.pack(uniformMap.u_tileRectangle(), values, 68);
     Cartesian3.pack(uniformMap.u_center3D(), values, 72);
@@ -395,7 +415,13 @@ function createBindings(count, options, vectors, material, usesWaterMask) {
       88,
     );
     values[92] = state.splitPosition ?? 0;
-    Cartesian4.pack(uniformMap.u_cartographicLimitRectangle(), values, 96);
+    if (clippedByBoundaries) {
+      Cartesian4.pack(
+        properties.localizedCartographicLimitRectangle,
+        values,
+        96,
+      );
+    }
     values[126] = uniformMap.u_lambertDiffuseMultiplier();
     values[127] = uniformMap.u_vertexShadowDarkness();
     Cartesian2.pack(uniformMap.u_lightingFadeDistance(), values, 128);
@@ -463,7 +489,7 @@ function createBindings(count, options, vectors, material, usesWaterMask) {
       frameState.highDynamicRange && !options.applyGamma
         ? state.gamma
         : undefined;
-    packImagery(uniformMap, count, values, defaultGamma);
+    packImagery(properties, count, values, defaultGamma);
 
     const entries = [
       { binding: 0, resource: context.allocateUniformBuffer(values) },

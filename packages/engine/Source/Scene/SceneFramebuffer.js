@@ -16,8 +16,6 @@ function SceneFramebuffer() {
     supportsDepthTexture: true,
   });
 
-  this._idClearColor = new Color(0.0, 0.0, 0.0, 0.0);
-
   this._clearCommand = new ClearCommand({
     color: new Color(0.0, 0.0, 0.0, 0.0),
     depth: 1.0,
@@ -72,10 +70,16 @@ SceneFramebuffer.prototype.update = function (
   this._idFramebuffer.update(context, width, height);
 };
 
-SceneFramebuffer.prototype.clear = function (context, passState, clearColor) {
-  Color.clone(clearColor, this._clearCommand.color);
-  Color.clone(this._idClearColor, this._clearCommand.color);
+SceneFramebuffer.prototype.clear = function (context, passState) {
+  this.clearColor(context, passState);
+  this.clearId(context, passState);
+};
+
+SceneFramebuffer.prototype.clearColor = function (context, passState) {
   this._colorFramebuffer.clear(context, this._clearCommand, passState);
+};
+
+SceneFramebuffer.prototype.clearId = function (context, passState) {
   this._idFramebuffer.clear(context, this._clearCommand, passState);
 };
 

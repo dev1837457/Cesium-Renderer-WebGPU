@@ -230,6 +230,12 @@ Object.defineProperties(PostProcessStageComposite.prototype, {
 /**
  * @private
  */
+PostProcessStageComposite.prototype._usesDepthTexture = function () {
+  return this._stages.some(
+    (stage) => stage.enabled && stage._usesDepthTexture(),
+  );
+};
+
 PostProcessStageComposite.prototype._isSupported = function (context) {
   const stages = this._stages;
   const length = stages.length;

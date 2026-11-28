@@ -4139,7 +4139,6 @@ function updateAndClearFramebuffers(scene, passState, clearColor) {
     !defined(passState.framebuffer) &&
     (scene.mode === SceneMode.SCENE3D || scene.mode === SceneMode.SCENE2D) &&
     !useWebVR &&
-    !wantsPostProcess &&
     !(environmentState.isSunVisible && scene.sunBloom) &&
     BoundingRectangle.equals(view.viewport, passState.viewport);
   if (!environmentState.clearCanvasAtResolve) {
@@ -4178,7 +4177,13 @@ function updateAndClearFramebuffers(scene, passState, clearColor) {
       scene._hdr,
       scene.msaaSamples,
     );
-    view.sceneFramebuffer.clear(context, passState, clearColor);
+    // With globe depth, the scene color target is only used by an OIT
+    // composite. Clear it if and when that composite is actually executed.
+    if (useGlobeDepthFramebuffer) {
+      view.sceneFramebuffer.clearId(context, passState);
+    } else {
+      view.sceneFramebuffer.clear(context, passState);
+    }
 
     postProcess.update(context, frameState.useLogDepth, scene._hdr);
     postProcess.clear(context);
@@ -4190,7 +4195,7 @@ function updateAndClearFramebuffers(scene, passState, clearColor) {
 
   if (environmentState.isSunVisible && scene.sunBloom && !useWebVR) {
     passState.framebuffer = scene._sunPostProcess.update(passState);
-    scene._sunPostProcess.clear(context, passState, clearColor);
+    scene._sunPostProcess.clear(context, passState);
   } else if (useGlobeDepthFramebuffer) {
     passState.framebuffer = view.globeDepth.framebuffer;
   } else if (usePostProcess) {
@@ -4264,6 +4269,19 @@ function updateAndClearFramebuffers(scene, passState, clearColor) {
   }
 }
 
+function clearCanvasAtResolve(scene, passState) {
+  const environment = scene._environmentState;
+  if (!environment.clearCanvasAtResolve) {
+    return;
+  }
+
+  const framebuffer = passState.framebuffer;
+  passState.framebuffer = environment.originalFramebuffer;
+  scene._clearColorCommand.execute(scene.context, passState);
+  passState.framebuffer = framebuffer;
+  environment.clearCanvasAtResolve = false;
+}
+
 /**
  * @private
  */
@@ -4286,15 +4304,14 @@ Scene.prototype.resolveFramebuffers = function (passState) {
   const sceneFramebuffer = view.sceneFramebuffer._colorFramebuffer;
   const idFramebuffer = view.sceneFramebuffer.idFramebuffer;
 
-  if (environmentState.clearCanvasAtResolve) {
-    const framebuffer = passState.framebuffer;
-    passState.framebuffer = originalFramebuffer;
-    this._clearColorCommand.execute(context, passState);
-    passState.framebuffer = framebuffer;
-    environmentState.clearCanvasAtResolve = false;
+  if (!usePostProcess) {
+    clearCanvasAtResolve(this, passState);
   }
 
   if (useOIT) {
+    if (usePostProcess && useGlobeDepthFramebuffer) {
+      view.sceneFramebuffer.clearColor(context, passState);
+    }
     passState.framebuffer = usePostProcess
       ? sceneFramebuffer.framebuffer
       : originalFramebuffer;
@@ -4309,25 +4326,28 @@ Scene.prototype.resolveFramebuffers = function (passState) {
   }
 
   if (usePostProcess) {
-    // Color resolves automatically at the end of a WebGPU pass. Post-processing
-    // also samples depth, so resolve the depth attachment it will read.
-    if (useGlobeDepthFramebuffer) {
-      globeDepth.prepareColorTextures(context);
-    } else {
-      view.sceneFramebuffer.prepareColorTextures(context);
+    const postProcess = this.postProcessStages;
+    // Color resolves at the end of a WebGPU pass. Resolve depth only when
+    // the active stages sample it.
+    if (this.msaaSamples > 1 && postProcess._usesDepthTexture()) {
+      if (useGlobeDepthFramebuffer) {
+        globeDepth.prepareColorTextures(context);
+      } else {
+        view.sceneFramebuffer.prepareColorTextures(context);
+      }
     }
     let inputFramebuffer = sceneFramebuffer;
     if (useGlobeDepthFramebuffer && !useOIT) {
       inputFramebuffer = globeFramebuffer;
     }
 
-    const postProcess = this.postProcessStages;
     const colorTexture = inputFramebuffer.getColorTexture(0);
     const idTexture = idFramebuffer.getColorTexture(0);
     const depthTexture = (
       globeFramebuffer ?? sceneFramebuffer
     ).getDepthStencilTexture();
     postProcess.execute(context, colorTexture, depthTexture, idTexture);
+    clearCanvasAtResolve(this, passState);
     postProcess.copy(context, originalFramebuffer);
   }
 

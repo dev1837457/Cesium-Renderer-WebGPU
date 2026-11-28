@@ -733,6 +733,17 @@ PostProcessStageCollection.prototype.getOutputTexture = function (stageName) {
   return getOutputTexture(stage);
 };
 
+/**
+ * Whether an enabled post-process stage samples the scene depth.
+ * @private
+ */
+PostProcessStageCollection.prototype._usesDepthTexture = function () {
+  return (
+    (this._aoEnabled && this._ao.ready) ||
+    this._activeStages.some((stage) => stage._usesDepthTexture())
+  );
+};
+
 function execute(stage, context, colorTexture, depthTexture, idTexture) {
   if (defined(stage.execute)) {
     stage.execute(context, colorTexture, depthTexture, idTexture);

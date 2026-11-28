@@ -1628,8 +1628,6 @@ const modifiedModelViewScratch = new Matrix4();
 const modifiedModelViewProjectionScratch = new Matrix4();
 const tileRectangleScratch = new Cartesian4();
 const scratchProjectedHalfAxes = new Cartesian3();
-const localizedCartographicLimitRectangleScratch = new Cartesian4();
-const localizedTranslucencyRectangleScratch = new Cartesian4();
 const rtcScratch = new Cartesian3();
 const southwestScratch = new Cartesian3();
 const northeastScratch = new Cartesian3();
@@ -2491,6 +2489,20 @@ const surfaceShaderSetOptionsScratch = {
 const defaultUndergroundColor = Color.TRANSPARENT;
 const defaultUndergroundColorAlphaByDistance = new NearFarScalar();
 
+function localizeTileRectangle(
+  rectangle,
+  tile,
+  inverseWidth,
+  inverseHeight,
+  result,
+) {
+  const clipped = clipRectangleAntimeridian(tile, rectangle);
+  result.x = (clipped.west - tile.west) * inverseWidth;
+  result.y = (clipped.south - tile.south) * inverseHeight;
+  result.z = (clipped.east - tile.west) * inverseWidth;
+  result.w = (clipped.north - tile.south) * inverseHeight;
+}
+
 /**
  * @param {GlobeSurfaceTileProvider} tileProvider
  * @param {QuadtreeTile} tile
@@ -2772,6 +2784,9 @@ function addDrawCommandsForTile(tileProvider, tile, frameState) {
   let initialColor = tileProvider._firstPassInitialColor;
 
   const context = frameState.context;
+  const cartographicTileRectangle = tile.rectangle;
+  const inverseTileWidth = 1.0 / cartographicTileRectangle.width;
+  const inverseTileHeight = 1.0 / cartographicTileRectangle.height;
 
   if (!defined(tileProvider._debug.boundingSphereTile)) {
     debugDestroyPrimitive();
@@ -2904,21 +2919,6 @@ function addDrawCommandsForTile(tileProvider, tile, frameState) {
     uniformMapProperties.southMercatorYAndOneOverHeight.y =
       oneOverMercatorHeight;
 
-    // Convert tile limiter rectangle from cartographic to texture space using the tileRectangle.
-    const localizedCartographicLimitRectangle =
-      localizedCartographicLimitRectangleScratch;
-    const cartographicLimitRectangle = clipRectangleAntimeridian(
-      tile.rectangle,
-      tileProvider.cartographicLimitRectangle,
-    );
-
-    const localizedTranslucencyRectangle =
-      localizedTranslucencyRectangleScratch;
-    const clippedTranslucencyRectangle = clipRectangleAntimeridian(
-      tile.rectangle,
-      translucencyRectangle,
-    );
-
     Cartesian3.fromElements(
       hueShift,
       saturationShift,
@@ -2926,44 +2926,24 @@ function addDrawCommandsForTile(tileProvider, tile, frameState) {
       uniformMapProperties.hsbShift,
     );
 
-    const cartographicTileRectangle = tile.rectangle;
-    const inverseTileWidth = 1.0 / cartographicTileRectangle.width;
-    const inverseTileHeight = 1.0 / cartographicTileRectangle.height;
-    localizedCartographicLimitRectangle.x =
-      (cartographicLimitRectangle.west - cartographicTileRectangle.west) *
-      inverseTileWidth;
-    localizedCartographicLimitRectangle.y =
-      (cartographicLimitRectangle.south - cartographicTileRectangle.south) *
-      inverseTileHeight;
-    localizedCartographicLimitRectangle.z =
-      (cartographicLimitRectangle.east - cartographicTileRectangle.west) *
-      inverseTileWidth;
-    localizedCartographicLimitRectangle.w =
-      (cartographicLimitRectangle.north - cartographicTileRectangle.south) *
-      inverseTileHeight;
-
-    Cartesian4.clone(
-      localizedCartographicLimitRectangle,
-      uniformMapProperties.localizedCartographicLimitRectangle,
-    );
-
-    localizedTranslucencyRectangle.x =
-      (clippedTranslucencyRectangle.west - cartographicTileRectangle.west) *
-      inverseTileWidth;
-    localizedTranslucencyRectangle.y =
-      (clippedTranslucencyRectangle.south - cartographicTileRectangle.south) *
-      inverseTileHeight;
-    localizedTranslucencyRectangle.z =
-      (clippedTranslucencyRectangle.east - cartographicTileRectangle.west) *
-      inverseTileWidth;
-    localizedTranslucencyRectangle.w =
-      (clippedTranslucencyRectangle.north - cartographicTileRectangle.south) *
-      inverseTileHeight;
-
-    Cartesian4.clone(
-      localizedTranslucencyRectangle,
-      uniformMapProperties.localizedTranslucencyRectangle,
-    );
+    if (surfaceTile.clippedByBoundaries) {
+      localizeTileRectangle(
+        tileProvider.cartographicLimitRectangle,
+        cartographicTileRectangle,
+        inverseTileWidth,
+        inverseTileHeight,
+        uniformMapProperties.localizedCartographicLimitRectangle,
+      );
+    }
+    if (translucent) {
+      localizeTileRectangle(
+        translucencyRectangle,
+        cartographicTileRectangle,
+        inverseTileWidth,
+        inverseTileHeight,
+        uniformMapProperties.localizedTranslucencyRectangle,
+      );
+    }
 
     // For performance, render fog only when fog is enabled and the effect of
     // fog would be non-negligible. This prevents the shader from running when

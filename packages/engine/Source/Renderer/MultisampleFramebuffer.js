@@ -2,6 +2,7 @@ import { DeveloperError, WebGLConstants, destroyObject } from "@cesium/core";
 import ClearCommand from "./ClearCommand.js";
 import Framebuffer from "./Framebuffer.js";
 import RenderState from "./RenderState.js";
+import nearestMultisampleDepth from "../Shaders/WebGPU/NearestMultisampleDepth.js";
 import resolveDepth from "../Shaders/WebGPU/ResolveMultisampleDepth.js";
 import resolveStencil from "../Shaders/WebGPU/ResolveMultisampleStencil.js";
 
@@ -114,15 +115,18 @@ MultisampleFramebuffer.prototype.blitFramebuffers = function (
   if (this._resolveCommand === undefined) {
     const attachment = this._renderFramebuffer.depthAttachment;
     const view = attachment.sampleView ?? attachment.view;
-    this._resolveCommand = context.createViewportQuadCommand(resolveDepth, {
-      textureBindings: ["depthTexture"],
-      uniformMap: { depthTexture: () => ({ view }) },
-      renderState: RenderState.fromCache({
-        depthMask: true,
-        depthTest: { enabled: true, func: WebGLConstants.ALWAYS },
-      }),
-      framebuffer: this._resolvedDepthFramebuffer,
-    });
+    this._resolveCommand = context.createViewportQuadCommand(
+      `${nearestMultisampleDepth}\n${resolveDepth}`,
+      {
+        textureBindings: ["depthTexture"],
+        uniformMap: { depthTexture: () => ({ view }) },
+        renderState: RenderState.fromCache({
+          depthMask: true,
+          depthTest: { enabled: true, func: WebGLConstants.ALWAYS },
+        }),
+        framebuffer: this._resolvedDepthFramebuffer,
+      },
+    );
   }
   let stencilResolve;
   if (
