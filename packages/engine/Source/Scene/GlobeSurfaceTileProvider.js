@@ -1629,7 +1629,6 @@ const tileRectangleScratch = new Cartesian4();
 const localizedCartographicLimitRectangleScratch = new Cartesian4();
 const localizedTranslucencyRectangleScratch = new Cartesian4();
 const rtcScratch = new Cartesian3();
-const centerEyeScratch = new Cartesian3();
 const southwestScratch = new Cartesian3();
 const northeastScratch = new Cartesian3();
 
@@ -1952,34 +1951,29 @@ function createTileUniformMap(frameState, globeSurfaceTileProvider) {
       return this.properties.tileRectangle;
     },
     u_modifiedModelView: function () {
-      const viewMatrix = frameState.context.uniformState.view;
-      const centerEye = Matrix4.multiplyByPoint(
-        viewMatrix,
+      const view = frameState.context.uniformState.view;
+      return Matrix4.multiplyByTranslation(
+        view,
         this.properties.rtc,
-        centerEyeScratch,
+        modifiedModelViewScratch,
       );
-      Matrix4.setTranslation(viewMatrix, centerEye, modifiedModelViewScratch);
-      return modifiedModelViewScratch;
     },
     u_modifiedModelViewProjection: function () {
-      const viewMatrix = frameState.context.uniformState.view;
-      const projectionMatrix = frameState.context.uniformState.projection;
-      const centerEye = Matrix4.multiplyByPoint(
-        viewMatrix,
-        this.properties.rtc,
-        centerEyeScratch,
-      );
-      Matrix4.setTranslation(
-        viewMatrix,
-        centerEye,
+      const viewProjection = frameState.context.uniformState.viewProjection;
+      const rtc = this.properties.rtc;
+      const result = Matrix4.multiplyByTranslation(
+        viewProjection,
+        rtc,
         modifiedModelViewProjectionScratch,
       );
-      Matrix4.multiply(
-        projectionMatrix,
-        modifiedModelViewProjectionScratch,
-        modifiedModelViewProjectionScratch,
-      );
-      return modifiedModelViewProjectionScratch;
+      // The view-projection matrix can be projective. Include the translation
+      // in the homogeneous row that the affine helper leaves unchanged.
+      result[15] =
+        viewProjection[3] * rtc.x +
+        viewProjection[7] * rtc.y +
+        viewProjection[11] * rtc.z +
+        viewProjection[15];
+      return result;
     },
     u_dayTextures: function () {
       return this.properties.dayTextures;

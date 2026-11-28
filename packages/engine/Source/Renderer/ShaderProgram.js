@@ -1,4 +1,5 @@
 import { DeveloperError, createGuid } from "@cesium/core";
+import BindGroupCache from "./BindGroupCache.js";
 
 /**
  * WGSL stages and resource bindings shared by a family of render pipelines.
@@ -56,12 +57,9 @@ class ShaderProgram {
       (textureBindings !== undefined || uniformBinding !== undefined)
     ) {
       const pipelineBindings = new WeakMap();
+      const uniformBindings =
+        uniformBinding === undefined ? undefined : new BindGroupCache();
       this.getBindGroups = (pipeline, command, context) => {
-        let cached = pipelineBindings.get(pipeline);
-        if (cached === undefined) {
-          cached = { layout: pipeline.getBindGroupLayout(0) };
-          pipelineBindings.set(pipeline, cached);
-        }
         const entries = [];
         for (const binding of textureBindings ?? []) {
           const name = typeof binding === "string" ? binding : binding.texture;
@@ -81,6 +79,14 @@ class ShaderProgram {
               uniformBinding(command.uniformMap, context),
             ),
           });
+          return [
+            uniformBindings.get(context.device, pipeline, command, entries),
+          ];
+        }
+        let cached = pipelineBindings.get(pipeline);
+        if (cached === undefined) {
+          cached = { layout: pipeline.getBindGroupLayout(0) };
+          pipelineBindings.set(pipeline, cached);
         }
         if (
           cached.entries?.length === entries.length &&
@@ -95,10 +101,8 @@ class ShaderProgram {
           layout: cached.layout,
           entries,
         });
-        if (uniformBinding === undefined) {
-          cached.entries = entries;
-          cached.bindGroup = bindGroup;
-        }
+        cached.entries = entries;
+        cached.bindGroup = bindGroup;
         return [bindGroup];
       };
     }

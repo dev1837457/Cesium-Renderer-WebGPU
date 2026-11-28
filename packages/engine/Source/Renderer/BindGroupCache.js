@@ -1,3 +1,5 @@
+const maxVariants = 4;
+
 function equalBindings(left, right) {
   if (left.length !== right.length) {
     return false;
@@ -29,7 +31,8 @@ function equalBindings(left, right) {
  * @private
  */
 class BindGroupCache {
-  constructor() {
+  constructor(groupIndex = 0) {
+    this._groupIndex = groupIndex;
     this._pipelines = new WeakMap();
   }
 
@@ -37,7 +40,7 @@ class BindGroupCache {
     let bindings = this._pipelines.get(pipeline);
     if (bindings === undefined) {
       bindings = {
-        layout: pipeline.getBindGroupLayout(0),
+        layout: pipeline.getBindGroupLayout(this._groupIndex),
         owners: new WeakMap(),
       };
       this._pipelines.set(pipeline, bindings);
@@ -50,8 +53,8 @@ class BindGroupCache {
       }
     }
     const group = device.createBindGroup({ layout: bindings.layout, entries });
-    // Keep two ranges for draws repeated across frustums or wrapped viewports.
-    if (variants.length === 2) {
+    // Keep multiple ranges when a draw repeats across frustums or viewports.
+    if (variants.length === maxVariants) {
       variants.shift();
     }
     variants.push({ entries, group });

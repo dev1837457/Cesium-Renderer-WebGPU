@@ -2824,6 +2824,17 @@ function executeCommands(scene, passState) {
   const depthPlane = scene._depthPlane;
 
   const height2D = camera.position.z;
+  const canCopyGlobePickDepthDirectly =
+    scene.mode === SceneMode.SCENE2D &&
+    passes.render &&
+    !picking &&
+    useGlobeDepthFramebuffer &&
+    !scene._environmentState.usePostProcess &&
+    !scene._environmentState.useOIT &&
+    !useInvertClassification &&
+    !globeTranslucencyState.translucent &&
+    scene._overlayCommandList.length === 0 &&
+    BoundingRectangle.equals(scene._view.viewport, passState.viewport);
 
   function performPass(frustumCommands, passId) {
     uniformState.updatePass(passId);
@@ -2883,6 +2894,20 @@ function executeCommands(scene, passState) {
       );
     } else {
       performPass(frustumCommands, Pass.GLOBE);
+    }
+
+    // A 2D frustum containing only terrain can snapshot the hardware depth
+    // before it would normally be cleared. There is no later draw in this
+    // frustum that could need packed globe depth or change the pick result.
+    if (
+      canCopyGlobePickDepthDirectly &&
+      !hasCommandsAfterGlobe(frustumCommands)
+    ) {
+      if (context.depthTexture && scene.useDepthPicking) {
+        uniformState.globeDepthTexture = context.emptyGlobeDepthTexture;
+        copyPickDepth(scene, index, globeDepth, context, passState);
+      }
+      continue;
     }
 
     if (useGlobeDepthFramebuffer) {
@@ -3114,10 +3139,7 @@ function executeCommands(scene, passState) {
       (useGlobeDepthFramebuffer || renderTranslucentDepthForPick)
     ) {
       // PERFORMANCE_IDEA: Use MRT to avoid the extra copy.
-      const pickDepth = scene._picking.getPickDepth(scene, index);
-      globeDepth.prepareColorTextures(context);
-      pickDepth.update(context, globeDepth.depthStencilTexture);
-      pickDepth.executeCopyDepth(context, passState);
+      copyPickDepth(scene, index, globeDepth, context, passState);
     }
 
     if (picking || !usePostProcessSelected) {
@@ -3164,6 +3186,23 @@ function executeCommands(scene, passState) {
 
     passState.framebuffer = originalFramebuffer;
   }
+}
+
+function hasCommandsAfterGlobe(frustumCommands) {
+  const { indices } = frustumCommands;
+  for (let pass = Pass.GLOBE + 1; pass < Pass.NUMBER_OF_PASSES; ++pass) {
+    if (indices[pass] !== 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function copyPickDepth(scene, index, globeDepth, context, passState) {
+  const pickDepth = scene._picking.getPickDepth(scene, index);
+  globeDepth.prepareColorTextures(context);
+  pickDepth.update(context, globeDepth.depthStencilTexture);
+  pickDepth.executeCopyDepth(context, passState);
 }
 
 /**

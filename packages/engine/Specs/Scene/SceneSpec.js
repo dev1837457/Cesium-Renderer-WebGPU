@@ -1640,6 +1640,32 @@ describe(
       expect(position.z).toEqualEpsilon(0.0, CesiumMath.EPSILON5);
     });
 
+    it("pickPosition reads terrain in a globe-only 2D view", async function () {
+      scene.globe = new Globe(Ellipsoid.WGS84);
+      scene.morphTo2D(0.0);
+      scene.camera.setView({
+        destination: Rectangle.fromDegrees(-5.0, -5.0, 5.0, 5.0),
+      });
+      await pollToPromise(() => {
+        scene.renderForSpecs();
+        return (
+          scene.globe.tilesLoaded &&
+          scene.globe._surface._tilesToRender.length > 0
+        );
+      });
+
+      const canvas = scene.canvas;
+      const windowPosition = new Cartesian2(
+        canvas.clientWidth / 2,
+        canvas.clientHeight / 2,
+      );
+      const position = await scene.pickPosition(windowPosition);
+      expect(position).toBeDefined();
+      expect(
+        Math.abs(Cartographic.fromCartesian(position).height),
+      ).toBeLessThan(10.0);
+    });
+
     it("pickPosition returns undefined when useDepthPicking is false", async function () {
       if (!scene.pickPositionSupported) {
         return;

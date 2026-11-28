@@ -11,10 +11,20 @@ import FramebufferManager from "../Renderer/FramebufferManager.js";
 import RenderState from "../Renderer/RenderState.js";
 import PassThrough from "../Shaders/WebGPU/PassThrough.js";
 import PassThroughDepth from "../Shaders/WebGPU/PassThroughDepth.js";
-import BlendingState from "./BlendingState.js";
 import StencilConstants from "./StencilConstants.js";
-import StencilFunction from "./StencilFunction.js";
-import StencilOperation from "./StencilOperation.js";
+
+const updateTileDepthSource = /* wgsl */ `
+${PassThroughDepth}
+@group(0) @binding(1) var tileStencil: texture_2d<u32>;
+
+@fragment fn updateTileDepth(@builtin(position) position: vec4f) -> @location(0) vec4f {
+  let texel = vec2i(position.xy);
+  if ((textureLoad(tileStencil, texel, 0).r & ${StencilConstants.CESIUM_3D_TILE_MASK}u) == 0u) {
+    discard;
+  }
+  return packDepth(textureLoad(depthTexture, texel, 0));
+}
+`;
 
 /**
  * @alias GlobeDepth
@@ -26,7 +36,6 @@ function GlobeDepth() {
   this._picking = false;
   this._snapping = false;
   this._numSamples = 1;
-  this._tempCopyDepthTexture = undefined;
 
   this._pickColorFramebuffer = new FramebufferManager({
     depthStencil: true,
@@ -47,23 +56,16 @@ function GlobeDepth() {
     supportsDepthTexture: true,
   });
   this._copyDepthFramebuffer = new FramebufferManager();
-  this._tempCopyDepthFramebuffer = new FramebufferManager();
-  this._updateDepthFramebuffer = new FramebufferManager({
-    createColorAttachments: false,
-    createDepthAttachments: false,
-    depthStencil: true,
-  });
 
   this._clearGlobeColorCommand = undefined;
   this._copyColorCommand = undefined;
   this._copyDepthCommand = undefined;
-  this._tempCopyDepthCommand = undefined;
   this._updateDepthCommand = undefined;
+  this._updateDepthSource = undefined;
+  this._updateStencilSource = undefined;
 
   this._viewport = new BoundingRectangle();
   this._rs = undefined;
-  this._rsBlend = undefined;
-  this._rsUpdate = undefined;
 
   this._useScissorTest = false;
   this._scissorRectangle = undefined;
@@ -145,35 +147,6 @@ function updateCopyCommands(globeDepth, context, width, height, passState) {
         rectangle: globeDepth._scissorRectangle,
       },
     });
-    globeDepth._rsBlend = RenderState.fromCache({
-      viewport: viewport,
-      scissorTest: {
-        enabled: globeDepth._useScissorTest,
-        rectangle: globeDepth._scissorRectangle,
-      },
-      blending: BlendingState.ALPHA_BLEND,
-    });
-
-    // Copy packed depth only if the 3D Tiles bit is set
-    globeDepth._rsUpdate = RenderState.fromCache({
-      viewport: viewport,
-      scissorTest: {
-        enabled: globeDepth._useScissorTest,
-        rectangle: globeDepth._scissorRectangle,
-      },
-      stencilTest: {
-        enabled: true,
-        frontFunction: StencilFunction.EQUAL,
-        frontOperation: {
-          fail: StencilOperation.KEEP,
-          zFail: StencilOperation.KEEP,
-          zPass: StencilOperation.KEEP,
-        },
-        backFunction: StencilFunction.EQUAL,
-        reference: StencilConstants.CESIUM_3D_TILE_MASK,
-        mask: StencilConstants.CESIUM_3D_TILE_MASK,
-      },
-    });
   }
 
   if (!defined(globeDepth._copyDepthCommand)) {
@@ -211,44 +184,6 @@ function updateCopyCommands(globeDepth, context, width, height, passState) {
   }
 
   globeDepth._copyColorCommand.renderState = globeDepth._rs;
-
-  if (!defined(globeDepth._tempCopyDepthCommand)) {
-    globeDepth._tempCopyDepthCommand = context.createViewportQuadCommand(
-      PassThroughDepth,
-      {
-        textureBindings: ["u_depthTexture"],
-        uniformMap: {
-          u_depthTexture: function () {
-            return globeDepth._tempCopyDepthTexture;
-          },
-        },
-        owner: globeDepth,
-      },
-    );
-  }
-
-  globeDepth._tempCopyDepthCommand.framebuffer =
-    globeDepth._tempCopyDepthFramebuffer.framebuffer;
-  globeDepth._tempCopyDepthCommand.renderState = globeDepth._rs;
-
-  if (!defined(globeDepth._updateDepthCommand)) {
-    globeDepth._updateDepthCommand = context.createViewportQuadCommand(
-      PassThrough,
-      {
-        textureBindings: ["colorTexture"],
-        uniformMap: {
-          colorTexture: function () {
-            return globeDepth._tempCopyDepthFramebuffer.getColorTexture();
-          },
-        },
-        owner: globeDepth,
-      },
-    );
-  }
-
-  globeDepth._updateDepthCommand.framebuffer =
-    globeDepth._updateDepthFramebuffer.framebuffer;
-  globeDepth._updateDepthCommand.renderState = globeDepth._rsUpdate;
 
   if (!defined(globeDepth._clearGlobeColorCommand)) {
     globeDepth._clearGlobeColorCommand = new ClearCommand({
@@ -361,35 +296,34 @@ GlobeDepth.prototype.executeUpdateDepth = function (
     }
     return;
   }
+  // Read depth and stencil as textures while writing only packed color.
+  // This preserves globe depth outside 3D Tiles without an intermediate copy.
   if (!defined(this._updateDepthCommand)) {
-    return;
+    this._updateDepthCommand = context.createViewportQuadCommand(
+      updateTileDepthSource,
+      {
+        fragmentShaderEntryPoint: "updateTileDepth",
+        textureBindings: ["depth", "stencil"],
+        uniformMap: {
+          depth: () => this._updateDepthSource,
+          stencil: () => this._updateStencilSource,
+        },
+        owner: this,
+      },
+    );
   }
-
-  // First copy the depth to a temporary globe depth texture, then update the
-  // main globe depth texture where the stencil bit for 3D Tiles is set.
-  // This preserves the original globe depth except where 3D Tiles is rendered.
-  // The additional texture and framebuffer resources are created on demand.
-  const updateDepthFramebuffer = this._updateDepthFramebuffer;
-  if (
-    !defined(updateDepthFramebuffer.framebuffer) ||
-    updateDepthFramebuffer.getDepthStencilTexture() !== depthTextureToCopy ||
-    updateDepthFramebuffer.getColorTexture() !==
-      this._copyDepthFramebuffer.getColorTexture()
-  ) {
-    const colorTexture = this._copyDepthFramebuffer.getColorTexture();
-    const { width, height } = colorTexture;
-    this._tempCopyDepthFramebuffer.destroy();
-    this._tempCopyDepthFramebuffer.update(context, width, height);
-
-    updateDepthFramebuffer.setColorTexture(colorTexture, 0);
-    updateDepthFramebuffer.setDepthStencilTexture(depthTextureToCopy);
-    updateDepthFramebuffer.update(context, width, height);
-
-    updateCopyCommands(this, context, width, height, passState);
+  if (this._updateDepthSource !== depthTextureToCopy) {
+    this._updateDepthSource = depthTextureToCopy;
+    this._updateStencilSource = {
+      view: depthTextureToCopy.gpuTexture.createView({
+        aspect: "stencil-only",
+      }),
+    };
   }
-  this._tempCopyDepthTexture = depthTextureToCopy;
-  this._tempCopyDepthCommand.execute(context, passState);
-  this._updateDepthCommand.execute(context, passState);
+  const command = this._updateDepthCommand;
+  command.framebuffer = this._copyDepthFramebuffer.framebuffer;
+  command.renderState = this._rs;
+  command.execute(context, passState);
 };
 
 GlobeDepth.prototype.executeCopyColor = function (context, passState) {
@@ -415,8 +349,6 @@ GlobeDepth.prototype.destroy = function () {
   this._snapColorFramebuffer.destroy();
   this._outputFramebuffer.destroy();
   this._copyDepthFramebuffer.destroy();
-  this._tempCopyDepthFramebuffer.destroy();
-  this._updateDepthFramebuffer.destroy();
 
   if (defined(this._copyColorCommand)) {
     this._copyColorCommand.shaderProgram =
@@ -426,11 +358,6 @@ GlobeDepth.prototype.destroy = function () {
   if (defined(this._copyDepthCommand)) {
     this._copyDepthCommand.shaderProgram =
       this._copyDepthCommand.shaderProgram.destroy();
-  }
-
-  if (defined(this._tempCopyDepthCommand)) {
-    this._tempCopyDepthCommand.shaderProgram =
-      this._tempCopyDepthCommand.shaderProgram.destroy();
   }
 
   if (defined(this._updateDepthCommand)) {

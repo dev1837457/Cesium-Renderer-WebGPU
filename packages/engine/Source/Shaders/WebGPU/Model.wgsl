@@ -39,8 +39,8 @@ struct Uniforms {
   imageryOptions: vec4f,
   silhouetteOptions: vec4f,
   silhouetteColor: vec4f,
-  imageryLayers: array<ImageryLayer, IMAGERY_LAYER_CAPACITY>,
-  inverseView: mat4x4f,
+  MODEL_IMAGERY_UNIFORMS
+  MODEL_INVERSE_VIEW_UNIFORM
   renderOptions: vec4f, // tileset time, gamma, HDR, model color enabled
   MODEL_ATMOSPHERE_UNIFORMS
   PLANAR_FILL_UNIFORMS

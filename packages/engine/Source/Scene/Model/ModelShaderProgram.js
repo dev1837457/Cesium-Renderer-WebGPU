@@ -775,9 +775,20 @@ function shaderForModel(resources, limits) {
     toEye,
   );
   const hasFog = resources.uniformMap.u_isInFog !== undefined;
+  const usesInverseView =
+    hasFog || custom?.usesWorldPosition || pointStyle?.usesWorldPosition;
   const source =
     `${imageryLayer}\n${modelMicrofacet}\n${atmosphereCommon}\n${modelSource}`
-      .replace("IMAGERY_LAYER_CAPACITY", String(Math.max(1, imagery.length)))
+      .replace(
+        "MODEL_IMAGERY_UNIFORMS",
+        imagery.length === 0
+          ? ""
+          : `imageryLayers: array<ImageryLayer, ${imagery.length}>,`,
+      )
+      .replace(
+        "MODEL_INVERSE_VIEW_UNIFORM",
+        usesInverseView ? "inverseView: mat4x4f," : "",
+      )
       .replace("MODEL_ATTRIBUTES", attributes.join("\n  "))
       .replace("MODEL_DEFORMATION", deformation.code)
       .replace("MODEL_CUSTOM_SHADER", custom?.source ?? "")
@@ -1070,6 +1081,7 @@ function shaderForModel(resources, limits) {
     hasClippingPlanes,
     hasClippingPolygons,
     hasFog,
+    usesInverseView,
     hasImageBasedLighting,
     modelFeature,
     metadataCoordinates,
@@ -1161,6 +1173,7 @@ function createBindings(options, frameState) {
     hasClippingPlanes,
     hasClippingPolygons,
     hasFog,
+    usesInverseView,
     hasImageBasedLighting,
     modelFeature,
     planarFill,
@@ -1171,8 +1184,8 @@ function createBindings(options, frameState) {
     lit,
   } = options;
   const inverseViewOffset =
-    modelUniformFloats + imageryUniformFloats * Math.max(1, imagery.length);
-  const renderOptionsOffset = inverseViewOffset + 16;
+    modelUniformFloats + imageryUniformFloats * imagery.length;
+  const renderOptionsOffset = inverseViewOffset + (usesInverseView ? 16 : 0);
   const fogOffset = renderOptionsOffset + 4;
   const planarFillOffset = fogOffset + (hasFog ? 24 : 0);
   const values = new Float32Array(
@@ -1184,7 +1197,7 @@ function createBindings(options, frameState) {
     const uniforms = command.uniformMap;
     Matrix4.pack(state.modelViewProjection, values, 0);
     Matrix4.pack(state.modelView, values, 16);
-    if (hasFog || custom?.usesWorldPosition || pointStyle?.usesWorldPosition) {
+    if (usesInverseView) {
       Matrix4.pack(state.inverseView, values, inverseViewOffset);
     }
     Matrix4.pack(

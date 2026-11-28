@@ -1084,6 +1084,7 @@ class Context {
     this._passPipeline = undefined;
     this._lastPipelineLookup = undefined;
     this._passBindGroups.length = 0;
+    this._passIndexBuffer = undefined;
   }
 
   _flushClear() {
@@ -1386,7 +1387,8 @@ class Context {
     if (additionalBindGroups !== undefined) {
       bindGroups.push(...additionalBindGroups);
     }
-    for (const [index, bindGroup] of bindGroups.entries()) {
+    for (let index = 0; index < bindGroups.length; index++) {
+      const bindGroup = bindGroups[index];
       if (
         bindGroup !== undefined &&
         bindGroup !== this._passBindGroups[index]
@@ -1396,18 +1398,18 @@ class Context {
       }
     }
     const vertexArray = command.vertexArray;
-    vertexArray?.bind(pass);
-    const indexBuffer = vertexArray?.indexBuffer;
+    vertexArray?.bind(pass, false);
+    const indexBuffer = expansion?.indexBuffer ?? vertexArray?.indexBuffer;
     const instances = command.instanceCount || 1;
-    if (expansion !== undefined) {
-      const expanded = expansion.indexBuffer;
-      pass.setIndexBuffer(expanded._getBuffer(), expanded.indexFormat);
-      pass.drawIndexed(expansion.indexCount, instances);
-    } else if (indexBuffer !== undefined) {
+    if (indexBuffer !== undefined) {
+      if (indexBuffer !== this._passIndexBuffer) {
+        pass.setIndexBuffer(indexBuffer._getBuffer(), indexBuffer.indexFormat);
+        this._passIndexBuffer = indexBuffer;
+      }
       pass.drawIndexed(
-        command.count ?? indexBuffer.numberOfIndices,
+        expansion?.indexCount ?? command.count ?? indexBuffer.numberOfIndices,
         instances,
-        command.offset,
+        expansion === undefined ? command.offset : 0,
       );
     } else {
       const count = command.count ?? vertexArray?.numberOfVertices;

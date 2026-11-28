@@ -142,6 +142,7 @@ function ShadowMap(options) {
   this._outOfView = false;
   this._outOfViewPrevious = false;
   this._needsUpdate = true;
+  this._uniformRevision = 0;
 
   // In IE11 and Edge polygon offset is not functional.
   // TODO : Also disabled for instances of Firefox and Chrome running ANGLE that do not support depth textures.
@@ -1437,6 +1438,7 @@ function updateCameras(shadowMap, frameState) {
  * @private
  */
 ShadowMap.prototype.update = function (frameState) {
+  ++this._uniformRevision;
   updateCameras(this, frameState);
 
   if (this._needsUpdate) {

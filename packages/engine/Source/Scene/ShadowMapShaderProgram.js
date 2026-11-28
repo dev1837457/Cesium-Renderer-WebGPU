@@ -1,27 +1,50 @@
 import { Cartesian3, Cartesian4, Matrix4 } from "@cesium/core";
+import BindGroupCache from "../Renderer/BindGroupCache.js";
 import shadowReceiver from "../Shaders/WebGPU/ShadowReceiver.js";
 import depthSampling from "../Shaders/WebGPU/ShadowDepthSampling.js";
 import pointSampling from "../Shaders/WebGPU/ShadowPointSampling.js";
 import pointCast from "../Shaders/WebGPU/ShadowPointCast.js";
 
-function bindUniformBuffer(context, typedArray) {
-  const buffer = context.allocateUniformBuffer(typedArray);
-  return buffer;
-}
+const pointCasterValues = new Float32Array(4);
+const pointCasterBindings = new BindGroupCache(1);
+const shadowReceiverValues = new Float32Array(100);
+const shadowReceiverBindings = new BindGroupCache(1);
+const receiverFrames = new WeakMap();
 
 function bindPointCaster(pipeline, command, context) {
-  const radius = command.uniformMap.shadowMap_lightPositionEC().w;
-  const data = new Float32Array([radius, 0.0, 0.0, 0.0]);
-  return context.device.createBindGroup({
-    layout: pipeline.getBindGroupLayout(1),
-    entries: [{ binding: 0, resource: bindUniformBuffer(context, data) }],
-  });
+  pointCasterValues[0] = command.uniformMap.shadowMap_lightPositionEC().w;
+  return pointCasterBindings.get(context.device, pipeline, command, [
+    { binding: 0, resource: context.allocateUniformBuffer(pointCasterValues) },
+  ]);
 }
 
-function bindReceiver(pipeline, command, context) {
-  const map = command.uniformMap.shadowMap_source();
-  const uniforms = command.uniformMap;
-  const values = new Float32Array(100);
+function getReceiverBuffer(context, map, uniforms) {
+  const encoder = context._encoder;
+  let frame = receiverFrames.get(encoder);
+  if (frame === undefined) {
+    frame = new WeakMap();
+    receiverFrames.set(encoder, frame);
+  }
+  let buffers = frame.get(map);
+  if (buffers === undefined) {
+    buffers = [];
+    frame.set(map, buffers);
+  }
+
+  const isTerrain = uniforms.shadowMap_isTerrain();
+  const index = Number(isTerrain);
+  const inverseView = context.uniformState.inverseView;
+  const cached = buffers[index];
+  // A camera can render more than one viewport with the same shadow map.
+  if (
+    cached !== undefined &&
+    cached.revision === map._uniformRevision &&
+    Matrix4.equals(cached.inverseView, inverseView)
+  ) {
+    return cached.buffer;
+  }
+
+  const values = shadowReceiverValues;
   const cascades = map._numberOfCascades;
   if (cascades > 1) {
     for (let i = 0; i < cascades; i++) {
@@ -34,27 +57,39 @@ function bindReceiver(pipeline, command, context) {
   const bias = uniforms.shadowMap_texelSizeDepthBiasAndNormalShadingSmooth();
   const options =
     uniforms.shadowMap_normalOffsetScaleDistanceMaxDistanceAndDarkness();
-  values.set([bias.z, options.w, options.z, cascades], 68);
+  values[68] = bias.z;
+  values[69] = options.w;
+  values[70] = options.z;
+  values[71] = cascades;
   values[72] = map.softShadows ? 1.0 : 0.0;
   values[73] = map.debugCascadeColors ? 1.0 : 0.0;
-  values[74] = uniforms.shadowMap_isTerrain() ? 1.0 : 0.0;
+  values[74] = isTerrain ? 1.0 : 0.0;
   values[75] = map.normalOffset ? options.x : 0.0;
   Cartesian3.pack(map._lightDirectionEC, values, 76);
   values[79] = map._isSpotLight || map._isPointLight ? 1.0 : 0.0;
   Cartesian4.pack(map._lightPositionEC, values, 80);
-  Matrix4.pack(context.uniformState.inverseView, values, 84);
+  Matrix4.pack(inverseView, values, 84);
+  const buffer = context.allocateUniformBuffer(values);
+  buffers[index] = {
+    buffer,
+    revision: map._uniformRevision,
+    inverseView: Matrix4.clone(inverseView, cached?.inverseView),
+  };
+  return buffer;
+}
+
+function bindReceiver(pipeline, command, context) {
+  const uniforms = command.uniformMap;
+  const map = uniforms.shadowMap_source();
   const texture = map._shadowMapTexture;
   const entries = [
     { binding: 0, resource: texture.view },
-    { binding: 1, resource: bindUniformBuffer(context, values) },
+    { binding: 1, resource: getReceiverBuffer(context, map, uniforms) },
   ];
   if (map._isPointLight) {
     entries.push({ binding: 2, resource: texture.gpuSampler });
   }
-  return context.device.createBindGroup({
-    layout: pipeline.getBindGroupLayout(1),
-    entries,
-  });
+  return shadowReceiverBindings.get(context.device, pipeline, map, entries);
 }
 
 function shadowBindingLayout(point, cast) {
