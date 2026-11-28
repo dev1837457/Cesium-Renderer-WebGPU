@@ -176,6 +176,7 @@ export async function run({
 
   const cpu = [];
   const intervals = [];
+  const cpuCommandCounts = profile ? [] : undefined;
   let previousRaf;
   for (let i = 0; i < samples; i++) {
     const raf = await nextFrame();
@@ -186,6 +187,7 @@ export async function run({
     const start = performance.now();
     render(true);
     cpu.push(performance.now() - start);
+    cpuCommandCounts?.push(scene.frameState.commandList.length);
   }
   await finish();
   const commands = scene.frameState.commandList.length;
@@ -317,6 +319,7 @@ export async function run({
     msaaSamples: scene.msaaSamples,
     loading,
     cpuSamplesMs: profile ? cpu.slice() : undefined,
+    cpuCommandCounts,
     cpuFrameMs: summarize(cpu),
     rafIntervalMs: summarize(intervals),
     pacedFps:

@@ -38,12 +38,14 @@ class BufferUploadPool {
       if (page === undefined || page.bytes.byteLength < size) {
         page?.buffer.destroy();
         const capacity = Math.max(pageSize, size);
+        const bytes = new Uint8Array(capacity);
         page = {
           buffer: this._device.createBuffer({
             size: capacity,
             usage: this._usage,
           }),
-          bytes: new Uint8Array(capacity),
+          bytes,
+          float32: new Float32Array(bytes.buffer),
           used: 0,
         };
         this._pages[this._usedPages] = page;
@@ -51,12 +53,17 @@ class BufferUploadPool {
       this._usedPages++;
       offset = 0;
     }
-    const bytes = ArrayBuffer.isView(data)
-      ? new Uint8Array(data.buffer, data.byteOffset, byteLength)
-      : new Uint8Array(data);
-    page.bytes.set(bytes, offset);
-    if (size !== byteLength) {
-      page.bytes.fill(0, offset + byteLength, offset + size);
+    if (data instanceof Float32Array && offset % 4 === 0) {
+      // Same-type copies preserve the full bit pattern of each uniform.
+      page.float32.set(data, offset / 4);
+    } else {
+      const bytes = ArrayBuffer.isView(data)
+        ? new Uint8Array(data.buffer, data.byteOffset, byteLength)
+        : new Uint8Array(data);
+      page.bytes.set(bytes, offset);
+      if (size !== byteLength) {
+        page.bytes.fill(0, offset + byteLength, offset + size);
+      }
     }
     page.used = offset + size;
     return { buffer: page.buffer, offset, size };

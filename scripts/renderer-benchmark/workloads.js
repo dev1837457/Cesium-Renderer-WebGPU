@@ -288,8 +288,11 @@ export const workloads = {
     scene.camera.viewBoundingSphere(new C.BoundingSphere(center, radius * 7));
     return {
       ready: () =>
-        tilesets.filter((tileset) => tileset._statistics.numberOfCommands > 0)
-          .length >= 8,
+        scene.globe.tilesLoaded &&
+        tilesets.every(
+          (tileset) =>
+            tileset.tilesLoaded && tileset._statistics.numberOfCommands > 0,
+        ),
       assets: () => ({
         manifestsMs,
         visibleTilesets: tilesets.filter(

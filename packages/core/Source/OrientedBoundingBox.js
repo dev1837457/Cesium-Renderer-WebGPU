@@ -641,13 +641,21 @@ class OrientedBoundingBox {
     const offset = Cartesian3.subtract(cartesian, box.center, scratchOffset);
 
     const halfAxes = box.halfAxes;
+    const uHalf = axisLength(halfAxes, 0);
+    const vHalf = axisLength(halfAxes, 3);
+    const wHalf = axisLength(halfAxes, 6);
+    if (uHalf > 0 && vHalf > 0 && wHalf > 0) {
+      return (
+        distanceSquaredAlongAxis(offset, halfAxes, 0, uHalf) +
+        distanceSquaredAlongAxis(offset, halfAxes, 3, vHalf) +
+        distanceSquaredAlongAxis(offset, halfAxes, 6, wHalf)
+      );
+    }
+
+    // Rebuild a basis for boxes with one or more collapsed axes.
     let u = Matrix3.getColumn(halfAxes, 0, scratchCartesianU);
     let v = Matrix3.getColumn(halfAxes, 1, scratchCartesianV);
     let w = Matrix3.getColumn(halfAxes, 2, scratchCartesianW);
-
-    const uHalf = Cartesian3.magnitude(u);
-    const vHalf = Cartesian3.magnitude(v);
-    const wHalf = Cartesian3.magnitude(w);
 
     let uValid = true;
     let vValid = true;
@@ -1179,6 +1187,23 @@ const scratchCartesianV = new Cartesian3();
 const scratchCartesianW = new Cartesian3();
 const scratchValidAxis2 = new Cartesian3();
 const scratchValidAxis3 = new Cartesian3();
+function axisLength(axes, i) {
+  const x = axes[i];
+  const y = axes[i + 1];
+  const z = axes[i + 2];
+  return Math.sqrt(x * x + y * y + z * z);
+}
+
+function distanceSquaredAlongAxis(offset, axes, i, length) {
+  // Normalize before taking the dot product, as in the collapsed-axis path.
+  const projection =
+    offset.x * (axes[i] / length) +
+    offset.y * (axes[i + 1] / length) +
+    offset.z * (axes[i + 2] / length);
+  const distance = Math.abs(projection) - length;
+  return distance > 0 ? distance * distance : 0;
+}
+
 const scratchPPrime = new Cartesian3();
 
 const scratchToCenter = new Cartesian3();

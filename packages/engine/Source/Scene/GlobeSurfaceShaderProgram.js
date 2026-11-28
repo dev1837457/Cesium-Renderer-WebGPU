@@ -321,7 +321,14 @@ function packImagery(properties, count, values, defaultGamma) {
   }
 }
 
-function createBindings(count, options, vectors, material, usesWaterMask) {
+function createBindings(
+  encoding,
+  count,
+  options,
+  vectors,
+  material,
+  usesWaterMask,
+) {
   const {
     frameState,
     useWebMercatorProjection,
@@ -347,6 +354,9 @@ function createBindings(count, options, vectors, material, usesWaterMask) {
     baseUniformFloats + Math.max(1, count) * layerUniformFloats,
   );
   const pipelineBindings = new BindGroupCache();
+  const usesQuantizedTerrain =
+    encoding.quantization === TerrainQuantization.BITS12;
+  const usesAtmosphere = enableFog || showGroundAtmosphere;
   let packedDrawRevision;
   values[93] = clippedByBoundaries ? 1 : 0;
   values[95] = useWebMercatorProjection ? 1 : 0;
@@ -398,7 +408,9 @@ function createBindings(count, options, vectors, material, usesWaterMask) {
     // The per-tile origin changes only the translation column. Use the
     // original double-precision matrices when computing it.
     packTileTranslation(viewProjection, properties.rtc, values, 12);
-    Matrix4.pack(uniformMap.u_scaleAndBias(), values, 16);
+    if (usesQuantizedTerrain) {
+      Matrix4.pack(uniformMap.u_scaleAndBias(), values, 16);
+    }
     packTileTranslation(view, properties.rtc, values, 44);
     Cartesian4.pack(uniformMap.u_initialColor(), values, 64);
     Cartesian4.pack(uniformMap.u_tileRectangle(), values, 68);
@@ -438,12 +450,18 @@ function createBindings(count, options, vectors, material, usesWaterMask) {
         (Math.abs(state.projection[5]) * context.drawingBufferHeight);
       values[160] = state.projection[15] === 1.0 ? 1.0 : 0.0;
     }
-    Cartesian3.pack(uniformMap.u_atmosphereRayleighCoefficient(), values, 168);
-    values[171] = uniformMap.u_atmosphereRayleighScaleHeight();
-    Cartesian3.pack(uniformMap.u_atmosphereMieCoefficient(), values, 172);
-    values[175] = uniformMap.u_atmosphereMieScaleHeight();
-    values[176] = uniformMap.u_atmosphereLightIntensity();
-    values[177] = uniformMap.u_atmosphereMieAnisotropy();
+    if (usesAtmosphere) {
+      Cartesian3.pack(
+        uniformMap.u_atmosphereRayleighCoefficient(),
+        values,
+        168,
+      );
+      values[171] = uniformMap.u_atmosphereRayleighScaleHeight();
+      Cartesian3.pack(uniformMap.u_atmosphereMieCoefficient(), values, 172);
+      values[175] = uniformMap.u_atmosphereMieScaleHeight();
+      values[176] = uniformMap.u_atmosphereLightIntensity();
+      values[177] = uniformMap.u_atmosphereMieAnisotropy();
+    }
     values[185] = frameState.highDynamicRange ? 1.0 : 0.0;
     values[187] = uniformMap.u_minimumBrightness();
     Cartesian2.pack(uniformMap.u_nightFadeDistance(), values, 188);
@@ -593,6 +611,7 @@ function createGlobeSurfaceShaderProgram(options, globeMaterial) {
         return SurfaceFragment(vec4f(output.color.rgb * visibility, output.color.a), output.depth);
       }`,
     getBindGroups: createBindings(
+      encoding,
       numberOfDayTextures,
       options,
       vectors,

@@ -865,16 +865,18 @@ function isPriorityDeferred(tile, frameState) {
   const { tileset, boundingSphere } = tile;
   const { radius, center } = boundingSphere;
   const { camera } = frameState;
+  const position = camera.positionWC;
+  const direction = camera.directionWC;
 
   // If closest point on line is inside the sphere then set foveatedFactor to 0.
   // Otherwise, the dot product is with the line from camera to the point on the sphere that is closest to the line.
   const scaledCameraDirection = Cartesian3.multiplyByScalar(
-    camera.directionWC,
+    direction,
     tile._centerZDepth,
     scratchCartesian,
   );
   const closestPointOnLine = Cartesian3.add(
-    camera.positionWC,
+    position,
     scaledCameraDirection,
     scratchCartesian,
   );
@@ -905,7 +907,7 @@ function isPriorityDeferred(tile, frameState) {
     );
     const toClosestOnSphere = Cartesian3.subtract(
       closestOnSphere,
-      camera.positionWC,
+      position,
       scratchCartesian,
     );
     const toClosestOnSphereNormalize = Cartesian3.normalize(
@@ -913,8 +915,7 @@ function isPriorityDeferred(tile, frameState) {
       scratchCartesian,
     );
     tile._foveatedFactor =
-      1.0 -
-      Math.abs(Cartesian3.dot(camera.directionWC, toClosestOnSphereNormalize));
+      1.0 - Math.abs(Cartesian3.dot(direction, toClosestOnSphereNormalize));
   } else {
     tile._foveatedFactor = 0.0;
   }
