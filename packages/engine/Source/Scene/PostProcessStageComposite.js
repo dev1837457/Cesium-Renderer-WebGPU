@@ -230,13 +230,13 @@ Object.defineProperties(PostProcessStageComposite.prototype, {
 /**
  * @private
  */
-PostProcessStageComposite.prototype._usesDepthTexture = function () {
+PostProcessStageComposite.prototype._usesTexture = function (name) {
   // Child composites derive "enabled" from their first stage, but execution
   // can still reach later, enabled leaves when that first stage is disabled.
   return this._stages.some(
     (stage) =>
       (stage instanceof PostProcessStageComposite || stage.enabled) &&
-      stage._usesDepthTexture(),
+      stage._usesTexture(name),
   );
 };
 

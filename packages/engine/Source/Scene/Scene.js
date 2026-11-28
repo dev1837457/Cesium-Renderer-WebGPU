@@ -4160,7 +4160,6 @@ function updateAndClearFramebuffers(scene, passState, clearColor) {
       scene._hdr,
       environmentState.clearGlobeDepth,
     );
-    view.globeDepth.clear(context, passState, clearColor);
   }
 
   // Wait for the command list before allocating or clearing OIT attachments.
@@ -4184,9 +4183,7 @@ function updateAndClearFramebuffers(scene, passState, clearColor) {
     );
     // With globe depth, the scene color target is only used by an OIT
     // composite. Clear it if and when that composite is actually executed.
-    if (useGlobeDepthFramebuffer) {
-      view.sceneFramebuffer.clearId(context, passState);
-    } else {
+    if (!useGlobeDepthFramebuffer) {
       view.sceneFramebuffer.clear(context, passState);
     }
 
@@ -4196,6 +4193,19 @@ function updateAndClearFramebuffers(scene, passState, clearColor) {
     usePostProcess = environmentState.usePostProcess = postProcess.ready;
     environmentState.usePostProcessSelected =
       usePostProcess && postProcess.hasSelected;
+    if (
+      useGlobeDepthFramebuffer &&
+      usePostProcess &&
+      (environmentState.usePostProcessSelected || postProcess._usesIdTexture())
+    ) {
+      view.sceneFramebuffer.clearId(context, passState);
+    }
+  }
+
+  // Queue the main target's clear after the separate postprocess clears so
+  // that it can share the first globe pass.
+  if (useGlobeDepthFramebuffer) {
+    view.globeDepth.clear(context, passState, clearColor);
   }
 
   if (environmentState.isSunVisible && scene.sunBloom && !useWebVR) {

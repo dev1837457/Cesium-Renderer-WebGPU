@@ -180,7 +180,7 @@ for (const useOIT of [false, true]) {
           stages: [sibling, depthStage],
           inputPreviousStageTexture: false,
         });
-        scene.postProcessStages.add(
+        const depthStages = scene.postProcessStages.add(
           new Cesium.PostProcessStageComposite({
             stages: [
               Cesium.PostProcessStageLibrary.createBrightnessStage(),
@@ -192,9 +192,31 @@ for (const useOIT of [false, true]) {
         sibling.enabled = false;
         point.show = false;
         const emptyDepth = await sampleCenter();
+        scene.postProcessStages.remove(depthStages);
+
+        // A stage can still read IDs explicitly after selection is cleared.
+        point.show = true;
+        const idStage = scene.postProcessStages.add(
+          new Cesium.PostProcessStage({
+            textureBindings: ["czm_idTexture"],
+            fragmentShader: `
+              @group(0) @binding(0) var ids: texture_2d<f32>;
+              @fragment fn main(@location(0) uv: vec2f) -> @location(0) vec4f {
+                let texel = vec2i(uv * vec2f(textureDimensions(ids)));
+                let hasId = any(textureLoad(ids, texel, 0) != vec4f(0.0));
+                return select(vec4f(1.0, 0.0, 0.0, 1.0), vec4f(0.0, 1.0, 0.0, 1.0), hasId);
+              }`,
+          }),
+        );
+        idStage.selected = [];
+        const populatedIds = await sampleCenter();
+        idStage.selected = undefined;
+        const clearedIds = await sampleCenter();
         const validationError = await device.popErrorScope();
         return {
           blended,
+          clearedIds,
+          populatedIds,
           emptyDepth,
           occluded,
           postProcessed,
@@ -229,6 +251,8 @@ for (const useOIT of [false, true]) {
     expect(alpha).toBe(255);
     expect(result.postProcessed).toEqual([0, 255, 0, 255]);
     expect(result.emptyDepth).toEqual([255, 0, 0, 255]);
+    expect(result.populatedIds).toEqual([0, 255, 0, 255]);
+    expect(result.clearedIds).toEqual([255, 0, 0, 255]);
   });
 }
 

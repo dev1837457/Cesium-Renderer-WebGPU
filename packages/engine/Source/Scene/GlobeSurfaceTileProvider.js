@@ -751,8 +751,19 @@ class GlobeSurfaceTileProvider {
    *                       Visibility.PARTIAL if the tile is partially visible, or
    *                       Visibility.FULL if the tile is fully visible.
    */
-  computeTileVisibility(tile, frameState, occluders) {
-    const distance = this.computeDistanceToTile(tile, frameState);
+  computeTileVisibility(
+    tile,
+    frameState,
+    occluders,
+    cameraCartesianPosition,
+    cameraCartographicPosition,
+  ) {
+    const distance = this.computeDistanceToTile(
+      tile,
+      frameState,
+      cameraCartesianPosition,
+      cameraCartographicPosition,
+    );
     tile._distance = distance;
 
     const undergroundVisible = isUndergroundVisible(this, frameState);
@@ -1129,7 +1140,12 @@ class GlobeSurfaceTileProvider {
    *
    * @returns {number} The distance from the camera to the closest point on the tile, in meters.
    */
-  computeDistanceToTile(tile, frameState) {
+  computeDistanceToTile(
+    tile,
+    frameState,
+    cameraCartesianPosition,
+    cameraCartographicPosition,
+  ) {
     // The distance should be:
     // 1. the actual distance to the tight-fitting bounding volume, or
     // 2. a distance that is equal to or greater than the actual distance to the tight-fitting bounding volume.
@@ -1160,7 +1176,8 @@ class GlobeSurfaceTileProvider {
     const max = tileBoundingRegion.maximumHeight;
 
     if (surfaceTile.boundingVolumeSourceTile !== tile) {
-      const cameraHeight = frameState.camera.positionCartographic.height;
+      cameraCartographicPosition ??= frameState.camera.positionCartographic;
+      const cameraHeight = cameraCartographicPosition.height;
       const distanceToMin = Math.abs(cameraHeight - min);
       const distanceToMax = Math.abs(cameraHeight - max);
       if (distanceToMin > distanceToMax) {
@@ -1172,7 +1189,11 @@ class GlobeSurfaceTileProvider {
       }
     }
 
-    const result = tileBoundingRegion.distanceToCamera(frameState);
+    const result = tileBoundingRegion.distanceToCamera(
+      frameState,
+      cameraCartesianPosition,
+      cameraCartographicPosition,
+    );
 
     tileBoundingRegion.minimumHeight = min;
     tileBoundingRegion.maximumHeight = max;

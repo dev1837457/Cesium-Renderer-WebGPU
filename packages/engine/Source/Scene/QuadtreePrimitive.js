@@ -101,6 +101,7 @@ function QuadtreePrimitive(options) {
   // even though it is not rendered.
   // These are updated each frame in `selectTilesForRendering`.
   this._cameraPositionCartographic = undefined;
+  this._cameraPositionWC = undefined;
   this._cameraReferenceFrameOriginCartographic = undefined;
 
   /**
@@ -536,7 +537,11 @@ function selectTilesForRendering(primitive, frameState) {
     }
   }
 
-  primitive._occluders.ellipsoid.cameraPosition = frameState.camera.positionWC;
+  const camera = frameState.camera;
+  // All tiles in this traversal use the same resolved camera position.
+  primitive._cameraPositionWC = camera.positionWC;
+  primitive._cameraPositionCartographic = camera.positionCartographic;
+  primitive._occluders.ellipsoid.cameraPosition = primitive._cameraPositionWC;
 
   const levelZeroTiles = primitive._levelZeroTiles;
   const occluders =
@@ -545,7 +550,7 @@ function selectTilesForRendering(primitive, frameState) {
   // Sort the level zero tiles by the distance from the center to the camera.
   // The level zero tiles aren't necessarily a nice neat quad, so we can't use the
   // quadtree ordering we use elsewhere in the tree
-  comparisonPoint = frameState.camera.positionCartographic;
+  comparisonPoint = primitive._cameraPositionCartographic;
   levelZeroTiles.sort(compareDistanceToPoint);
 
   const customDataAdded = primitive._addHeightCallbacks;
@@ -573,9 +578,6 @@ function selectTilesForRendering(primitive, frameState) {
   customDataAdded.length = 0;
   customDataRemoved.length = 0;
 
-  const camera = frameState.camera;
-
-  primitive._cameraPositionCartographic = camera.positionCartographic;
   const cameraFrameOrigin = Matrix4.getTranslation(
     camera.transform,
     cameraOriginScratch,
@@ -999,7 +1001,7 @@ function visitVisibleChildrenNearToFar(
   ancestorMeetsSse,
   traversalDetails,
 ) {
-  const cameraPosition = frameState.camera.positionCartographic;
+  const cameraPosition = primitive._cameraPositionCartographic;
   const tileProvider = primitive._tileProvider;
   const occluders = primitive._occluders;
 
@@ -1191,8 +1193,13 @@ function visitIfVisible(
   traversalDetails,
 ) {
   if (
-    tileProvider.computeTileVisibility(tile, frameState, occluders) !==
-    Visibility.NONE
+    tileProvider.computeTileVisibility(
+      tile,
+      frameState,
+      occluders,
+      primitive._cameraPositionWC,
+      primitive._cameraPositionCartographic,
+    ) !== Visibility.NONE
   ) {
     return visitTile(
       primitive,

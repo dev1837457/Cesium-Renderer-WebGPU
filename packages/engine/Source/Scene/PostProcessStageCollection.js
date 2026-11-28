@@ -740,7 +740,17 @@ PostProcessStageCollection.prototype.getOutputTexture = function (stageName) {
 PostProcessStageCollection.prototype._usesDepthTexture = function () {
   return (
     (this._aoEnabled && this._ao.ready) ||
-    this._activeStages.some((stage) => stage._usesDepthTexture())
+    this._activeStages.some((stage) => stage._usesTexture("depthTexture"))
+  );
+};
+
+/**
+ * Whether an active stage explicitly samples the scene's ID attachment.
+ * @private
+ */
+PostProcessStageCollection.prototype._usesIdTexture = function () {
+  return this._activeStages.some((stage) =>
+    stage._usesTexture("czm_idTexture"),
   );
 };
 

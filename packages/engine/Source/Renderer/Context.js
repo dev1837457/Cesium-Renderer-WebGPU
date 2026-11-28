@@ -290,46 +290,76 @@ function pipelineState(command, state, passState, frame, expansion) {
   };
 }
 
-function colorAttachment(attachment, color) {
-  return {
+function createRenderPassDescriptor(frame) {
+  const colorAttachments = frame.colors.map((attachment) => ({
     view: attachment.attachmentView ?? attachment.view,
     resolveTarget: attachment.resolveTarget,
-    loadOp: color === undefined ? "load" : "clear",
+    loadOp: "load",
     storeOp: "store",
-    clearValue: color === undefined ? undefined : colorForGpu(color),
-  };
+    clearValue: undefined,
+  }));
+  const attachment = frame.depth;
+  let depthStencilAttachment;
+  if (attachment !== undefined) {
+    depthStencilAttachment = {
+      view: attachment.attachmentView ?? attachment.view,
+    };
+    if (attachment.format.startsWith("depth")) {
+      depthStencilAttachment.depthLoadOp = "load";
+      depthStencilAttachment.depthStoreOp = "store";
+    }
+    if (attachment.format.includes("stencil")) {
+      depthStencilAttachment.stencilLoadOp = "load";
+      depthStencilAttachment.stencilStoreOp = "store";
+    }
+  }
+  return { colorAttachments, depthStencilAttachment };
 }
 
-function depthAttachment(attachment, clear) {
-  if (attachment === undefined) {
-    return undefined;
+function renderPassDescriptor(frame, clear) {
+  const descriptor = (frame.renderPassDescriptor ??=
+    createRenderPassDescriptor(frame));
+  const color = clear?.color;
+  const clearColor = color === undefined ? undefined : colorForGpu(color);
+  for (const attachment of descriptor.colorAttachments) {
+    attachment.loadOp = color === undefined ? "load" : "clear";
+    attachment.clearValue = clearColor;
   }
-  const descriptor = { view: attachment.attachmentView ?? attachment.view };
-  if (attachment.format.startsWith("depth")) {
-    descriptor.depthLoadOp = clear?.depth === undefined ? "load" : "clear";
-    descriptor.depthStoreOp = "store";
-    descriptor.depthClearValue = clear?.depth;
+
+  const depthStencil = descriptor.depthStencilAttachment;
+  if (depthStencil?.depthStoreOp !== undefined) {
+    depthStencil.depthLoadOp = clear?.depth === undefined ? "load" : "clear";
+    depthStencil.depthClearValue = clear?.depth;
   }
-  if (attachment.format.includes("stencil")) {
-    descriptor.stencilLoadOp = clear?.stencil === undefined ? "load" : "clear";
-    descriptor.stencilStoreOp = "store";
-    descriptor.stencilClearValue = clear?.stencil;
+  if (depthStencil?.stencilStoreOp !== undefined) {
+    depthStencil.stencilLoadOp =
+      clear?.stencil === undefined ? "load" : "clear";
+    depthStencil.stencilClearValue = clear?.stencil;
   }
   return descriptor;
 }
 
+const framebufferFrames = new WeakMap();
+
 function frameForFramebuffer(framebuffer) {
-  return {
-    colors: framebuffer.colorAttachments.map((attachment, index) => ({
-      format: attachment.format,
-      view: attachment.attachmentView ?? attachment.view,
-      resolveTarget: framebuffer.resolveTextures[index]?.attachmentView,
-    })),
-    depth: framebuffer.depthAttachment,
-    width: framebuffer.width,
-    height: framebuffer.height,
-    sampleCount: framebuffer.sampleCount,
-  };
+  let frame = framebufferFrames.get(framebuffer);
+  if (frame === undefined) {
+    // Framebuffer attachments stay fixed until the manager replaces the
+    // framebuffer. Reuse their views and encoding descriptors across passes.
+    frame = {
+      colors: framebuffer.colorAttachments.map((attachment, index) => ({
+        format: attachment.format,
+        view: attachment.attachmentView ?? attachment.view,
+        resolveTarget: framebuffer.resolveTextures[index]?.attachmentView,
+      })),
+      depth: framebuffer.depthAttachment,
+      width: framebuffer.width,
+      height: framebuffer.height,
+      sampleCount: framebuffer.sampleCount,
+    };
+    framebufferFrames.set(framebuffer, frame);
+  }
+  return frame;
 }
 
 /**
@@ -1117,12 +1147,9 @@ class Context {
   }
 
   _openPass(frame, clear) {
-    this._pass = this._encoder.beginRenderPass({
-      colorAttachments: frame.colors.map((attachment) =>
-        colorAttachment(attachment, clear?.color),
-      ),
-      depthStencilAttachment: depthAttachment(frame.depth, clear),
-    });
+    this._pass = this._encoder.beginRenderPass(
+      renderPassDescriptor(frame, clear),
+    );
     this._frame = frame;
     this._passViewport[0] = NaN;
     this._passScissorEnabled = false;

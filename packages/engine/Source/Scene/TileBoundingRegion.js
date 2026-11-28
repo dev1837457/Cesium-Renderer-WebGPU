@@ -311,11 +311,12 @@ const negativeUnitY = new Cartesian3(0.0, -1.0, 0.0);
 const negativeUnitZ = new Cartesian3(0.0, 0.0, -1.0);
 const vectorScratch = new Cartesian3();
 
-function distanceToCameraRegion(tileBB, frameState) {
-  const camera = frameState.camera;
-  const cameraCartesianPosition = camera.positionWC;
-  const cameraCartographicPosition = camera.positionCartographic;
-
+function distanceToCameraRegion(
+  tileBB,
+  frameState,
+  cameraCartesianPosition,
+  cameraCartographicPosition,
+) {
   let result = 0.0;
   if (!Rectangle.contains(tileBB.rectangle, cameraCartographicPosition)) {
     let southwestCornerCartesian = tileBB.southwestCornerCartesian;
@@ -417,18 +418,29 @@ function distanceToCameraRegion(tileBB, frameState) {
  * @param {FrameState} frameState The state information of the current rendering frame.
  * @returns {number} The distance from the camera to the closest point on the tile, in meters.
  */
-TileBoundingRegion.prototype.distanceToCamera = function (frameState) {
+TileBoundingRegion.prototype.distanceToCamera = function (
+  frameState,
+  cameraCartesianPosition,
+  cameraCartographicPosition,
+) {
   //>>includeStart('debug', pragmas.debug);
   Check.defined("frameState", frameState);
   //>>includeEnd('debug');
 
-  const regionResult = distanceToCameraRegion(this, frameState);
+  cameraCartesianPosition ??= frameState.camera.positionWC;
+  cameraCartographicPosition ??= frameState.camera.positionCartographic;
+  const regionResult = distanceToCameraRegion(
+    this,
+    frameState,
+    cameraCartesianPosition,
+    cameraCartographicPosition,
+  );
   if (
     frameState.mode === SceneMode.SCENE3D &&
     defined(this._orientedBoundingBox)
   ) {
     const obbResult = Math.sqrt(
-      this._orientedBoundingBox.distanceSquaredTo(frameState.camera.positionWC),
+      this._orientedBoundingBox.distanceSquaredTo(cameraCartesianPosition),
     );
     return Math.max(regionResult, obbResult);
   }
