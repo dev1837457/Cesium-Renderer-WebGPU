@@ -277,6 +277,16 @@ export async function run({
         [gl, "useProgram"],
       ];
   await nextFrame();
+  const passEncoder = globalThis.GPURenderPassEncoder?.prototype;
+  if (webgpu && passEncoder !== undefined) {
+    for (const name of [
+      "setVertexBuffer",
+      "setScissorRect",
+      "setBlendConstant",
+    ]) {
+      methods.push([passEncoder, name]);
+    }
+  }
   const apiCalls = await countCalls(methods, async () => {
     render(true);
     await finish();
@@ -306,6 +316,7 @@ export async function run({
     commands,
     msaaSamples: scene.msaaSamples,
     loading,
+    cpuSamplesMs: profile ? cpu.slice() : undefined,
     cpuFrameMs: summarize(cpu),
     rafIntervalMs: summarize(intervals),
     pacedFps:

@@ -558,12 +558,24 @@ class VertexArray {
     updateBufferRange(this.indexBuffer, array, indexOffset, indexCount);
   }
 
-  bind(pass, bindIndex = true) {
+  bind(pass, bindIndex = true, bindings) {
     this._updateLayouts();
     const slots = this._slots;
     for (let index = 0; index < slots.length; index++) {
       const slot = slots[index];
-      pass.setVertexBuffer(index, slot.buffer._getBuffer(), slot.offset);
+      const buffer = slot.buffer._getBuffer();
+      if (
+        bindings !== undefined &&
+        bindings.buffers[index] === buffer &&
+        bindings.offsets[index] === slot.offset
+      ) {
+        continue;
+      }
+      pass.setVertexBuffer(index, buffer, slot.offset);
+      if (bindings !== undefined) {
+        bindings.buffers[index] = buffer;
+        bindings.offsets[index] = slot.offset;
+      }
     }
     if (bindIndex && this.indexBuffer !== undefined) {
       pass.setIndexBuffer(

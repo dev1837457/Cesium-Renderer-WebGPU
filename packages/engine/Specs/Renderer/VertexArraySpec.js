@@ -168,8 +168,13 @@ describe(
 
       expect(va.numberOfAttributes).toEqual(2);
       const pass = { setVertexBuffer: jasmine.createSpy("setVertexBuffer") };
-      va.bind(pass);
+      const bindings = { buffers: [], offsets: [] };
+      va.bind(pass, false, bindings);
+      va.bind(pass, false, bindings);
       expect(pass.setVertexBuffer).toHaveBeenCalledTimes(va.layouts.length);
+      bindings.buffers.length = 0;
+      va.bind(pass, false, bindings);
+      expect(pass.setVertexBuffer).toHaveBeenCalledTimes(2 * va.layouts.length);
       va.destroy();
     });
 

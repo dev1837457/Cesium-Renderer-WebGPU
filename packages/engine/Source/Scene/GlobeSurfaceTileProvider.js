@@ -420,35 +420,39 @@ class GlobeSurfaceTileProvider {
     const vectorProvider = this._vectorProvider;
     vectorProvider.minimumTileScreenPixels = minimumTileScreenPixels(this);
     vectorProvider.update(frameState.frameNumber);
-    this._quadtree.forEachLoadedTile(
-      /** @param {QuadtreeTile} tile */
-      (tile) => {
-        const surfaceTile = /** @type {GlobeSurfaceTile} */ (tile.data);
+    if (vectorProvider.hasDirtyRegions) {
+      this._quadtree.forEachLoadedTile(
+        /** @param {QuadtreeTile} tile */
+        (tile) => {
+          const surfaceTile = /** @type {GlobeSurfaceTile} */ (tile.data);
 
-        if (
-          defined(surfaceTile.vectorData) &&
-          vectorProvider.isTileDirty(tile.x, tile.y, tile.level)
-        ) {
-          vectorProvider.releaseTileData(surfaceTile.vectorData);
-          surfaceTile.vectorData = undefined;
-        }
-      },
-    );
-    this._quadtree.forEachRenderedTile(
-      /** @param {QuadtreeTile} tile */
-      (tile) => {
-        const surfaceTile = /** @type {GlobeSurfaceTile} */ (tile.data);
-        if (!defined(surfaceTile.vectorData)) {
-          surfaceTile.vectorData = vectorProvider.requestTileData(
-            tile.x,
-            tile.y,
-            tile.level,
-            frameState.context,
-            HeightReference.CLAMP_TO_TERRAIN,
-          );
-        }
-      },
-    );
+          if (
+            defined(surfaceTile.vectorData) &&
+            vectorProvider.isTileDirty(tile.x, tile.y, tile.level)
+          ) {
+            vectorProvider.releaseTileData(surfaceTile.vectorData);
+            surfaceTile.vectorData = undefined;
+          }
+        },
+      );
+    }
+    if (vectorProvider.hasCollections) {
+      this._quadtree.forEachRenderedTile(
+        /** @param {QuadtreeTile} tile */
+        (tile) => {
+          const surfaceTile = /** @type {GlobeSurfaceTile} */ (tile.data);
+          if (!defined(surfaceTile.vectorData)) {
+            surfaceTile.vectorData = vectorProvider.requestTileData(
+              tile.x,
+              tile.y,
+              tile.level,
+              frameState.context,
+              HeightReference.CLAMP_TO_TERRAIN,
+            );
+          }
+        },
+      );
+    }
     vectorProvider.makeClean();
 
     // Add credits for terrain and imagery providers.

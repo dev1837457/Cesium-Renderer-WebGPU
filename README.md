@@ -53,7 +53,7 @@ post-processing, MSAA, and picking.
   describe application memory. Physical VRAM and power are outside the
   browser harness's measurements.
 
-Use `BENCH_ROUNDS=3` to rotate checkout order across repetitions.
+Checkout order rotates across workloads and repetitions. Use `BENCH_ROUNDS=3` for three repetitions.
 Set `BENCH_WIDTH` and `BENCH_HEIGHT` for a resolution sweep, or select named
 scenarios with `BENCH_WORKLOADS=dense-points,billboards`. The sampling controls
 are `BENCH_WARMUP`, `BENCH_SAMPLES`, and `BENCH_GPU_SAMPLES`.

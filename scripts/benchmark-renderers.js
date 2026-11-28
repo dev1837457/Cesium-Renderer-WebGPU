@@ -84,15 +84,15 @@ try {
       args: ["--enable-unsafe-webgpu"],
     });
   for (let round = 0; round < rounds; round++) {
-    // Alternate checkout order on repeat runs to reduce warm-machine bias.
-    const indices = Array.from(
-      checkouts.keys(),
-      (index) => (index + round) % checkouts.length,
-    );
-    for (const workload of selected) {
+    for (const [workloadIndex, workload] of selected.entries()) {
+      // Balance checkout positions across workloads as well as rounds.
+      const indices = Array.from(
+        checkouts.keys(),
+        (index) => (index + round + workloadIndex) % checkouts.length,
+      );
       await browser?.close();
       browser = await launch();
-      for (const index of indices) {
+      for (const [order, index] of indices.entries()) {
         const checkout = checkouts[index];
         let page;
         try {
@@ -151,6 +151,7 @@ try {
               checkout,
               workload,
               round: round + 1,
+              order: order + 1,
               browser: browser.version(),
               options,
               ...results,
@@ -166,6 +167,7 @@ try {
               checkout,
               workload,
               round: round + 1,
+              order: order + 1,
               error: error.message,
             }),
           );

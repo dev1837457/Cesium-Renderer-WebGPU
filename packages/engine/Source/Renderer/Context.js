@@ -129,6 +129,13 @@ function usesConstantAlpha(factor) {
   );
 }
 
+function usesBlendConstant(factor) {
+  return (
+    factor >= WebGLConstants.CONSTANT_COLOR &&
+    factor <= WebGLConstants.ONE_MINUS_CONSTANT_ALPHA
+  );
+}
+
 function blendConstantForGpu(blending) {
   const { color, functionSourceRgb, functionDestinationRgb } = blending;
   if (
@@ -533,6 +540,8 @@ class Context {
     this._surfaceSize = undefined;
     this._passViewport = new Float64Array(6);
     this._passBindGroups = [];
+    this._passVertexBindings = { buffers: [], offsets: [] };
+    this._passScissorRectangle = new Float64Array(4);
     const limits = this.device.limits;
     const maximumDimension = limits.maxTextureDimension2D;
     ContextLimits._maximumCubeMapSize = maximumDimension;
@@ -1114,6 +1123,7 @@ class Context {
     this._passPipeline = undefined;
     this._lastPipelineLookup = undefined;
     this._passBindGroups.length = 0;
+    this._passVertexBindings.buffers.length = 0;
     this._passIndexBuffer = undefined;
   }
 
@@ -1303,19 +1313,31 @@ class Context {
 
     const scissor = passState?.scissorTest ?? state.scissorTest;
     if (scissor.enabled) {
-      const rectangle = scissor.rectangle;
-      const left = Math.min(frame.width, Math.max(0, rectangle.x));
-      const bottom = Math.min(frame.height, Math.max(0, rectangle.y));
-      const right = Math.min(
-        frame.width,
-        Math.max(left, rectangle.x + rectangle.width),
-      );
-      const top = Math.min(
-        frame.height,
-        Math.max(bottom, rectangle.y + rectangle.height),
-      );
-      pass.setScissorRect(left, frame.height - top, right - left, top - bottom);
-      this._passScissorEnabled = true;
+      const { x, y, width, height } = scissor.rectangle;
+      const previousScissor = this._passScissorRectangle;
+      if (
+        !this._passScissorEnabled ||
+        x !== previousScissor[0] ||
+        y !== previousScissor[1] ||
+        width !== previousScissor[2] ||
+        height !== previousScissor[3]
+      ) {
+        const left = Math.min(frame.width, Math.max(0, x));
+        const bottom = Math.min(frame.height, Math.max(0, y));
+        const right = Math.min(frame.width, Math.max(left, x + width));
+        const top = Math.min(frame.height, Math.max(bottom, y + height));
+        pass.setScissorRect(
+          left,
+          frame.height - top,
+          right - left,
+          top - bottom,
+        );
+        previousScissor[0] = x;
+        previousScissor[1] = y;
+        previousScissor[2] = width;
+        previousScissor[3] = height;
+        this._passScissorEnabled = true;
+      }
     } else if (this._passScissorEnabled) {
       pass.setScissorRect(0, 0, frame.width, frame.height);
       this._passScissorEnabled = false;
@@ -1324,7 +1346,14 @@ class Context {
     if (passState?.blendingEnabled ?? state.blending.enabled) {
       const blending = state.blending;
       if (blending !== this._passBlendState) {
-        pass.setBlendConstant(blendConstantForGpu(blending));
+        if (
+          usesBlendConstant(blending.functionSourceRgb) ||
+          usesBlendConstant(blending.functionDestinationRgb) ||
+          usesBlendConstant(blending.functionSourceAlpha) ||
+          usesBlendConstant(blending.functionDestinationAlpha)
+        ) {
+          pass.setBlendConstant(blendConstantForGpu(blending));
+        }
         this._passBlendState = Object.isFrozen(blending) ? blending : undefined;
       }
     }
@@ -1425,7 +1454,7 @@ class Context {
       }
     }
     const vertexArray = command.vertexArray;
-    vertexArray?.bind(pass, false);
+    vertexArray?.bind(pass, false, this._passVertexBindings);
     const indexBuffer = expansion?.indexBuffer ?? vertexArray?.indexBuffer;
     const instances = command.instanceCount || 1;
     if (indexBuffer !== undefined) {

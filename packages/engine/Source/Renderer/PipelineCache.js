@@ -8,12 +8,19 @@ class PipelineCache {
     this._programs = new WeakMap();
     this._sharedStages = new WeakMap();
     this._vertexLayouts = new WeakMap();
+    this._vertexLayoutKeys = new Map();
   }
 
   getVertexLayoutKey(layout) {
     let key = this._vertexLayouts.get(layout);
     if (key === undefined) {
-      key = JSON.stringify(layout);
+      const descriptor = JSON.stringify(layout);
+      const keys = this._vertexLayoutKeys;
+      key = keys.get(descriptor);
+      if (key === undefined) {
+        key = keys.size;
+        keys.set(descriptor, key);
+      }
       this._vertexLayouts.set(layout, key);
     }
     return key;

@@ -165,6 +165,14 @@ class VectorProvider {
     this._dirtyRegions = [];
   }
 
+  get hasCollections() {
+    return this._heightReferenceByCollection.size > 0;
+  }
+
+  get hasDirtyRegions() {
+    return this._dirtyRegions.length > 0;
+  }
+
   /** @type {TilingScheme} */
   get tilingScheme() {
     return this._tilingScheme;
