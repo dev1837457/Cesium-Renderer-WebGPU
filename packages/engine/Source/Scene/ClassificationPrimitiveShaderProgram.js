@@ -1,4 +1,5 @@
 import { Cartesian3, Cartesian4, Matrix4 } from "@cesium/core";
+import BindGroupCache from "../Renderer/BindGroupCache.js";
 import Buffer from "../Renderer/Buffer.js";
 import coverageShader from "../Shaders/WebGPU/ClassificationCoverage.js";
 import windowToEye from "../Shaders/WebGPU/WindowToEye.js";
@@ -10,6 +11,8 @@ const componentsPerInstance = 36;
 const scratchVec3 = new Cartesian3();
 const scratchVec4 = new Cartesian4();
 const scratchInverseProjection = new Matrix4();
+const coverageValues = new Float32Array(44);
+const coverageBindings = new BindGroupCache(1);
 
 function packAttribute(
   primitive,
@@ -132,7 +135,7 @@ function createCoverageBuffer(primitive, context) {
 
 function bindClassificationCoverage(pipeline, context, coverage) {
   const state = context.uniformState;
-  const values = new Float32Array(44);
+  const values = coverageValues;
   Matrix4.inverse(state.projection, scratchInverseProjection);
   Matrix4.pack(scratchInverseProjection, values, 0);
   Matrix4.pack(state.inverseView, values, 16);
@@ -155,10 +158,7 @@ function bindClassificationCoverage(pipeline, context, coverage) {
     { binding: 1, resource: { buffer: coverage._getBuffer() } },
     { binding: 2, resource: depth.view },
   ];
-  return context.device.createBindGroup({
-    layout: pipeline.getBindGroupLayout(1),
-    entries,
-  });
+  return coverageBindings.get(context.device, pipeline, coverage, entries);
 }
 
 /** @private */

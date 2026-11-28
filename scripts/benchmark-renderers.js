@@ -70,6 +70,11 @@ for (const [index, checkout] of checkouts.entries()) {
     `/checkout/${index}`,
     express.static(checkout, {
       cacheControl: false,
+      setHeaders(response) {
+        // Both renderers get the finer Performance clock on this fixture origin.
+        response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+        response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
+      },
     }),
   );
 }
@@ -130,6 +135,11 @@ try {
           const { usedSize, backingStorageSize } = await session.send(
             "Runtime.getHeapUsage",
           );
+          await session.send("HeapProfiler.collectGarbage");
+          const {
+            usedSize: liveUsedSize,
+            backingStorageSize: liveBackingStorageSize,
+          } = await session.send("Runtime.getHeapUsage");
           if (profileDirectory) {
             await session.send("Profiler.enable");
             await session.send("Profiler.setSamplingInterval", {
@@ -158,6 +168,8 @@ try {
               jsHeap: {
                 usedBytes: usedSize,
                 backingStorageBytes: backingStorageSize,
+                liveUsedBytes: liveUsedSize,
+                liveBackingStorageBytes: liveBackingStorageSize,
               },
             }),
           );

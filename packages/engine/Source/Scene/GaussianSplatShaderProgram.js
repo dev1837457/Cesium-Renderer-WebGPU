@@ -1,4 +1,5 @@
 import { Cartesian3, Matrix4 } from "@cesium/core";
+import BindGroupCache from "../Renderer/BindGroupCache.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
 import gaussianSplat from "../Shaders/WebGPU/GaussianSplat.js";
 import gaussianSplatCustomShader from "../Shaders/WebGPU/GaussianSplatCustomShader.js";
@@ -79,6 +80,7 @@ function createGaussianSplatShaderProgram(primitive, frameState) {
     );
   const values = new Float32Array(100);
   const unsignedValues = new Uint32Array(values.buffer);
+  const bindGroups = new BindGroupCache();
   return new ShaderProgram({
     context: frameState.context,
     vertexShaderSource: source,
@@ -100,7 +102,10 @@ function createGaussianSplatShaderProgram(primitive, frameState) {
         48,
       );
       const viewport = state.viewport;
-      values.set([viewport.x, viewport.y, viewport.width, viewport.height], 64);
+      values[64] = viewport.x;
+      values[65] = viewport.y;
+      values[66] = viewport.width;
+      values[67] = viewport.height;
       Cartesian3.pack(frameState.camera.positionWC, values, 68);
       values[72] = state.currentFrustum.x;
       values[73] = state.farDepthFromNearPlusOne;
@@ -132,12 +137,7 @@ function createGaussianSplatShaderProgram(primitive, frameState) {
         });
       }
       custom.customUniforms?.bind(context, entries);
-      return [
-        context.device.createBindGroup({
-          layout: pipeline.getBindGroupLayout(0),
-          entries,
-        }),
-      ];
+      return [bindGroups.get(context.device, pipeline, command, entries)];
     },
   });
 }

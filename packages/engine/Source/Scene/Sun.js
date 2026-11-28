@@ -49,9 +49,6 @@ function Sun() {
     drawCommand: this._drawCommand,
     computeCommand: undefined,
   };
-  this._boundingVolume = new BoundingSphere();
-  this._boundingVolume2D = new BoundingSphere();
-
   this._drawingBufferWidth = undefined;
   this._drawingBufferHeight = undefined;
   this._radiusTS = undefined;
@@ -153,24 +150,16 @@ Sun.prototype.update = function (frameState, passState, useHdr) {
   }
 
   const sunPosition = context.uniformState.sunPositionWC;
-  const sunPositionCV = context.uniformState.sunPositionColumbusView;
-
-  const boundingVolume = this._boundingVolume;
-  const boundingVolume2D = this._boundingVolume2D;
-
-  Cartesian3.clone(sunPosition, boundingVolume.center);
-  boundingVolume2D.center.x = sunPositionCV.z;
-  boundingVolume2D.center.y = sunPositionCV.x;
-  boundingVolume2D.center.z = sunPositionCV.y;
-
+  const boundingVolume = drawCommand.boundingVolume;
   boundingVolume.radius =
     CesiumMath.SOLAR_RADIUS + CesiumMath.SOLAR_RADIUS * this._glowLengthTS;
-  boundingVolume2D.radius = boundingVolume.radius;
-
   if (mode === SceneMode.SCENE3D) {
-    BoundingSphere.clone(boundingVolume, drawCommand.boundingVolume);
+    Cartesian3.clone(sunPosition, boundingVolume.center);
   } else if (mode === SceneMode.COLUMBUS_VIEW) {
-    BoundingSphere.clone(boundingVolume2D, drawCommand.boundingVolume);
+    const sunPositionCV = context.uniformState.sunPositionColumbusView;
+    boundingVolume.center.x = sunPositionCV.z;
+    boundingVolume.center.y = sunPositionCV.x;
+    boundingVolume.center.z = sunPositionCV.y;
   }
 
   const position = SceneTransforms.computeActualEllipsoidPosition(

@@ -12,6 +12,16 @@ import pickDepthCommon from "../Shaders/WebGPU/PickDepthCommon.js";
 import StencilConstants from "./StencilConstants.js";
 
 const pickDepthShader = `${pickDepthCommon}\n${pickDepth}`;
+const pickDepthPixelShader = /* wgsl */ `
+@group(0) @binding(0) var depthTexture: texture_depth_2d;
+@group(0) @binding(1) var<uniform> pixelUv: vec4f;
+
+@fragment fn pickDepthPixel() -> @location(0) f32 {
+  let size = vec2i(textureDimensions(depthTexture));
+  let texel = clamp(vec2i(pixelUv.xy * vec2f(size)), vec2i(0), size - 1);
+  return textureLoad(depthTexture, texel, 0);
+}
+`;
 const pickMultisampleDepthShader = /* wgsl */ `
 ${pickDepthCommon}
 ${nearestMultisampleDepth}
@@ -77,7 +87,7 @@ function PickDepth() {
   this._deferredDepth = undefined;
   this._deferredGlobeDepth = undefined;
   this._pixelFramebuffer = undefined;
-  this._pixelCommand = undefined;
+  this._pixelCommands = [];
   this._textureToCopy = undefined;
   this._copyDepthCommands = [];
   this._copyDepthCommand = undefined;
@@ -154,31 +164,38 @@ PickDepth.prototype.update = function (
 
 // For a single normal-render frustum these attachments stay valid until the
 // next render. Resolve only the requested pixel when depth picking is used.
-PickDepth.prototype.deferTileDepth = function (
-  depthTexture,
-  globeDepthTexture,
-) {
+PickDepth.prototype.deferDepth = function (depthTexture, globeDepthTexture) {
   this._deferredDepth = depthTexture;
   this._deferredGlobeDepth = globeDepthTexture;
 };
 
-function readDeferredTileDepth(pickDepth, context, x, y) {
+function readDeferredDepth(pickDepth, context, x, y) {
   const depth = pickDepth._deferredDepth;
-  if (pickDepth._pixelCommand === undefined) {
+  const resolveTileDepth = pickDepth._deferredGlobeDepth !== undefined;
+  const variant = Number(resolveTileDepth);
+  let command = pickDepth._pixelCommands[variant];
+  if (pickDepth._pixelFramebuffer === undefined) {
     pickDepth._pixelFramebuffer = new FramebufferManager({
       pixelDatatype: PixelDatatype.FLOAT,
       pixelFormat: PixelFormat.RED,
     });
     pickDepth._pixelFramebuffer.update(context, 1, 1);
+  }
+  if (command === undefined) {
     const uv = new Float32Array(4);
-    pickDepth._pixelCommand = context.createViewportQuadCommand(
-      pickTileDepthPixelShader,
+    const entryPoint = resolveTileDepth
+      ? "pickTileDepthPixel"
+      : "pickDepthPixel";
+    command = context.createViewportQuadCommand(
+      resolveTileDepth ? pickTileDepthPixelShader : pickDepthPixelShader,
       {
-        fragmentShaderEntryPoint: "pickTileDepthPixel",
-        bindingKey: "pickTileDepthPixel",
+        fragmentShaderEntryPoint: entryPoint,
+        bindingKey: entryPoint,
         framebuffer: pickDepth._pixelFramebuffer.framebuffer,
         renderState: RenderState.fromCache(),
-        textureBindings: ["depth", "globe", "stencil"],
+        textureBindings: resolveTileDepth
+          ? ["depth", "globe", "stencil"]
+          : ["depth"],
         uniformBinding: (uniforms) => uniforms.uv(),
         uniformMap: {
           depth: () => pickDepth._deferredDepth,
@@ -189,8 +206,8 @@ function readDeferredTileDepth(pickDepth, context, x, y) {
         owner: pickDepth,
       },
     );
+    pickDepth._pixelCommands[variant] = command;
   }
-  const command = pickDepth._pixelCommand;
   const uv = command.uniformMap.uv();
   uv[0] = (x + 0.5) / depth.width;
   // The public pick coordinates have a lower-left origin.
@@ -218,7 +235,7 @@ function readDeferredTileDepth(pickDepth, context, x, y) {
  */
 PickDepth.prototype.getDepth = async function (context, x, y) {
   if (this._deferredDepth !== undefined) {
-    const pixels = await readDeferredTileDepth(this, context, x, y);
+    const pixels = await readDeferredDepth(this, context, x, y);
     return pixels[0];
   }
 
@@ -249,7 +266,9 @@ PickDepth.prototype.isDestroyed = function () {
 PickDepth.prototype.destroy = function () {
   this._framebuffer.destroy();
   this._pixelFramebuffer?.destroy();
-  this._pixelCommand?.shaderProgram.destroy();
+  for (const command of this._pixelCommands) {
+    command?.shaderProgram.destroy();
+  }
   for (const command of this._copyDepthCommands) {
     command?.shaderProgram.destroy();
   }

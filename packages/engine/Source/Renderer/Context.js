@@ -8,6 +8,7 @@ import {
   WebGLConstants,
   createGuid,
 } from "@cesium/core";
+import BindGroupCache from "./BindGroupCache.js";
 import CubeMap from "./CubeMap.js";
 import loadKTX2 from "../Core/loadKTX2.js";
 import ContextLimits from "./ContextLimits.js";
@@ -525,6 +526,7 @@ class Context {
     this._ownsDevice = options.ownsDevice ?? false;
     this._onDestroy = options.onDestroy;
     this._pipelineCache = new PipelineCache(this.device);
+    this._uniformBindGroups = new BindGroupCache();
     this._uniformBufferPool = new BufferUploadPool(
       this.device,
       GPUBufferUsage.UNIFORM,
@@ -875,6 +877,12 @@ class Context {
     return this._storageBufferPool.allocate(data);
   }
 
+  _getUniformBindGroup(pipeline, values) {
+    return this._uniformBindGroups.get(this.device, pipeline, pipeline, [
+      { binding: 0, resource: this.allocateUniformBuffer(values) },
+    ]);
+  }
+
   // Uniform-only draws can share packed data until the draw state changes.
   getDrawStateUniformBindGroup(pipeline, pack, variant) {
     this._sharedUniformBindGroups ??= new WeakMap();
@@ -889,11 +897,10 @@ class Context {
       return previous.bindGroup;
     }
 
-    const values = pack(this.uniformState);
-    const bindGroup = this.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: this.allocateUniformBuffer(values) }],
-    });
+    const bindGroup = this._getUniformBindGroup(
+      pipeline,
+      pack(this.uniformState),
+    );
     cache.set(pipeline, { revision, variant, bindGroup });
     return bindGroup;
   }
@@ -907,10 +914,7 @@ class Context {
       return previous.bindGroup;
     }
 
-    const bindGroup = this.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: this.allocateUniformBuffer(values) }],
-    });
+    const bindGroup = this._getUniformBindGroup(pipeline, values);
     if (previous !== undefined && previous.values.length === values.length) {
       previous.values.set(values);
       previous.bindGroup = bindGroup;

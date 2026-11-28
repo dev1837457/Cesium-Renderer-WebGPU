@@ -8,6 +8,7 @@ import {
   Matrix4,
   dequantizeComponent,
 } from "@cesium/core";
+import BindGroupCache from "../Renderer/BindGroupCache.js";
 import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
 import shaderMath from "../Shaders/WebGPU/ShaderMath.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
@@ -371,6 +372,7 @@ function createBindings(
   const instances = new Float32Array(
     primitive._pickIds.length * instanceFloats,
   );
+  const bindGroups = new BindGroupCache();
   const batchTable = primitive._batchTable;
   const attributeIndices = primitive._batchTableAttributeIndices;
   const rangeIndex = attributeIndices.distanceDisplayCondition;
@@ -447,17 +449,17 @@ function createBindings(
         const value = batchTable.getBatchedAttribute(index, debugAttribute);
         packDebugInstanceColor(value, attribute, appearance, instances, offset);
       } else if (colorIndex === undefined) {
-        instances.set([1, 1, 1, 1], offset);
+        Color.pack(Color.WHITE, instances, offset);
       } else {
         const color = batchTable.getBatchedAttribute(
           index,
           colorIndex,
           colorScratch,
         );
-        instances.set(
-          [color.x / 255, color.y / 255, color.z / 255, color.w / 255],
-          offset,
-        );
+        instances[offset] = color.x / 255;
+        instances[offset + 1] = color.y / 255;
+        instances[offset + 2] = color.z / 255;
+        instances[offset + 3] = color.w / 255;
       }
       Color.pack(id.color, instances, offset + 4);
       const offsetIndex =
@@ -498,12 +500,7 @@ function createBindings(
       classification !== undefined || appearance.flat,
     );
     appearanceShader?.bind(context, entries);
-    return [
-      context.device.createBindGroup({
-        layout: pipeline.getBindGroupLayout(0),
-        entries,
-      }),
-    ];
+    return [bindGroups.get(context.device, pipeline, command, entries)];
   };
 }
 

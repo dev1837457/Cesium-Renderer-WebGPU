@@ -8,6 +8,7 @@ import {
   Ellipsoid,
   EncodedCartesian3,
   FixedFrameTransforms,
+  JulianDate,
   Math as CesiumMath,
   Matrix3,
   Matrix4,
@@ -147,9 +148,14 @@ function UniformState() {
 
   this._sunPositionWC = new Cartesian3();
   this._sunPositionColumbusView = new Cartesian3();
+  this._sunPositionColumbusViewDirty = false;
   this._sunDirectionWC = new Cartesian3();
   this._sunDirectionEC = new Cartesian3();
   this._moonDirectionEC = new Cartesian3();
+  this._moonDirectionDirty = false;
+  this._celestialTime = new JulianDate(0, 0);
+  this._celestialToFixed = new Matrix3();
+  this._celestialViewRotation = new Matrix3();
 
   this._lightDirectionWC = new Cartesian3();
   this._lightDirectionEC = new Cartesian3();
@@ -829,6 +835,15 @@ Object.defineProperties(UniformState.prototype, {
    */
   sunPositionColumbusView: {
     get: function () {
+      if (this._sunPositionColumbusViewDirty) {
+        const projection = this._mapProjection;
+        const sunCartographic = projection.ellipsoid.cartesianToCartographic(
+          this._sunPositionWC,
+          sunCartographicScratch,
+        );
+        projection.project(sunCartographic, this._sunPositionColumbusView);
+        this._sunPositionColumbusViewDirty = false;
+      }
       return this._sunPositionColumbusView;
     },
   },
@@ -867,6 +882,21 @@ Object.defineProperties(UniformState.prototype, {
    */
   moonDirectionEC: {
     get: function () {
+      if (this._moonDirectionDirty) {
+        const direction = this._moonDirectionEC;
+        Simon1994PlanetaryPositions.computeMoonPositionInEarthInertialFrame(
+          this._celestialTime,
+          direction,
+        );
+        Matrix3.multiplyByVector(this._celestialToFixed, direction, direction);
+        Matrix3.multiplyByVector(
+          this._celestialViewRotation,
+          direction,
+          direction,
+        );
+        Cartesian3.normalize(direction, direction);
+        this._moonDirectionDirty = false;
+      }
       return this._moonDirectionEC;
     },
   },
@@ -1379,15 +1409,15 @@ function setCamera(uniformState, camera) {
   );
 }
 
-const transformMatrix = new Matrix3();
 const sunCartographicScratch = new Cartographic();
 function setSunAndMoonDirections(uniformState, frameState) {
+  const transformMatrix = uniformState._celestialToFixed;
   CelestialFrameTransforms.computeIcrfToCentralBodyFixedMatrix(
     frameState.time,
     transformMatrix,
   );
 
-  let position =
+  const position =
     Simon1994PlanetaryPositions.computeSunPositionInEarthInertialFrame(
       frameState.time,
       uniformState._sunPositionWC,
@@ -1396,29 +1426,16 @@ function setSunAndMoonDirections(uniformState, frameState) {
 
   Cartesian3.normalize(position, uniformState._sunDirectionWC);
 
-  position = Matrix3.multiplyByVector(
-    uniformState.viewRotation3D,
-    position,
-    uniformState._sunDirectionEC,
-  );
-  Cartesian3.normalize(position, position);
+  const rotation = uniformState.viewRotation3D;
+  const sunDirectionEC = uniformState._sunDirectionEC;
+  Matrix3.multiplyByVector(rotation, position, sunDirectionEC);
+  Cartesian3.normalize(sunDirectionEC, sunDirectionEC);
 
-  position =
-    Simon1994PlanetaryPositions.computeMoonPositionInEarthInertialFrame(
-      frameState.time,
-      uniformState._moonDirectionEC,
-    );
-  Matrix3.multiplyByVector(transformMatrix, position, position);
-  Matrix3.multiplyByVector(uniformState.viewRotation3D, position, position);
-  Cartesian3.normalize(position, position);
-
-  const projection = frameState.mapProjection;
-  const ellipsoid = projection.ellipsoid;
-  const sunCartographic = ellipsoid.cartesianToCartographic(
-    uniformState._sunPositionWC,
-    sunCartographicScratch,
-  );
-  projection.project(sunCartographic, uniformState._sunPositionColumbusView);
+  // Preserve the original frame camera and time for deferred uniform reads.
+  Matrix3.clone(rotation, uniformState._celestialViewRotation);
+  JulianDate.clone(frameState.time, uniformState._celestialTime);
+  uniformState._moonDirectionDirty = true;
+  uniformState._sunPositionColumbusViewDirty = true;
 }
 
 /**

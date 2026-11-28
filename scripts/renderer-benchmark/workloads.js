@@ -396,7 +396,9 @@ export const workloads = {
   },
   picking(C, scene) {
     cameraOverGlobe(C, scene);
-    const collection = scene.primitives.add(new C.PointPrimitiveCollection());
+    const collection = scene.primitives.add(
+      new C.PointPrimitiveCollection({ blendOption: C.BlendOption.OPAQUE }),
+    );
     const center = new C.Cartesian2(
       scene.canvas.width / 2,
       scene.canvas.height / 2,
@@ -414,6 +416,11 @@ export const workloads = {
         const hit = await scene.pick(center);
         if (hit?.id !== id) {
           throw new Error("Picking missed the center point.");
+        }
+      },
+      async depthInteraction() {
+        if ((await scene.pickPosition(center)) === undefined) {
+          throw new Error("Position picking missed the center point.");
         }
       },
     };

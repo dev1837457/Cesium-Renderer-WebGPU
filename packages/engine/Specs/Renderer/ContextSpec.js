@@ -173,6 +173,42 @@ describe(
       }
     });
 
+    it("reuses draw-state uniform bindings with new data across frames", async function () {
+      const color = new Float32Array([1, 0, 0, 1]);
+      const pack = () => color;
+      const bindings = [];
+      const command = context.createViewportQuadCommand(
+        `
+        @group(0) @binding(0) var<uniform> color: vec4f;
+        @fragment fn main() -> @location(0) vec4f { return color; }
+        `,
+        {
+          bindingKey: "draw-state-uniform-reuse",
+          getBindGroups(pipeline, command, context) {
+            const group = context.getDrawStateUniformBindGroup(pipeline, pack);
+            bindings.push(group);
+            return [group];
+          },
+        },
+      );
+      try {
+        const draw = () => command.execute(context);
+        expectWebGPUPixels(
+          await readWebGPUPixels(context, draw),
+          [255, 0, 0, 255],
+        );
+        color.set([0, 1, 0, 1]);
+        expectWebGPUPixels(
+          await readWebGPUPixels(context, draw),
+          [0, 255, 0, 255],
+        );
+        expect(bindings.length).toBe(2);
+        expect(bindings[0]).toBe(bindings[1]);
+      } finally {
+        command.shaderProgram.destroy();
+      }
+    });
+
     it("reuses the scissored clear pipeline across frames", async function () {
       const target = await createWebGPUContext(
         { alphaMode: "premultiplied" },

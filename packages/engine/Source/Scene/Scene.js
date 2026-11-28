@@ -2836,6 +2836,13 @@ function executeCommands(scene, passState) {
     BoundingRectangle.equals(scene._view.viewport, passState.viewport);
   const canCopyGlobePickDepthDirectly =
     canDeferGlobeDepth && scene.mode === SceneMode.SCENE2D;
+  const canDeferPickDepth =
+    canDeferGlobeDepth &&
+    numFrustums === 1 &&
+    scene.msaaSamples === 1 &&
+    scene.mode === SceneMode.SCENE3D &&
+    !scene._environmentState.useWebVR &&
+    !defined(scene._environmentState.originalFramebuffer);
   const canResolveTileDepthAtPick =
     canDeferGlobeDepth &&
     clearGlobeDepth &&
@@ -3157,17 +3164,16 @@ function executeCommands(scene, passState) {
       (useGlobeDepthFramebuffer || renderTranslucentDepthForPick)
     ) {
       if (
-        resolveTileDepthAtPick &&
-        numFrustums === 1 &&
-        scene.mode === SceneMode.SCENE3D &&
-        !scene._environmentState.useWebVR &&
-        !defined(scene._environmentState.originalFramebuffer)
+        canDeferPickDepth &&
+        passState.framebuffer === globeDepth.framebuffer &&
+        (resolveTileDepthAtPick ||
+          uniformState.globeDepthTexture === context._emptyGlobeDepthTexture)
       ) {
         scene._picking
           .getPickDepth(scene, index)
-          .deferTileDepth(
+          .deferDepth(
             globeDepth.depthStencilTexture,
-            uniformState.globeDepthTexture,
+            resolveTileDepthAtPick ? uniformState.globeDepthTexture : undefined,
           );
       } else {
         copyPickDepth(

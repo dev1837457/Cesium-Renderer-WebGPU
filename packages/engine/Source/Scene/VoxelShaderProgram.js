@@ -6,6 +6,7 @@ import {
   Matrix3,
   Matrix4,
 } from "@cesium/core";
+import BindGroupCache from "../Renderer/BindGroupCache.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
 import postProcessDepth from "../Shaders/WebGPU/PostProcessDepth.js";
 import intersectBox from "../Shaders/WebGPU/Voxels/IntersectBox.js";
@@ -237,6 +238,7 @@ function createVoxelShaderProgram(primitive, context) {
   ].join("\n");
   const values = new Float32Array(128);
   const integers = new Int32Array(values.buffer);
+  const bindGroups = new BindGroupCache();
   return new ShaderProgram({
     context,
     vertexShaderSource: source,
@@ -371,12 +373,7 @@ function createVoxelShaderProgram(primitive, context) {
           resource: sampler ? texture.gpuSampler : texture.view,
         });
       }
-      return [
-        context.device.createBindGroup({
-          layout: pipeline.getBindGroupLayout(0),
-          entries,
-        }),
-      ];
+      return [bindGroups.get(context.device, pipeline, command, entries)];
     },
   });
 }

@@ -186,7 +186,8 @@ fn convertLocalToShapeSpaceDerivative(position: vec3f) -> mat3x3f {
   let surface = nearestPointAndRadiusOnEllipse(relativeEllipse, shape.ellipsoidRadii.xz);
   let normal = normalize(surface.xy * shape.ellipsoidInverseRadiiSquared.xz);
   let north = vec3f(-normal.y * radial, abs(normal.x));
-  let height = length(relativeEllipse - surface.xy) * select(1.0, -1.0, length(relativeEllipse) < length(surface.xy));
+  let belowSurface = dot(relativeEllipse, relativeEllipse) < dot(surface.xy, surface.xy);
+  let height = length(relativeEllipse - surface.xy) * select(1.0, -1.0, belowSurface);
   let up = normalize(cross(east, north));
   return mat3x3f(east / distance, north / (surface.z + height), up);
 }
@@ -198,6 +199,15 @@ fn scaleShapeUvToShapeSpace(uv: vec3f) -> vec3f {
   return vec3f(longitude, latitude, uv.z / scale.z);
 }
 
+fn radialOffset(point: vec2f) -> f32 {
+  let radius = length(point);
+  // Compute radius - x without cancellation near the positive x axis.
+  if (point.x <= 0.0) {
+    return radius - point.x;
+  }
+  return point.y * (point.y / (radius + point.x));
+}
+
 fn convertEcToDeltaShape(position: vec3f) -> vec3f {
   let camera = shape.cameraPositionCartographic;
   let curvature = shape.ellipsoidCurvatureAtLatitude;
@@ -206,14 +216,12 @@ fn convertEcToDeltaShape(position: vec3f) -> vec3f {
   var enu = shape.ellipsoidEcToEastNorthUp * position;
   let xy = vec2f((1.0 / curvature.x + camera.z) * cosLatitude - enu.y * sinLatitude + enu.z * cosLatitude, enu.x);
   let longitude = atan2(xy.y, xy.x);
-  let sinHalfLongitude = sin(longitude * 0.5);
-  let dx = length(xy) * 2.0 * sinHalfLongitude * sinHalfLongitude;
+  let dx = radialOffset(xy);
   enu += vec3f(-enu.x, -dx * sinLatitude, dx * cosLatitude);
 
   let zx = vec2f(1.0 / curvature.y + camera.z + enu.z, enu.y);
   let latitude = atan2(zx.y, zx.x);
-  let sinHalfLatitude = sin(latitude * 0.5);
-  let height = enu.z + length(zx) * 2.0 * sinHalfLatitude * sinHalfLatitude;
+  let height = enu.z + radialOffset(zx);
   return vec3f(longitude, latitude, height);
 }
 

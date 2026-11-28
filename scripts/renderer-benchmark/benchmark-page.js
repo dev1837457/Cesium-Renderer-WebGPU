@@ -256,6 +256,18 @@ export async function run({
       await nextFrame();
     }
   }
+  const depthInteractionMs = [];
+  if (fixture.depthInteraction) {
+    for (let i = 0; i < samples; i++) {
+      // A fresh frame invalidates the position cache before each measurement.
+      await nextFrame();
+      render(false);
+      await finish();
+      const start = performance.now();
+      await fixture.depthInteraction();
+      depthInteractionMs.push(performance.now() - start);
+    }
+  }
 
   const methods = webgpu
     ? [
@@ -314,6 +326,7 @@ export async function run({
     : glInfo && gl.getParameter(glInfo.UNMASKED_RENDERER_WEBGL);
   return {
     renderer: webgpu ? "WebGPU" : "WebGL",
+    crossOriginIsolated: globalThis.crossOriginIsolated,
     gpu,
     commands,
     msaaSamples: scene.msaaSamples,
@@ -345,6 +358,7 @@ export async function run({
         : undefined,
     },
     interactionMs: summarize(interactionMs),
+    depthInteractionMs: summarize(depthInteractionMs),
     apiCalls,
     interactionApiCalls,
   };
