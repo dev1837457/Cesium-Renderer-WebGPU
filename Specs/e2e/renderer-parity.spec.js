@@ -3,6 +3,7 @@ import { compareCanvases, hasUpstream, openUpstream } from "./visualParity.js";
 
 for (const workload of [
   "textured-tiles",
+  "textured-tiles-msaa",
   "instanced-tiles",
   "terrain-imagery",
   "globe-2d",
@@ -38,7 +39,7 @@ for (const workload of [
           meanError: 12,
         },
       );
-      if (workload === "textured-tiles") {
+      if (workload.startsWith("textured-tiles")) {
         expect(webgl.depthSamples.map(({ tile }) => tile)).toEqual([
           true,
           false,
@@ -78,7 +79,7 @@ async function renderFixture(page, workload, webgpu) {
       document.body.append(canvas);
       const options = {
         canvas,
-        msaaSamples: 1,
+        msaaSamples: workload === "textured-tiles-msaa" ? 4 : 1,
         contextOptions: webgpu
           ? undefined
           : { webgl: { preserveDrawingBuffer: true } },
@@ -94,10 +95,12 @@ async function renderFixture(page, workload, webgpu) {
       });
       const date = Cesium.JulianDate.fromIso8601("2026-06-01T17:00:00Z");
       const wrappedGlobe = workload === "globe-2d-wrapped";
-      const fixture = await workloads[wrappedGlobe ? "globe-2d" : workload](
-        Cesium,
-        scene,
-      );
+      const fixtureName = wrappedGlobe
+        ? "globe-2d"
+        : workload === "textured-tiles-msaa"
+          ? "textured-tiles"
+          : workload;
+      const fixture = await workloads[fixtureName](Cesium, scene);
       if (wrappedGlobe) {
         scene.camera.setView({
           destination: Cesium.Cartesian3.fromDegrees(178, 0, 5000000),
@@ -119,7 +122,7 @@ async function renderFixture(page, workload, webgpu) {
       }
       await scene.context.device?.queue.onSubmittedWorkDone();
       const depthSamples = [];
-      if (workload === "textured-tiles" && readyFrames === 4) {
+      if (fixtureName === "textured-tiles" && readyFrames === 4) {
         const pixels = [
           new Cesium.Cartesian2(146, 250),
           new Cesium.Cartesian2(72, 160),

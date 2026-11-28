@@ -3246,8 +3246,11 @@ function copyPickDepth(
   resolveTileDepth = false,
 ) {
   const pickDepth = scene._picking.getPickDepth(scene, index);
-  globeDepth.prepareColorTextures(context);
-  pickDepth.update(context, globeDepth.depthStencilTexture, resolveTileDepth);
+  // Resolve the nearest sample as part of the pick-depth copy. Stencil
+  // selection is only used on the single-sample path.
+  const depth =
+    globeDepth.multisampleDepthStencil ?? globeDepth.depthStencilTexture;
+  pickDepth.update(context, depth, resolveTileDepth);
   pickDepth.executeCopyDepth(context, passState);
 }
 

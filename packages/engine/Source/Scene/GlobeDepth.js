@@ -118,6 +118,14 @@ Object.defineProperties(GlobeDepth.prototype, {
       return this.colorFramebufferManager.getDepthStencilTexture();
     },
   },
+  multisampleDepthStencil: {
+    get: function () {
+      if (!this._picking && !this._snapping && this._numSamples > 1) {
+        return this._outputFramebuffer.getDepthStencilRenderbuffer();
+      }
+      return undefined;
+    },
+  },
   picking: {
     get: function () {
       return this._picking;

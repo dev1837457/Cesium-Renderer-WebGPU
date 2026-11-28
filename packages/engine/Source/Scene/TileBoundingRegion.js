@@ -311,7 +311,7 @@ const negativeUnitY = new Cartesian3(0.0, -1.0, 0.0);
 const negativeUnitZ = new Cartesian3(0.0, 0.0, -1.0);
 const vectorScratch = new Cartesian3();
 
-function distanceToCameraRegion(
+function distanceSquaredToCameraRegion(
   tileBB,
   frameState,
   cameraCartesianPosition,
@@ -409,7 +409,7 @@ function distanceToCameraRegion(
     result += distanceBelowBottom * distanceBelowBottom;
   }
 
-  return Math.sqrt(result);
+  return result;
 }
 
 /**
@@ -429,7 +429,7 @@ TileBoundingRegion.prototype.distanceToCamera = function (
 
   cameraCartesianPosition ??= frameState.camera.positionWC;
   cameraCartographicPosition ??= frameState.camera.positionCartographic;
-  const regionResult = distanceToCameraRegion(
+  const regionDistanceSquared = distanceSquaredToCameraRegion(
     this,
     frameState,
     cameraCartesianPosition,
@@ -439,12 +439,14 @@ TileBoundingRegion.prototype.distanceToCamera = function (
     frameState.mode === SceneMode.SCENE3D &&
     defined(this._orientedBoundingBox)
   ) {
-    const obbResult = Math.sqrt(
-      this._orientedBoundingBox.distanceSquaredTo(cameraCartesianPosition),
+    return Math.sqrt(
+      Math.max(
+        regionDistanceSquared,
+        this._orientedBoundingBox.distanceSquaredTo(cameraCartesianPosition),
+      ),
     );
-    return Math.max(regionResult, obbResult);
   }
-  return regionResult;
+  return Math.sqrt(regionDistanceSquared);
 };
 
 /**

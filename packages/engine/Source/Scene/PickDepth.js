@@ -6,8 +6,23 @@ import {
 } from "@cesium/core";
 import FramebufferManager from "../Renderer/FramebufferManager.js";
 import RenderState from "../Renderer/RenderState.js";
-import pickDepthShader from "../Shaders/WebGPU/PickDepth.js";
+import nearestMultisampleDepth from "../Shaders/WebGPU/NearestMultisampleDepth.js";
+import pickDepth from "../Shaders/WebGPU/PickDepth.js";
+import pickDepthCommon from "../Shaders/WebGPU/PickDepthCommon.js";
 import StencilConstants from "./StencilConstants.js";
+
+const pickDepthShader = `${pickDepthCommon}\n${pickDepth}`;
+const pickMultisampleDepthShader = /* wgsl */ `
+${pickDepthCommon}
+${nearestMultisampleDepth}
+@group(0) @binding(0) var depthTexture: texture_depth_multisampled_2d;
+@group(0) @binding(1) var globeDepthTexture: texture_2d<f32>;
+
+@fragment fn main(@location(0) uv: vec2f) -> @location(0) f32 {
+  let texel = texelAt(uv, textureDimensions(depthTexture));
+  return selectPickDepth(uv, nearestMultisampleDepth(depthTexture, texel));
+}
+`;
 
 const pickTileDepthShader = /* wgsl */ `
 ${pickDepthShader}
@@ -92,26 +107,32 @@ function updateCopyCommands(
   depthTexture,
   resolveTileDepth,
 ) {
-  const index = Number(resolveTileDepth);
+  const multisampled = depthTexture.sampleCount > 1;
+  const index = multisampled ? 2 : Number(resolveTileDepth);
   let command = pickDepth._copyDepthCommands[index];
   if (!defined(command)) {
-    command = context.createViewportQuadCommand(
-      resolveTileDepth ? pickTileDepthShader : pickDepthShader,
-      {
-        fragmentShaderEntryPoint: resolveTileDepth ? "pickTileDepth" : "main",
-        renderState: RenderState.fromCache(),
-        textureBindings: resolveTileDepth
-          ? ["colorTexture", "globeDepthTexture", "tileStencil"]
-          : ["colorTexture", "globeDepthTexture"],
-        uniformMap: {
-          colorTexture: () => pickDepth._textureToCopy,
-          globeDepthTexture: () =>
-            context.uniformState.globeDepthTexture ?? context.defaultTexture,
-          tileStencil: () => getStencilView(pickDepth._textureToCopy),
-        },
-        owner: pickDepth,
+    const shader = multisampled
+      ? pickMultisampleDepthShader
+      : resolveTileDepth
+        ? pickTileDepthShader
+        : pickDepthShader;
+    command = context.createViewportQuadCommand(shader, {
+      fragmentShaderEntryPoint: resolveTileDepth ? "pickTileDepth" : "main",
+      renderState: RenderState.fromCache(),
+      textureBindings: resolveTileDepth
+        ? ["colorTexture", "globeDepthTexture", "tileStencil"]
+        : ["colorTexture", "globeDepthTexture"],
+      uniformMap: {
+        colorTexture: () =>
+          multisampled
+            ? { view: pickDepth._textureToCopy.sampleView }
+            : pickDepth._textureToCopy,
+        globeDepthTexture: () =>
+          context.uniformState.globeDepthTexture ?? context.defaultTexture,
+        tileStencil: () => getStencilView(pickDepth._textureToCopy),
       },
-    );
+      owner: pickDepth,
+    });
     pickDepth._copyDepthCommands[index] = command;
   }
 

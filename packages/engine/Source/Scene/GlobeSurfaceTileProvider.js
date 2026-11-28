@@ -792,22 +792,31 @@ class GlobeSurfaceTileProvider {
       boundingVolume = tileBoundingRegion.boundingSphere;
     }
 
-    // Check if the tile is outside the limit area in cartographic space
-    surfaceTile.clippedByBoundaries = false;
-    const clippedCartographicLimitRectangle = clipRectangleAntimeridian(
-      tile.rectangle,
+    // The terrain tiles do not cross the antimeridian. Localize the limit
+    // before testing overlap; fully contained tiles need no intersection.
+    const rectangle = tile.rectangle;
+    const limit = clipRectangleAntimeridian(
+      rectangle,
       this.cartographicLimitRectangle,
     );
-    const areaLimitIntersection = Rectangle.simpleIntersection(
-      clippedCartographicLimitRectangle,
-      tile.rectangle,
-      rectangleIntersectionScratch,
-    );
-    if (!defined(areaLimitIntersection)) {
+    surfaceTile.clippedByBoundaries =
+      limit.west > rectangle.west ||
+      limit.south > rectangle.south ||
+      limit.east < rectangle.east ||
+      limit.north < rectangle.north;
+    if (
+      (surfaceTile.clippedByBoundaries ||
+        rectangle.south >= rectangle.north ||
+        rectangle.west >= rectangle.east) &&
+      !defined(
+        Rectangle.simpleIntersection(
+          limit,
+          rectangle,
+          rectangleIntersectionScratch,
+        ),
+      )
+    ) {
       return Visibility.NONE;
-    }
-    if (!Rectangle.equals(areaLimitIntersection, tile.rectangle)) {
-      surfaceTile.clippedByBoundaries = true;
     }
 
     if (frameState.mode !== SceneMode.SCENE3D) {
