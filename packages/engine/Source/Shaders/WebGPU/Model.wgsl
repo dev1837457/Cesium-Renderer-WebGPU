@@ -13,9 +13,6 @@ struct Uniforms {
   colorOptions: vec4f,
   uvTransforms: array<mat4x4f, 5>,
   projection: mat4x4f,
-  instancedModelView: mat4x4f,
-  instanceNodeTransform: mat4x4f,
-  instancedModelView2D: mat4x4f,
   outlineColor: vec4f,
   vertexColor: vec4f,
   pointParameters: vec4f,
@@ -44,6 +41,7 @@ struct Uniforms {
   renderOptions: vec4f, // tileset time, gamma, HDR, model color enabled
   MODEL_ATMOSPHERE_UNIFORMS
   PLANAR_FILL_UNIFORMS
+  MODEL_INSTANCE_UNIFORMS
 }
 
 struct ModelVertex {

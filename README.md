@@ -57,8 +57,10 @@ Use `BENCH_ROUNDS=3` to rotate checkout order across repetitions.
 Set `BENCH_WIDTH` and `BENCH_HEIGHT` for a resolution sweep, or select named
 scenarios with `BENCH_WORKLOADS=dense-points,billboards`. The sampling controls
 are `BENCH_WARMUP`, `BENCH_SAMPLES`, and `BENCH_GPU_SAMPLES`.
+Set `BENCH_GPU_BATCH` to record up to eight WebGPU frames per timestamp readback.
+The default is one frame per readback.
 Set `BENCH_PROFILE_DIR` to save Chromium CPU profiles from a separate warmed
-render phase and include WebGPU timestamps grouped by draw pass in the JSON.
+render phase and include WebGPU pass traces and grouped timings in the JSON.
 Use the ordinary benchmark run to compare timings across builds.
 
 ### Verify rendering outcomes

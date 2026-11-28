@@ -3561,61 +3561,51 @@ function execute2DViewportCommands(scene, passState) {
   const viewport = BoundingRectangle.clone(originalViewport, scratch2DViewport);
   passState.viewport = viewport;
 
-  const maxCartographic = scratch2DViewportCartographic;
-  const maxCoord = scratch2DViewportMaxCoord;
-
-  const projection = scene.mapProjection;
-  projection.project(maxCartographic, maxCoord);
-
   const position = Cartesian3.clone(
     camera.position,
     scratch2DViewportSavedPosition,
   );
-  const transform = Matrix4.clone(
-    camera.transform,
-    scratch2DViewportCameraTransform,
-  );
-  const frustum = camera.frustum.clone();
-
-  camera._setTransform(Matrix4.IDENTITY);
-
-  const viewportTransformation = Matrix4.computeViewportTransformation(
-    viewport,
-    0.0,
-    1.0,
-    scratch2DViewportTransform,
-  );
-  const projectionMatrix = camera.frustum.projectionMatrix;
+  const transform = Matrix4.equals(camera.transform, Matrix4.IDENTITY)
+    ? undefined
+    : Matrix4.clone(camera.transform, scratch2DViewportCameraTransform);
+  if (defined(transform)) {
+    camera._setTransform(Matrix4.IDENTITY);
+  }
 
   const x = camera.positionWC.y;
-  const eyePoint = Cartesian3.fromElements(
-    CesiumMath.sign(x) * maxCoord.x - x,
-    0.0,
-    -camera.positionWC.x,
-    scratch2DViewportEyePoint,
-  );
-  const windowCoordinates = FixedFrameTransforms.pointToGLWindowCoordinates(
-    projectionMatrix,
-    viewportTransformation,
-    eyePoint,
-    scratch2DViewportWindowCoords,
-  );
-
-  windowCoordinates.x = Math.floor(windowCoordinates.x);
-
   const viewportX = viewport.x;
   const viewportWidth = viewport.width;
+  const maxCoord = scratch2DViewportMaxCoord;
+  let wrapX = viewportX;
+  if (x !== 0.0) {
+    scene.mapProjection.project(scratch2DViewportCartographic, maxCoord);
+    const viewportTransformation = Matrix4.computeViewportTransformation(
+      viewport,
+      0.0,
+      1.0,
+      scratch2DViewportTransform,
+    );
+    const eyePoint = Cartesian3.fromElements(
+      CesiumMath.sign(x) * maxCoord.x - x,
+      0.0,
+      -camera.positionWC.x,
+      scratch2DViewportEyePoint,
+    );
+    const windowCoordinates = FixedFrameTransforms.pointToGLWindowCoordinates(
+      camera.frustum.projectionMatrix,
+      viewportTransformation,
+      eyePoint,
+      scratch2DViewportWindowCoords,
+    );
+    wrapX = Math.floor(windowCoordinates.x);
+  }
+  const crossesMapEdge = wrapX > viewportX && wrapX < viewportX + viewportWidth;
+  const frustum = crossesMapEdge ? camera.frustum.clone() : undefined;
 
-  if (
-    x === 0.0 ||
-    windowCoordinates.x <= viewportX ||
-    windowCoordinates.x >= viewportX + viewportWidth
-  ) {
+  if (!crossesMapEdge) {
     executeCommandsInViewport(true, scene, passState);
-  } else if (
-    Math.abs(viewportX + viewportWidth * 0.5 - windowCoordinates.x) < 1.0
-  ) {
-    viewport.width = windowCoordinates.x - viewport.x;
+  } else if (Math.abs(viewportX + viewportWidth * 0.5 - wrapX) < 1.0) {
+    viewport.width = wrapX - viewport.x;
 
     camera.position.x *= CesiumMath.sign(camera.position.x);
 
@@ -3630,7 +3620,7 @@ function execute2DViewportCommands(scene, passState) {
 
     executeCommandsInViewport(true, scene, passState);
 
-    viewport.x = windowCoordinates.x;
+    viewport.x = wrapX;
 
     camera.position.x = -camera.position.x;
 
@@ -3645,8 +3635,8 @@ function execute2DViewportCommands(scene, passState) {
     uniformState.update(frameState);
 
     executeCommandsInViewport(false, scene, passState);
-  } else if (windowCoordinates.x > viewportX + viewportWidth * 0.5) {
-    viewport.width = windowCoordinates.x - viewportX;
+  } else if (wrapX > viewportX + viewportWidth * 0.5) {
+    viewport.width = wrapX - viewportX;
 
     const right = camera.frustum.right;
     camera.frustum.right = maxCoord.x - x;
@@ -3660,8 +3650,8 @@ function execute2DViewportCommands(scene, passState) {
 
     executeCommandsInViewport(true, scene, passState);
 
-    viewport.x = windowCoordinates.x;
-    viewport.width = viewportX + viewportWidth - windowCoordinates.x;
+    viewport.x = wrapX;
+    viewport.width = viewportX + viewportWidth - wrapX;
 
     camera.position.x = -camera.position.x;
 
@@ -3677,8 +3667,8 @@ function execute2DViewportCommands(scene, passState) {
 
     executeCommandsInViewport(false, scene, passState);
   } else {
-    viewport.x = windowCoordinates.x;
-    viewport.width = viewportX + viewportWidth - windowCoordinates.x;
+    viewport.x = wrapX;
+    viewport.width = viewportX + viewportWidth - wrapX;
 
     const left = camera.frustum.left;
     camera.frustum.left = -maxCoord.x - x;
@@ -3693,7 +3683,7 @@ function execute2DViewportCommands(scene, passState) {
     executeCommandsInViewport(true, scene, passState);
 
     viewport.x = viewportX;
-    viewport.width = windowCoordinates.x - viewportX;
+    viewport.width = wrapX - viewportX;
 
     camera.position.x = -camera.position.x;
 
@@ -3710,9 +3700,13 @@ function execute2DViewportCommands(scene, passState) {
     executeCommandsInViewport(false, scene, passState);
   }
 
-  camera._setTransform(transform);
+  if (defined(transform)) {
+    camera._setTransform(transform);
+  }
   Cartesian3.clone(position, camera.position);
-  camera.frustum = frustum.clone();
+  if (defined(frustum)) {
+    camera.frustum = frustum;
+  }
   passState.viewport = originalViewport;
 }
 
@@ -4128,7 +4122,7 @@ function updateAndClearFramebuffers(scene, passState, clearColor) {
     passes.render &&
     !picking &&
     !defined(passState.framebuffer) &&
-    scene.mode === SceneMode.SCENE3D &&
+    (scene.mode === SceneMode.SCENE3D || scene.mode === SceneMode.SCENE2D) &&
     !useWebVR &&
     !wantsPostProcess &&
     !(environmentState.isSunVisible && scene.sunBloom) &&

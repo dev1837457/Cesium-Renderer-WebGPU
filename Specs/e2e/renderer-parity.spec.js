@@ -5,6 +5,7 @@ for (const workload of [
   "textured-tiles",
   "terrain-imagery",
   "globe-2d",
+  "globe-2d-wrapped",
   "shadowed-tiles",
   "voxels",
 ]) {
@@ -90,7 +91,16 @@ async function renderFixture(page, workload, webgpu) {
         errors.push(error.message);
       });
       const date = Cesium.JulianDate.fromIso8601("2026-06-01T17:00:00Z");
-      const fixture = await workloads[workload](Cesium, scene);
+      const wrappedGlobe = workload === "globe-2d-wrapped";
+      const fixture = await workloads[wrappedGlobe ? "globe-2d" : workload](
+        Cesium,
+        scene,
+      );
+      if (wrappedGlobe) {
+        scene.camera.setView({
+          destination: Cesium.Cartesian3.fromDegrees(178, 0, 5000000),
+        });
+      }
       const deadline = performance.now() + 20000;
       let readyFrames = 0;
       while (readyFrames < 4 && performance.now() < deadline) {

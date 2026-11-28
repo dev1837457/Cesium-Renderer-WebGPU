@@ -38,7 +38,7 @@ import VertexAttributeSemantic from "../VertexAttributeSemantic.js";
 const normalScratch = new Matrix4();
 const uvTransformScratch = new Matrix4();
 const white = Object.freeze(new Cartesian4(1, 1, 1, 1));
-const modelUniformFloats = 412;
+const modelUniformFloats = 364;
 const imageryUniformFloats = 28;
 const planarFillIdBinding = 41;
 const planarFillFeatureBinding = 42;
@@ -115,6 +115,7 @@ function getInstanceTransforms(declare, resources) {
     return {
       positions,
       normal: "NORMAL",
+      usesProjectedMatrix: position2D !== undefined,
     };
   }
 
@@ -134,7 +135,12 @@ function getInstanceTransforms(declare, resources) {
   const normal = legacy
     ? "(instanceModelView * vec4f(NORMAL, 0.0)).xyz"
     : "(uniforms.normal * instance * vec4f(NORMAL, 0.0)).xyz";
-  return { positions: positions.join("\n  "), normal };
+  return {
+    positions: positions.join("\n  "),
+    normal,
+    usesLegacyMatrices: legacy,
+    usesProjectedMatrix: projected !== undefined,
+  };
 }
 
 function getVertexDeformation(resources, declare, normal, needsTangent) {
@@ -894,6 +900,17 @@ function shaderForModel(resources, limits) {
       )
       .replace("MODEL_POSITIONS", transforms.positions)
       .replace(
+        "MODEL_INSTANCE_UNIFORMS",
+        [
+          transforms.usesLegacyMatrices
+            ? "instancedModelView: mat4x4f, instanceNodeTransform: mat4x4f,"
+            : "",
+          transforms.usesProjectedMatrix
+            ? "instancedModelView2D: mat4x4f,"
+            : "",
+        ].join("\n  "),
+      )
+      .replace(
         "POINT_CLOUD_POSITION",
         pointCloudQuads
           ? `
@@ -1082,6 +1099,8 @@ function shaderForModel(resources, limits) {
     hasClippingPolygons,
     hasFog,
     usesInverseView,
+    usesLegacyMatrices: transforms.usesLegacyMatrices,
+    usesProjectedMatrix: transforms.usesProjectedMatrix,
     hasImageBasedLighting,
     modelFeature,
     metadataCoordinates,
@@ -1128,23 +1147,23 @@ function bindImageBasedLighting(context, model, values, entries) {
       normalScratch,
     ),
     values,
-    268,
+    220,
   );
-  values[284] = factor.x;
-  values[285] = factor.y;
-  values[286] =
+  values[236] = factor.x;
+  values[237] = factor.y;
+  values[238] =
     (customMap?.texture === undefined
       ? undefined
       : customMap.maximumMipmapLevel) ??
     (dynamicMap === undefined ? undefined : manager.maximumMipmapLevel - 1) ??
     state.specularEnvironmentMapsMaximumLOD ??
     0;
-  values[287] = specularMap === undefined ? 0 : 1;
+  values[239] = specularMap === undefined ? 0 : 1;
   for (let index = 0; index < 9; index++) {
     Cartesian3.pack(
       coefficients?.[index] ?? Cartesian3.ZERO,
       values,
-      288 + index * 4,
+      240 + index * 4,
     );
   }
 
@@ -1174,6 +1193,8 @@ function createBindings(options, frameState) {
     hasClippingPolygons,
     hasFog,
     usesInverseView,
+    usesLegacyMatrices,
+    usesProjectedMatrix,
     hasImageBasedLighting,
     modelFeature,
     planarFill,
@@ -1188,8 +1209,10 @@ function createBindings(options, frameState) {
   const renderOptionsOffset = inverseViewOffset + (usesInverseView ? 16 : 0);
   const fogOffset = renderOptionsOffset + 4;
   const planarFillOffset = fogOffset + (hasFog ? 24 : 0);
+  const instanceOffset = planarFillOffset + (planarFill === undefined ? 0 : 24);
+  const projectedOffset = instanceOffset + (usesLegacyMatrices ? 32 : 0);
   const values = new Float32Array(
-    planarFillOffset + (planarFill === undefined ? 0 : 24),
+    projectedOffset + (usesProjectedMatrix ? 16 : 0),
   );
   const unsignedValues = new Uint32Array(values.buffer);
   return function bindModel(command, context, nearestSamplers) {
@@ -1262,17 +1285,25 @@ function createBindings(options, frameState) {
         ? 0
         : 1;
     Matrix4.pack(state.projection, values, 164);
-    Matrix4.pack(
-      uniforms.u_instance_modifiedModelView?.() ?? Matrix4.IDENTITY,
-      values,
-      180,
-    );
-    Matrix4.pack(
-      uniforms.u_instance_nodeTransform?.() ?? Matrix4.IDENTITY,
-      values,
-      196,
-    );
-    Matrix4.pack(uniforms.u_modelView2D?.() ?? Matrix4.IDENTITY, values, 212);
+    if (usesLegacyMatrices) {
+      Matrix4.pack(
+        uniforms.u_instance_modifiedModelView?.() ?? Matrix4.IDENTITY,
+        values,
+        instanceOffset,
+      );
+      Matrix4.pack(
+        uniforms.u_instance_nodeTransform?.() ?? Matrix4.IDENTITY,
+        values,
+        instanceOffset + 16,
+      );
+    }
+    if (usesProjectedMatrix) {
+      Matrix4.pack(
+        uniforms.u_modelView2D?.() ?? Matrix4.IDENTITY,
+        values,
+        projectedOffset,
+      );
+    }
     const entryPoint = command.shaderProgram.fragmentShaderEntryPoint;
     const coverageOnly =
       entryPoint === "pick" ||
@@ -1388,39 +1419,39 @@ function createBindings(options, frameState) {
       const color = uniforms.model_showOutline()
         ? uniforms.model_outlineColor()
         : Color.TRANSPARENT;
-      Color.pack(color, values, 228);
+      Color.pack(color, values, 180);
     }
     if (hasImageBasedLighting && !coverageOnly) {
       bindImageBasedLighting(context, command.owner, values, entries);
     }
     if (constantColor === undefined) {
-      values.fill(1.0, 232, 236);
+      values.fill(1.0, 184, 188);
     } else if (
       Array.isArray(constantColor) ||
       ArrayBuffer.isView(constantColor)
     ) {
-      values.set(constantColor, 232);
+      values.set(constantColor, 184);
       if (constantColor.length === 3) {
-        values[235] = 1.0;
+        values[187] = 1.0;
       }
     } else {
-      values[232] = constantColor.x;
-      values[233] = constantColor.y;
-      values[234] = constantColor.z;
-      values[235] = constantColor.w ?? 1.0;
+      values[184] = constantColor.x;
+      values[185] = constantColor.y;
+      values[186] = constantColor.z;
+      values[187] = constantColor.w ?? 1.0;
     }
     if (pointCloudQuads) {
       const shading = command.owner.pointCloudShading;
       const parameters =
         uniforms.model_pointCloudParameters?.() ?? Cartesian4.ZERO;
-      Cartesian4.pack(parameters, values, 236);
-      values[238] = Math.min(parameters.z, 1e20);
-      values[239] = uniforms.u_pointDiameter?.() ?? 1;
+      Cartesian4.pack(parameters, values, 188);
+      values[190] = Math.min(parameters.z, 1e20);
+      values[191] = uniforms.u_pointDiameter?.() ?? 1;
       values[renderOptionsOffset] = parameters.w;
-      values[240] = 1.0 / state.viewport.width;
-      values[241] = 1.0 / state.viewport.height;
-      values[242] = shading?.backFaceCulling && hasNormal ? 1.0 : 0.0;
-      values[243] = shading?.attenuation ? 1.0 : 0.0;
+      values[192] = 1.0 / state.viewport.width;
+      values[193] = 1.0 / state.viewport.height;
+      values[194] = shading?.backFaceCulling && hasNormal ? 1.0 : 0.0;
+      values[195] = shading?.attenuation ? 1.0 : 0.0;
     }
     if (hasMorphs) {
       const weights = new Float32Array(uniforms.u_morphWeights());
@@ -1436,14 +1467,14 @@ function createBindings(options, frameState) {
     }
     if (hasClippingPlanes) {
       const clippingPlanes = command.owner.clippingPlanes;
-      Matrix4.pack(uniforms.model_clippingPlanesMatrix(), values, 244);
-      Color.pack(uniforms.model_clippingPlanesEdgeStyle(), values, 260);
-      values[264] = clippingPlanes.length;
-      values[265] = clippingPlanes.unionClippingRegions ? 1.0 : 0.0;
-      values[266] =
+      Matrix4.pack(uniforms.model_clippingPlanesMatrix(), values, 196);
+      Color.pack(uniforms.model_clippingPlanesEdgeStyle(), values, 212);
+      values[216] = clippingPlanes.length;
+      values[217] = clippingPlanes.unionClippingRegions ? 1.0 : 0.0;
+      values[218] =
         (2.0 * state.pixelRatio) /
         (Math.abs(state.projection[0]) * context.drawingBufferWidth);
-      values[267] =
+      values[219] =
         (2.0 * state.pixelRatio) /
         (Math.abs(state.projection[5]) * context.drawingBufferHeight);
       entries.push({
@@ -1459,15 +1490,15 @@ function createBindings(options, frameState) {
           normalScratch,
         ),
         values,
-        324,
+        276,
       );
-      Cartesian3.pack(state.eyeCartographic, values, 340);
-      Cartesian2.pack(state.eyeEllipsoidCurvature, values, 348);
+      Cartesian3.pack(state.eyeCartographic, values, 292);
+      Cartesian2.pack(state.eyeEllipsoidCurvature, values, 300);
     }
     if (hasClippingPolygons) {
-      values[343] = command.owner.clippingPolygons.inverse ? 1.0 : 0.0;
-      Cartesian2.pack(uniforms.u_clippingCameraUv(), values, 344);
-      Cartesian2.pack(uniforms.u_clippingRectangleInverseSize(), values, 346);
+      values[295] = command.owner.clippingPolygons.inverse ? 1.0 : 0.0;
+      Cartesian2.pack(uniforms.u_clippingCameraUv(), values, 296);
+      Cartesian2.pack(uniforms.u_clippingRectangleInverseSize(), values, 298);
       entries.push(
         { binding: 23, resource: uniforms.u_clippingEdgeTexture().view },
         {
@@ -1481,10 +1512,10 @@ function createBindings(options, frameState) {
       );
     }
     if (modelFeature !== undefined) {
-      unsignedValues[352] = uniforms.model_featuresLength();
-      unsignedValues[353] = uniforms.model_nullFeatureId?.() ?? 0xffffffff;
-      unsignedValues[354] = command.pass === Pass.TRANSLUCENT ? 1 : 0;
-      unsignedValues[355] = uniforms.model_commandTranslucent?.() ? 1 : 0;
+      unsignedValues[304] = uniforms.model_featuresLength();
+      unsignedValues[305] = uniforms.model_nullFeatureId?.() ?? 0xffffffff;
+      unsignedValues[306] = command.pass === Pass.TRANSLUCENT ? 1 : 0;
+      unsignedValues[307] = uniforms.model_commandTranslucent?.() ? 1 : 0;
       const style = uniforms.model_batchTexture() ?? context.defaultTexture;
       entries.push({ binding: 26, resource: style.view });
       if (entryPoint === "pick" || entryPoint === "snap") {
@@ -1500,7 +1531,7 @@ function createBindings(options, frameState) {
             uvTransformScratch,
           ),
           values,
-          356,
+          308,
         );
         const ids = uniforms[uniform]();
         entries.push(
@@ -1518,7 +1549,7 @@ function createBindings(options, frameState) {
           uvTransformScratch,
         ),
         values,
-        372,
+        324,
       );
       const texture = reader.texture ?? context.defaultTexture;
       entries.push(
@@ -1527,22 +1558,22 @@ function createBindings(options, frameState) {
       );
     }
     if (drapedVectors !== undefined) {
-      Cartesian2.pack(uniforms.u_vectorCameraUv(), values, 396);
-      Cartesian2.pack(uniforms.u_vectorRectangleInverseSize(), values, 398);
+      Cartesian2.pack(uniforms.u_vectorCameraUv(), values, 348);
+      Cartesian2.pack(uniforms.u_vectorRectangleInverseSize(), values, 350);
       const pick = entryPoint === "pick" || entryPoint === "snap";
       if (!coverageOnly || pick) {
         if (drapedVectors.hasPolylines) {
           const viewport = state.viewport;
           const projection = state.projection;
-          Cartesian2.pack(uniforms.u_vectorMetersPerUv(), values, 388);
-          values[392] =
+          Cartesian2.pack(uniforms.u_vectorMetersPerUv(), values, 340);
+          values[344] =
             2.0 *
             state.pixelRatio *
             Math.max(
               1.0 / (Math.abs(projection[0]) * viewport.width),
               1.0 / (Math.abs(projection[5]) * viewport.height),
             );
-          values[393] = projection[15] === 0.0 ? 1.0 : 0.0;
+          values[345] = projection[15] === 0.0 ? 1.0 : 0.0;
         }
         for (const entry of drapedVectors.entries) {
           if (!entry.pickOnly || pick) {
@@ -1554,15 +1585,15 @@ function createBindings(options, frameState) {
         }
       }
     }
-    values[400] = state.splitPosition;
+    values[352] = state.splitPosition;
     const silhouettePass = uniforms.model_silhouettePass?.() ?? false;
-    values[404] = silhouettePass
+    values[356] = silhouettePass
       ? (uniforms.model_silhouetteSize() * state.pixelRatio) /
         state.viewport.width
       : 0.0;
-    values[405] = Number(silhouettePass);
+    values[357] = Number(silhouettePass);
     if (silhouettePass) {
-      Color.pack(uniforms.model_silhouetteColor(), values, 408);
+      Color.pack(uniforms.model_silhouetteColor(), values, 360);
     }
     for (let i = 0; i < imagery.length; i++) {
       const { input, binding } = imagery[i];

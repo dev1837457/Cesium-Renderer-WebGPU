@@ -25,9 +25,14 @@ const options = {
   warmup: envInteger("BENCH_WARMUP", 24, 0),
   samples: envInteger("BENCH_SAMPLES", 90, 2),
   gpuSamples: envInteger("BENCH_GPU_SAMPLES", 20, 0),
+  gpuBatch: envInteger("BENCH_GPU_BATCH", 1, 1),
   width: envInteger("BENCH_WIDTH", 960, 1),
   height: envInteger("BENCH_HEIGHT", 540, 1),
 };
+// Eight frames of 512 queries fit Dawn's 4096-query limit.
+if (options.gpuBatch > 8) {
+  throw new Error("BENCH_GPU_BATCH must be at most 8.");
+}
 const selected =
   process.env.BENCH_WORKLOADS?.split(",") ?? Object.keys(workloads);
 for (const name of selected) {

@@ -73,6 +73,7 @@ export async function run({
   warmup,
   samples,
   gpuSamples,
+  gpuBatch,
   width,
   height,
   profile,
@@ -194,19 +195,39 @@ export async function run({
 
   const timer =
     gpuSamples > 0
-      ? createGpuTimer(scene.context, profile ? C.Pass : undefined)
+      ? createGpuTimer(scene.context, profile ? C.Pass : undefined, gpuBatch)
       : undefined;
   const elapsed = [];
   const passSum = [];
   const passes = [];
   const gpuPassSamples = new Map();
+  const gpuTraces = profile ? [] : undefined;
   try {
     if (timer) {
-      for (let i = 0; i < gpuSamples; i++) {
-        await nextFrame();
-        const result = await timer.measure(() => render(true));
-        if (result !== undefined) {
+      const batchSize = timer.batchSize ?? 1;
+      for (let i = 0; i < gpuSamples; i += batchSize) {
+        let results;
+        if (timer.measureFrames !== undefined) {
+          results = await timer.measureFrames(
+            () => render(true),
+            Math.min(batchSize, gpuSamples - i),
+            nextFrame,
+          );
+        } else {
+          await nextFrame();
+          results = [await timer.measure(() => render(true))];
+        }
+        for (const result of results) {
+          if (result === undefined) {
+            continue;
+          }
           elapsed.push(result.elapsedMs);
+          if (result.trace !== undefined) {
+            gpuTraces.push({
+              elapsedMs: result.elapsedMs,
+              passes: result.trace,
+            });
+          }
           if (result.passSumMs !== undefined) {
             passSum.push(result.passSumMs);
             passes.push(result.passes);
@@ -295,9 +316,11 @@ export async function run({
     gpuTiming: {
       method: timer?.method ?? "unavailable",
       requestedSamples: gpuSamples,
+      readbackBatchSize: timer?.batchSize,
       elapsedMs: summarize(elapsed),
       passSumMs: summarize(passSum),
       passCount: summarize(passes),
+      traces: gpuTraces,
       passTimes: profile
         ? Object.fromEntries(
             Array.from(gpuPassSamples, ([name, times]) => [

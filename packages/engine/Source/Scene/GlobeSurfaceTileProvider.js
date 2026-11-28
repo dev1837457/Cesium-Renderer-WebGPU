@@ -3346,9 +3346,8 @@ function addDrawCommandsForTile(tileProvider, tile, frameState) {
       );
     }
 
-    command.dirty = true;
-
     if (translucent) {
+      command.dirty = true;
       globeTranslucencyState.updateDerivedCommands(command, frameState);
     }
 
