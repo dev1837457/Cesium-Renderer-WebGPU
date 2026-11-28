@@ -385,22 +385,27 @@ function createBindings(
       values[84] = state.currentFrustum.x;
       values[85] = state.farDepthFromNearPlusOne;
       values[86] = state.oneOverLog2FarDepthFromNearPlusOne;
-      values[90] = frameState.mapProjection.ellipsoid.minimumRadius;
+      const ellipsoid = frameState.mapProjection.ellipsoid;
+      const cameraPosition = frameState.camera.positionWC;
+      values[90] = ellipsoid.minimumRadius;
       values[91] = state.pixelRatio;
       Matrix4.pack(view, values, 100);
-      Cartesian3.pack(state.lightDirectionEC, values, 116);
-      Cartesian3.pack(state.lightColor, values, 120);
-      values[130] = Cartesian3.magnitude(frameState.camera.positionWC);
-      const ellipsoid = frameState.mapProjection.ellipsoid;
+      if (enableLighting || material !== undefined) {
+        Cartesian3.pack(state.lightDirectionEC, values, 116);
+        Cartesian3.pack(state.lightColor, values, 120);
+      }
+      values[130] = Cartesian3.magnitude(cameraPosition);
       Cartesian3.pack(ellipsoid.oneOverRadiiSquared, values, 132);
-      Cartesian3.pack(frameState.camera.positionWC, values, 164);
-      Cartesian3.pack(
-        dynamicAtmosphereLightingFromSun
-          ? state.sunDirectionWC
-          : state.lightDirectionWC,
-        values,
-        180,
-      );
+      Cartesian3.pack(cameraPosition, values, 164);
+      if (usesAtmosphere || material !== undefined) {
+        Cartesian3.pack(
+          dynamicAtmosphereLightingFromSun
+            ? state.sunDirectionWC
+            : state.lightDirectionWC,
+          values,
+          180,
+        );
+      }
       values[186] = state.fogVisualDensityScalar;
       values[190] = state.fogDensity;
       values[191] = state.gamma;

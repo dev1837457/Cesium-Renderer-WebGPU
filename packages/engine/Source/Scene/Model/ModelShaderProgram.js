@@ -1328,12 +1328,14 @@ function createBindings(options, frameState) {
       48,
     );
     Color.pack(uniforms.czm_pickColor?.() ?? Color.TRANSPARENT, values, 52);
-    Cartesian3.pack(state.lightDirectionEC, values, 56);
-    Cartesian3.pack(
-      uniforms.model_lightColorHdr?.() ?? state.lightColorHdr,
-      values,
-      60,
-    );
+    if (lit || custom !== undefined) {
+      Cartesian3.pack(state.lightDirectionEC, values, 56);
+      Cartesian3.pack(
+        uniforms.model_lightColorHdr?.() ?? state.lightColorHdr,
+        values,
+        60,
+      );
+    }
     values[renderOptionsOffset + 1] = state.gamma;
     values[renderOptionsOffset + 2] = frameState.highDynamicRange ? 1 : 0;
     values[renderOptionsOffset + 3] =

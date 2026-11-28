@@ -21,8 +21,7 @@ function PickFramebuffer(context) {
     depthStencil: true,
   });
   this._passState = passState;
-  this._width = 0;
-  this._height = 0;
+  this._framebuffer = undefined;
 }
 
 function pickObjectsFromPixels(
@@ -84,7 +83,11 @@ function pickObjectsFromPixels(
   return [...objects];
 }
 
-PickFramebuffer.prototype.begin = function (screenSpaceRectangle, viewport) {
+PickFramebuffer.prototype.begin = function (
+  screenSpaceRectangle,
+  viewport,
+  framebufferManager = this._fb,
+) {
   const context = this._context;
   const { width, height } = viewport;
 
@@ -94,10 +97,9 @@ PickFramebuffer.prototype.begin = function (screenSpaceRectangle, viewport) {
   );
 
   // Create or recreate renderbuffers and framebuffer used for picking
-  this._width = width;
-  this._height = height;
-  this._fb.update(context, width, height);
-  this._passState.framebuffer = this._fb.framebuffer;
+  framebufferManager.update(context, width, height);
+  this._framebuffer = framebufferManager.framebuffer;
+  this._passState.framebuffer = this._framebuffer;
 
   this._passState.viewport.width = width;
   this._passState.viewport.height = height;
@@ -116,7 +118,7 @@ PickFramebuffer.prototype.endAsync = async function (
   screenSpaceRectangle,
   limit = 1,
 ) {
-  const framebuffer = this._fb.framebuffer;
+  const framebuffer = this._framebuffer;
   const x = Math.max(0, screenSpaceRectangle.x);
   const y = Math.max(0, screenSpaceRectangle.y);
   const width =
@@ -178,7 +180,7 @@ PickFramebuffer.prototype.readCenterPixel = async function (
   const y =
     screenSpaceRectangle.y +
     Math.floor(((screenSpaceRectangle.height ?? 1) - 1) / 2);
-  const framebuffer = this._fb.framebuffer;
+  const framebuffer = this._framebuffer;
   if (x < 0 || y < 0 || x >= framebuffer.width || y >= framebuffer.height) {
     context.endFrame();
     return new Uint8Array(4);

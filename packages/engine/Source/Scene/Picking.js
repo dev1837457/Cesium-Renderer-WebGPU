@@ -48,6 +48,7 @@ function Picking(scene) {
   this._mostDetailedRayPicks = [];
   this.pickRenderStateCache = {};
   this._pickPositionCache = Object.create(null);
+  this._objectPickFrustums = [];
   this._pickPositionCacheDirty = false;
   this._cameraDepthRequest = undefined;
   this._cameraDepthResult = undefined;
@@ -282,6 +283,7 @@ function computePickingDrawingBufferRectangle(
  * @param {object} [options] Object with the following properties:
  * @param {PickFramebuffer|SnapFramebuffer} [options.framebuffer] The framebuffer to render into. Defaults to the view's pick framebuffer.
  * @param {boolean} [options.snap=false] If <code>true</code>, mark the pass as a snapping pass (sets <code>frameState.passes.snap</code>).
+ * @param {boolean} [options.idOnly=false] Resolve only object IDs and preserve the displayed frame's pick depth.
  *
  * @private
  */
@@ -332,6 +334,7 @@ export function pickBegin(
   );
   frameState.invertClassification = false;
   frameState.passes.pick = true;
+  frameState.passes.pickIdOnly = options?.idOnly ?? false;
   frameState.passes.snap = options?.snap ?? false;
   frameState.tilesetPassState = pickTilesetPassState;
 
@@ -340,11 +343,16 @@ export function pickBegin(
   context.beginFrame();
   scene.updateEnvironment();
 
-  passState = framebuffer.begin(drawingBufferRectangle, viewport);
+  const directTarget = frameState.passes.pickIdOnly
+    ? defaultView.globeDepth?.pickColorFramebuffer
+    : undefined;
+  passState = framebuffer.begin(drawingBufferRectangle, viewport, directTarget);
 
   scene.updateAndExecuteCommands(passState, scratchColorZero);
   scene.resolveFramebuffers(passState);
 }
+
+const objectPickOptions = { idOnly: true };
 
 /**
  * Renders object identifiers and reads them asynchronously.
@@ -373,9 +381,29 @@ Picking.prototype.pickAsync = async function (
   const { context, defaultView } = scene;
   const { pickFramebuffer } = defaultView;
   const drawingBufferRectangle = scratchRectangle;
+  const renderedFrustums = defaultView.frustumCommandsList;
   let encoder;
   try {
-    pickBegin(scene, windowPosition, drawingBufferRectangle, width, height);
+    // The ID pass has its own culling volume. Keep the displayed depth paired
+    // with the frustum ranges that were used to render it.
+    defaultView.frustumCommandsList = this._objectPickFrustums;
+    try {
+      pickBegin(
+        scene,
+        windowPosition,
+        drawingBufferRectangle,
+        width,
+        height,
+        objectPickOptions,
+      );
+    } finally {
+      defaultView.frustumCommandsList = renderedFrustums;
+      for (const frustum of this._objectPickFrustums) {
+        for (const commands of frustum.commands) {
+          commands.length = 0;
+        }
+      }
+    }
     encoder = context._encoder;
     return await pickFramebuffer.endAsync(drawingBufferRectangle, limit);
   } catch (error) {

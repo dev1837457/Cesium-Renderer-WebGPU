@@ -212,6 +212,7 @@ function FrameState(context, creditDisplay, jobScheduler) {
      * @default false
      */
     pickVoxel: false,
+    pickIdOnly: false,
     /**
      * @default false
      */

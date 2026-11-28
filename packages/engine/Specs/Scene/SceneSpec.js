@@ -1559,6 +1559,8 @@ describe(
       );
       scene.primitives.add(rectanglePrimitive);
       scene.renderForSpecs();
+      // A narrower object pick must leave the displayed depth available.
+      expect(await scene.pick(new Cartesian2(-4, 0.5), 1, 1)).toBeUndefined();
       const position = await scene.pickPosition(windowPosition);
       expect(position).toBeDefined();
       expect(position?.x).toBeGreaterThan(Ellipsoid.WGS84.minimumRadius);
@@ -2690,14 +2692,17 @@ describe(
 
     it("sets light", function () {
       const uniformState = scene.context.uniformState;
-      const lightDirectionWC = uniformState._lightDirectionWC;
-      const sunDirectionWC = uniformState._sunDirectionWC;
       const lightColor = uniformState._lightColor;
       const lightColorHdr = uniformState._lightColorHdr;
 
       // Default light is a sun light
       scene.renderForSpecs();
-      expect(lightDirectionWC).toEqual(sunDirectionWC);
+      expect(uniformState.lightDirectionWC).toEqual(
+        uniformState.sunDirectionWC,
+      );
+      expect(
+        Cartesian3.magnitude(uniformState.lightDirectionWC),
+      ).toEqualEpsilon(1.0, CesiumMath.EPSILON14);
       expect(lightColor).toEqual(new Cartesian3(1.0, 1.0, 1.0));
       expect(lightColorHdr).toEqual(new Cartesian3(2.0, 2.0, 2.0));
 
@@ -2708,7 +2713,9 @@ describe(
         intensity: 2.0,
       });
       scene.renderForSpecs();
-      expect(lightDirectionWC).toEqual(new Cartesian3(-1.0, 0.0, 0.0)); // Negated because the uniform is the direction to the light, not from the light
+      expect(uniformState.lightDirectionWC).toEqual(
+        new Cartesian3(-1.0, 0.0, 0.0),
+      );
       expect(lightColor).toEqual(new Cartesian3(1.0, 0.0, 0.0));
       expect(lightColorHdr).toEqual(new Cartesian3(2.0, 0.0, 0.0));
 
@@ -2718,14 +2725,18 @@ describe(
         intensity: 0.5,
       });
       scene.renderForSpecs();
-      expect(lightDirectionWC).toEqual(sunDirectionWC);
+      expect(uniformState.lightDirectionWC).toEqual(
+        uniformState.sunDirectionWC,
+      );
       expect(lightColor).toEqual(new Cartesian3(0.0, 0.0, 0.5));
       expect(lightColorHdr).toEqual(new Cartesian3(0.0, 0.0, 0.5));
 
       // Test light set to undefined
       scene.light = undefined;
       scene.renderForSpecs();
-      expect(lightDirectionWC).toEqual(sunDirectionWC);
+      expect(uniformState.lightDirectionWC).toEqual(
+        uniformState.sunDirectionWC,
+      );
       expect(lightColor).toEqual(new Cartesian3(1.0, 1.0, 1.0));
       expect(lightColorHdr).toEqual(new Cartesian3(2.0, 2.0, 2.0));
     });

@@ -91,6 +91,11 @@ function GlobeDepth() {
 }
 
 Object.defineProperties(GlobeDepth.prototype, {
+  pickColorFramebuffer: {
+    get: function () {
+      return this._pickColorFramebuffer;
+    },
+  },
   colorFramebufferManager: {
     get: function () {
       if (this._snapping) {

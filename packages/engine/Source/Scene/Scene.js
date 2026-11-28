@@ -2019,6 +2019,7 @@ Scene.prototype.clearPasses = function (passes) {
   passes.render = false;
   passes.pick = false;
   passes.pickVoxel = false;
+  passes.pickIdOnly = false;
   passes.snap = false;
   passes.depth = false;
   passes.postProcess = false;
@@ -2895,7 +2896,20 @@ function executeCommands(scene, passState) {
     const clearFrustum = context.stencilBuffer
       ? scene._depthStencilClearCommand
       : clearDepth;
-    clearFrustum.execute(context, passState);
+    if (
+      passes.pickIdOnly &&
+      passState.framebuffer === scene._environmentState.originalFramebuffer
+    ) {
+      const scissor = passState.scissorTest;
+      passState.scissorTest = undefined;
+      try {
+        clearFrustum.execute(context, passState);
+      } finally {
+        passState.scissorTest = scissor;
+      }
+    } else {
+      clearFrustum.execute(context, passState);
+    }
 
     if (globeTranslucencyState.translucent) {
       uniformState.updatePass(Pass.GLOBE);
@@ -3159,6 +3173,7 @@ function executeCommands(scene, passState) {
     performTranslucent3DTilesClassification(scene, passState, frustumCommands);
 
     if (
+      !passes.pickIdOnly &&
       context.depthTexture &&
       scene.useDepthPicking &&
       (useGlobeDepthFramebuffer || renderTranslucentDepthForPick)
@@ -4139,6 +4154,10 @@ function updateAndClearFramebuffers(scene, passState, clearColor) {
   // Defer the canvas clear so it can share a pass with the final composite.
   const useGlobeDepthFramebuffer = (environmentState.useGlobeDepthFramebuffer =
     defined(view.globeDepth));
+  const directObjectPick =
+    passes.pickIdOnly &&
+    useGlobeDepthFramebuffer &&
+    passState.framebuffer === view.globeDepth.pickColorFramebuffer.framebuffer;
   const postProcess = scene.postProcessStages;
   const wantsPostProcess =
     scene._hdr ||
@@ -4155,7 +4174,7 @@ function updateAndClearFramebuffers(scene, passState, clearColor) {
     !useWebVR &&
     !(environmentState.isSunVisible && scene.sunBloom) &&
     BoundingRectangle.equals(view.viewport, passState.viewport);
-  if (!environmentState.clearCanvasAtResolve) {
+  if (!environmentState.clearCanvasAtResolve && !directObjectPick) {
     clear.execute(context, passState);
   }
 
@@ -4214,7 +4233,19 @@ function updateAndClearFramebuffers(scene, passState, clearColor) {
   // Queue the main target's clear after the separate postprocess clears so
   // that it can share the first globe pass.
   if (useGlobeDepthFramebuffer) {
-    view.globeDepth.clear(context, passState, clearColor);
+    if (directObjectPick) {
+      // The pick target is private and only the scissored region is read.
+      // Clearing the whole attachment can use the render pass load operation.
+      const scissor = passState.scissorTest;
+      passState.scissorTest = undefined;
+      try {
+        view.globeDepth.clear(context, passState, clearColor);
+      } finally {
+        passState.scissorTest = scissor;
+      }
+    } else {
+      view.globeDepth.clear(context, passState, clearColor);
+    }
   }
 
   if (environmentState.isSunVisible && scene.sunBloom && !useWebVR) {
@@ -4377,7 +4408,9 @@ Scene.prototype.resolveFramebuffers = function (passState) {
 
   if (!useOIT && !usePostProcess && useGlobeDepthFramebuffer) {
     passState.framebuffer = originalFramebuffer;
-    globeDepth.executeCopyColor(context, passState);
+    if (globeDepth.framebuffer !== originalFramebuffer) {
+      globeDepth.executeCopyColor(context, passState);
+    }
   }
 };
 

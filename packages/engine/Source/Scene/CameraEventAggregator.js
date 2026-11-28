@@ -126,6 +126,7 @@ function listenToPinch(aggregator, modifier, canvas) {
         } else {
           clonePinchMovement(mouseMovement, movement);
           update[key] = false;
+          aggregator._needsReset = true;
           movement.prevAngle = movement.angleAndHeight.startPosition.x;
         }
         // Make sure our aggregation of angles does not "flip" over 360 degrees.
@@ -185,6 +186,7 @@ function listenToWheel(aggregator, modifier) {
       Cartesian2.clone(movement.endPosition, lastMovement.endPosition);
       lastMovement.valid = true;
       update[key] = false;
+      aggregator._needsReset = true;
     },
     ScreenSpaceEventType.WHEEL,
     modifier,
@@ -345,6 +347,7 @@ function listenMouseMove(aggregator, modifier) {
                 lastMovement[key].valid = true;
                 cloneMouseMovement(mouseMovement, movement[key]);
                 update[key] = false;
+                aggregator._needsReset = true;
               }
             }
           }
@@ -383,6 +386,7 @@ function CameraEventAggregator(canvas) {
   this._eventHandler = new ScreenSpaceEventHandler(canvas);
 
   this._update = {};
+  this._needsReset = false;
   this._movement = {};
   this._lastMovement = {};
   this._isDown = {};
@@ -590,6 +594,10 @@ CameraEventAggregator.prototype.getButtonReleaseTime = function (
  * Signals that all of the events have been handled and the aggregator should be reset to handle new events.
  */
 CameraEventAggregator.prototype.reset = function () {
+  if (!this._needsReset) {
+    return;
+  }
+  this._needsReset = false;
   for (const name in this._update) {
     if (this._update.hasOwnProperty(name)) {
       this._update[name] = true;

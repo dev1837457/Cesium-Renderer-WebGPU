@@ -68,6 +68,61 @@ function assetRequests(excludeBefore) {
   };
 }
 
+async function measureObjectPicks(context, webgpu, fixture, samples, profile) {
+  const elapsed = [];
+  const phases = profile ? [] : undefined;
+  const originals = [];
+  let sample;
+
+  function observe(target, method, start, end) {
+    const original = target[method];
+    originals.push([target, method, original]);
+    target[method] = function (...args) {
+      if (sample !== undefined && start !== undefined) {
+        sample[start] = performance.now() - sample.start;
+      }
+      try {
+        return original.apply(this, args);
+      } finally {
+        if (sample !== undefined && end !== undefined) {
+          sample[end] = performance.now() - sample.start;
+        }
+      }
+    };
+  }
+
+  if (profile) {
+    if (webgpu) {
+      observe(context, "readPixels", "readbackStart");
+      observe(context.device.queue, "submit", undefined, "submitted");
+      observe(globalThis.GPUBuffer.prototype, "mapAsync", "mapRequested");
+    } else {
+      observe(context._gl, "readPixels", "readbackStart", "readbackFinished");
+    }
+  }
+
+  try {
+    for (let i = 0; i < samples; i++) {
+      const start = performance.now();
+      sample = profile ? { start } : undefined;
+      await fixture.interaction();
+      const total = performance.now() - start;
+      elapsed.push(total);
+      if (profile) {
+        delete sample.start;
+        phases.push({ ...sample, total });
+        sample = undefined;
+      }
+      await new Promise(requestAnimationFrame);
+    }
+  } finally {
+    for (const [target, method, original] of originals) {
+      target[method] = original;
+    }
+  }
+  return { elapsed, phases };
+}
+
 export async function run({
   workload,
   warmup,
@@ -247,15 +302,9 @@ export async function run({
     timer?.destroy();
   }
 
-  const interactionMs = [];
-  if (fixture.interaction) {
-    for (let i = 0; i < samples; i++) {
-      const start = performance.now();
-      await fixture.interaction();
-      interactionMs.push(performance.now() - start);
-      await nextFrame();
-    }
-  }
+  const objectPicks = fixture.interaction
+    ? await measureObjectPicks(scene.context, webgpu, fixture, samples, profile)
+    : undefined;
   const depthInteractionMs = [];
   if (fixture.depthInteraction) {
     for (let i = 0; i < samples; i++) {
@@ -293,6 +342,7 @@ export async function run({
   await nextFrame();
   const passEncoder = globalThis.GPURenderPassEncoder?.prototype;
   if (webgpu && passEncoder !== undefined) {
+    methods.push([globalThis.GPUCommandEncoder.prototype, "beginRenderPass"]);
     for (const name of [
       "setVertexBuffer",
       "setScissorRect",
@@ -357,7 +407,8 @@ export async function run({
           )
         : undefined,
     },
-    interactionMs: summarize(interactionMs),
+    interactionMs: objectPicks && summarize(objectPicks.elapsed),
+    interactionPhasesMs: objectPicks?.phases,
     depthInteractionMs: summarize(depthInteractionMs),
     apiCalls,
     interactionApiCalls,

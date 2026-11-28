@@ -74,6 +74,7 @@ function UniformState() {
 
   this._frameState = undefined;
   this._temeToPseudoFixed = Matrix3.clone(Matrix4.IDENTITY);
+  this._temeToPseudoFixedDirty = false;
 
   // Derived members
   this._view3DDirty = true;
@@ -151,14 +152,17 @@ function UniformState() {
   this._sunPositionColumbusViewDirty = false;
   this._sunDirectionWC = new Cartesian3();
   this._sunDirectionEC = new Cartesian3();
+  this._sunDirectionDirty = false;
   this._moonDirectionEC = new Cartesian3();
   this._moonDirectionDirty = false;
   this._celestialTime = new JulianDate(0, 0);
   this._celestialToFixed = new Matrix3();
   this._celestialViewRotation = new Matrix3();
+  this._computeCelestialTransform = undefined;
 
   this._lightDirectionWC = new Cartesian3();
   this._lightDirectionEC = new Cartesian3();
+  this._lightDirectionDirty = false;
   this._lightColor = new Cartesian3();
   this._lightColorHdr = new Cartesian3();
 
@@ -824,6 +828,7 @@ Object.defineProperties(UniformState.prototype, {
    */
   sunPositionWC: {
     get: function () {
+      updateSunDirection(this);
       return this._sunPositionWC;
     },
   },
@@ -836,6 +841,7 @@ Object.defineProperties(UniformState.prototype, {
   sunPositionColumbusView: {
     get: function () {
       if (this._sunPositionColumbusViewDirty) {
+        updateSunDirection(this);
         const projection = this._mapProjection;
         const sunCartographic = projection.ellipsoid.cartesianToCartographic(
           this._sunPositionWC,
@@ -856,6 +862,7 @@ Object.defineProperties(UniformState.prototype, {
    */
   sunDirectionWC: {
     get: function () {
+      updateSunDirection(this);
       return this._sunDirectionWC;
     },
   },
@@ -869,6 +876,7 @@ Object.defineProperties(UniformState.prototype, {
    */
   sunDirectionEC: {
     get: function () {
+      updateSunDirection(this);
       return this._sunDirectionEC;
     },
   },
@@ -883,6 +891,7 @@ Object.defineProperties(UniformState.prototype, {
   moonDirectionEC: {
     get: function () {
       if (this._moonDirectionDirty) {
+        updateCelestialTransform(this);
         const direction = this._moonDirectionEC;
         Simon1994PlanetaryPositions.computeMoonPositionInEarthInertialFrame(
           this._celestialTime,
@@ -909,6 +918,7 @@ Object.defineProperties(UniformState.prototype, {
    */
   lightDirectionWC: {
     get: function () {
+      updateSunLightDirection(this);
       return this._lightDirectionWC;
     },
   },
@@ -922,6 +932,7 @@ Object.defineProperties(UniformState.prototype, {
    */
   lightDirectionEC: {
     get: function () {
+      updateSunLightDirection(this);
       return this._lightDirectionEC;
     },
   },
@@ -983,6 +994,14 @@ Object.defineProperties(UniformState.prototype, {
    */
   temeToPseudoFixedMatrix: {
     get: function () {
+      if (this._temeToPseudoFixedDirty) {
+        this._temeToPseudoFixed =
+          CelestialFrameTransforms.computeTemeToPseudoFixedMatrix(
+            this._celestialTime,
+            this._temeToPseudoFixed,
+          );
+        this._temeToPseudoFixedDirty = false;
+      }
       return this._temeToPseudoFixed;
     },
   },
@@ -1410,32 +1429,55 @@ function setCamera(uniformState, camera) {
 }
 
 const sunCartographicScratch = new Cartographic();
-function setSunAndMoonDirections(uniformState, frameState) {
-  const transformMatrix = uniformState._celestialToFixed;
-  CelestialFrameTransforms.computeIcrfToCentralBodyFixedMatrix(
-    frameState.time,
-    transformMatrix,
-  );
+function updateCelestialTransform(uniformState) {
+  const compute = uniformState._computeCelestialTransform;
+  if (compute !== undefined) {
+    compute.call(
+      CelestialFrameTransforms,
+      uniformState._celestialTime,
+      uniformState._celestialToFixed,
+    );
+    uniformState._computeCelestialTransform = undefined;
+  }
+}
+
+function updateSunDirection(uniformState) {
+  if (!uniformState._sunDirectionDirty) {
+    return;
+  }
+  updateCelestialTransform(uniformState);
 
   const position =
     Simon1994PlanetaryPositions.computeSunPositionInEarthInertialFrame(
-      frameState.time,
+      uniformState._celestialTime,
       uniformState._sunPositionWC,
     );
-  Matrix3.multiplyByVector(transformMatrix, position, position);
-
+  Matrix3.multiplyByVector(uniformState._celestialToFixed, position, position);
   Cartesian3.normalize(position, uniformState._sunDirectionWC);
 
-  const rotation = uniformState.viewRotation3D;
   const sunDirectionEC = uniformState._sunDirectionEC;
-  Matrix3.multiplyByVector(rotation, position, sunDirectionEC);
+  Matrix3.multiplyByVector(
+    uniformState._celestialViewRotation,
+    position,
+    sunDirectionEC,
+  );
   Cartesian3.normalize(sunDirectionEC, sunDirectionEC);
+  uniformState._sunDirectionDirty = false;
+}
 
-  // Preserve the original frame camera and time for deferred uniform reads.
-  Matrix3.clone(rotation, uniformState._celestialViewRotation);
-  JulianDate.clone(frameState.time, uniformState._celestialTime);
-  uniformState._moonDirectionDirty = true;
-  uniformState._sunPositionColumbusViewDirty = true;
+function updateSunLightDirection(uniformState) {
+  if (uniformState._lightDirectionDirty) {
+    updateSunDirection(uniformState);
+    Cartesian3.clone(
+      uniformState._sunDirectionWC,
+      uniformState._lightDirectionWC,
+    );
+    Cartesian3.clone(
+      uniformState._sunDirectionEC,
+      uniformState._lightDirectionEC,
+    );
+    uniformState._lightDirectionDirty = false;
+  }
 }
 
 /**
@@ -1529,19 +1571,19 @@ UniformState.prototype.update = function (frameState) {
     this._eyeHeight2D.y = 0.0;
   }
 
-  setSunAndMoonDirections(this, frameState);
+  // Deferred celestial reads use this frame's camera, time and central body.
+  Matrix3.clone(this.viewRotation3D, this._celestialViewRotation);
+  JulianDate.clone(frameState.time, this._celestialTime);
+  this._computeCelestialTransform =
+    CelestialFrameTransforms.computeIcrfToCentralBodyFixedMatrix;
+  this._sunDirectionDirty = true;
+  this._moonDirectionDirty = true;
+  this._sunPositionColumbusViewDirty = true;
+  this._temeToPseudoFixedDirty = true;
 
   const light = frameState.light ?? defaultLight;
-  if (light instanceof SunLight) {
-    this._lightDirectionWC = Cartesian3.clone(
-      this._sunDirectionWC,
-      this._lightDirectionWC,
-    );
-    this._lightDirectionEC = Cartesian3.clone(
-      this._sunDirectionEC,
-      this._lightDirectionEC,
-    );
-  } else {
+  this._lightDirectionDirty = light instanceof SunLight;
+  if (!this._lightDirectionDirty) {
     this._lightDirectionWC = Cartesian3.normalize(
       Cartesian3.negate(light.direction, this._lightDirectionWC),
       this._lightDirectionWC,
@@ -1623,11 +1665,6 @@ UniformState.prototype.update = function (frameState) {
   this._invertClassificationColor = frameState.invertClassificationColor;
 
   this._frameState = frameState;
-  this._temeToPseudoFixed =
-    CelestialFrameTransforms.computeTemeToPseudoFixedMatrix(
-      frameState.time,
-      this._temeToPseudoFixed,
-    );
 
   // Convert the relative splitPosition to absolute pixel coordinates
   this._splitPosition =
