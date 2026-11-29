@@ -114,7 +114,9 @@ dataSourcePromise.then(function (dataSource) {
       const ids = pickedLabel.id;
       if (Array.isArray(ids)) {
         for (let i = 0; i < ids.length; ++i) {
-          ids[i].billboard.color = new Cesium.ConstantProperty(Cesium.Color.RED);
+          ids[i].billboard.color = new Cesium.ConstantProperty(
+            Cesium.Color.RED,
+          );
         }
       }
     }

@@ -6,6 +6,7 @@ import {
 } from "@cesium/engine";
 import createDynamicProperty from "./createDynamicProperty.js";
 import pollToPromise from "./pollToPromise.js";
+import { renderWebGPUFrame } from "./webgpu.js";
 
 function createDynamicGeometryUpdaterSpecs(
   Updater,
@@ -91,23 +92,25 @@ function createDynamicGeometryUpdaterSpecs(
     let state;
     const result = new BoundingSphere();
 
-    return pollToPromise(function () {
-      scene.initializeFrame();
-      scene.render();
+    return pollToPromise(async function () {
+      await renderWebGPUFrame(scene, time);
       state = dynamicUpdater.getBoundingSphere(result);
       return state !== BoundingSphereState.PENDING;
-    }).then(function () {
-      const primitive = scene.primitives.get(0);
-      expect(state).toBe(BoundingSphereState.DONE);
-      const attributes = primitive.getGeometryInstanceAttributes(entity);
-      expect(result).toEqualEpsilon(
-        attributes.boundingSphere,
-        CesiumMath.EPSILON6,
-      );
-
-      updater.destroy();
-      scene.primitives.removeAll();
-    });
+    })
+      .then(function () {
+        const primitive = scene.primitives.get(0);
+        expect(state).toBe(BoundingSphereState.DONE);
+        const attributes = primitive.getGeometryInstanceAttributes(entity);
+        expect(result).toEqualEpsilon(
+          attributes.boundingSphere,
+          CesiumMath.EPSILON6,
+        );
+      })
+      .finally(function () {
+        dynamicUpdater.destroy();
+        updater.destroy();
+        scene.primitives.removeAll();
+      });
   });
 
   it("Computes dynamic geometry bounding sphere for outline.", function () {
@@ -127,23 +130,25 @@ function createDynamicGeometryUpdaterSpecs(
 
     let state;
     const result = new BoundingSphere();
-    return pollToPromise(function () {
-      scene.initializeFrame();
-      scene.render();
+    return pollToPromise(async function () {
+      await renderWebGPUFrame(scene, time);
       state = dynamicUpdater.getBoundingSphere(result);
       return state !== BoundingSphereState.PENDING;
-    }).then(function () {
-      const primitive = scene.primitives.get(0);
-      expect(state).toBe(BoundingSphereState.DONE);
-      const attributes = primitive.getGeometryInstanceAttributes(entity);
-      expect(result).toEqualEpsilon(
-        attributes.boundingSphere,
-        CesiumMath.EPSILON6,
-      );
-
-      updater.destroy();
-      scene.primitives.removeAll();
-    });
+    })
+      .then(function () {
+        const primitive = scene.primitives.get(0);
+        expect(state).toBe(BoundingSphereState.DONE);
+        const attributes = primitive.getGeometryInstanceAttributes(entity);
+        expect(result).toEqualEpsilon(
+          attributes.boundingSphere,
+          CesiumMath.EPSILON6,
+        );
+      })
+      .finally(function () {
+        dynamicUpdater.destroy();
+        updater.destroy();
+        scene.primitives.removeAll();
+      });
   });
 
   it("Compute dynamic geometry bounding sphere throws without result.", function () {

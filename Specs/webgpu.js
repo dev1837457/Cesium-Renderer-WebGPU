@@ -4,12 +4,35 @@ import { Context } from "@cesium/engine";
  * Initializes the shared device used by synchronous fixtures in browser specs.
  */
 export function installWebGPUSetup(env, required = false) {
+  let activeSpec;
+  let deviceLoss;
+
+  env.addReporter({
+    specStarted(result) {
+      activeSpec = result.fullName;
+    },
+    specDone() {
+      activeSpec = undefined;
+    },
+  });
+
   env.beforeAll(async function () {
     if (await navigator.gpu?.requestAdapter()) {
       const options = await Context.requestDeviceOptions();
       window.webgpuSpecContextOptions = { ...options, ownsDevice: false };
+      options.device.lost.then(({ reason, message }) => {
+        deviceLoss = `Shared WebGPU device lost during ${activeSpec ?? "suite setup or cleanup"} (${reason}): ${message}`;
+      });
     } else if (required) {
       throw new Error("This test run requires a WebGPU adapter.");
+    }
+  });
+
+  env.afterEach(function () {
+    if (deviceLoss !== undefined) {
+      const message = deviceLoss;
+      deviceLoss = undefined;
+      throw new Error(message);
     }
   });
 }
