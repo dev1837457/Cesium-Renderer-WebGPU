@@ -48,6 +48,11 @@ import { readNeedsShimList } from "./scripts/readNeedsShimList.js";
 const scope = "cesium";
 
 const require = createRequire(import.meta.url);
+const { createCoverageMap } = require("istanbul-lib-coverage");
+const {
+  createContext: createCoverageReportContext,
+} = require("istanbul-lib-report");
+const coverageReports = require("istanbul-reports");
 const packageJson = require("./package.json");
 let version = packageJson.version;
 if (/\.0$/.test(version)) {
@@ -686,8 +691,15 @@ export async function runCoverage(options) {
   const failTaskOnError = options.failTaskOnError ?? false;
   const workspace = options.workspace;
 
-  /** @type {string[]} */
-  const folders = [];
+  const shardCount = Number(argv.shards ?? 1);
+  if (!Number.isSafeInteger(shardCount) || shardCount < 1) {
+    throw new Error("Coverage shard count must be a positive integer.");
+  }
+  const sharded = shardCount > 1;
+  /** @type {Set<string>} */
+  const folders = new Set();
+  /** @type {Map<string, ReturnType<typeof createCoverageMap>>} */
+  const coverageByBrowser = new Map();
   let browsers = ["Chrome"];
   if (argv.browsers) {
     browsers = argv.browsers.split(",");
@@ -794,61 +806,103 @@ export async function runCoverage(options) {
     ];
   }
 
-  // Setup Karma config.
-  const config = await karma.config.parseConfig(
-    karmaConfigFile,
-    {
-      browsers: browsers,
-      // @ts-expect-error Karma's types omit plugin-specific reporter options.
-      specReporter: {
-        suppressErrorSummary: false,
-        suppressFailed: false,
-        suppressPassed: suppressPassed,
-        suppressSkipped: true,
-      },
-      files: files,
-      reporters: ["spec", "coverage"],
-      coverageReporter: {
-        dir: options.coverageDirectory,
-        subdir: function (/** @type {string} */ browserName) {
-          folders.push(browserName);
-          return browserName;
+  // Start a fresh browser for each shard and aggregate the coverage maps.
+  let testExitCode = 0;
+  for (let shardIndex = 0; shardIndex < shardCount; ++shardIndex) {
+    if (sharded) {
+      console.log(`Running coverage shard ${shardIndex + 1} of ${shardCount}`);
+    }
+    // Karma passes Jasmine's sharding options and the WebGPU requirement
+    // through to the browser. The Karma types only describe base options.
+    const client = {
+      captureConsole: false,
+      shardIndex,
+      totalShards: shardCount,
+      args: /** @type {any} */ ([
+        "",
+        "",
+        false,
+        undefined,
+        undefined,
+        process.env.CESIUM_REQUIRE_WEBGPU === "1",
+      ]),
+    };
+    const config = await karma.config.parseConfig(
+      karmaConfigFile,
+      {
+        browsers,
+        // @ts-expect-error Karma's types omit plugin-specific reporter options.
+        specReporter: {
+          suppressErrorSummary: false,
+          suppressFailed: false,
+          suppressPassed,
+          suppressSkipped: true,
         },
-        includeAllSources: true,
+        files,
+        reporters: ["spec", "coverage"],
+        coverageReporter: {
+          type: sharded ? "in-memory" : "html",
+          dir: options.coverageDirectory,
+          subdir: function (/** @type {string} */ browserName) {
+            folders.add(browserName);
+            return browserName;
+          },
+          includeAllSources: true,
+        },
+        client,
       },
-      client: {
-        captureConsole: false,
-      },
-    },
-    { promiseConfig: true, throwErrors: true },
-  );
+      { promiseConfig: true, throwErrors: true },
+    );
 
-  return new Promise((resolve, reject) => {
-    const server = new karma.Server(config, function doneCallback(e) {
-      let html = "<!doctype html><html><body><ul>";
-      folders.forEach(function (folder) {
-        html += `<li><a href="${encodeURIComponent(
-          folder,
-        )}/index.html">${folder}</a></li>`;
-      });
-      html += "</ul></body></html>";
-      writeFileSync(join(options.coverageDirectory, "index.html"), html);
-
-      if (!process.env.CI) {
-        folders.forEach(function (dir) {
-          open(join(options.coverageDirectory, `${dir}/index.html`));
+    const reportedBrowsers = new Set();
+    const shardExitCode = await new Promise((resolve) => {
+      const server = new karma.Server(config, resolve);
+      if (sharded) {
+        server.on("coverage_complete", (browser, coverage) => {
+          if (Object.keys(coverage).length === 0) {
+            return;
+          }
+          reportedBrowsers.add(browser.name);
+          let coverageMap = coverageByBrowser.get(browser.name);
+          if (!coverageMap) {
+            coverageMap = createCoverageMap({});
+            coverageByBrowser.set(browser.name, coverageMap);
+          }
+          coverageMap.merge(coverage);
         });
       }
-
-      if (failTaskOnError && e) {
-        reject(e);
-        return;
-      }
-
-      resolve(undefined);
+      server.start();
     });
-    server.start();
-  });
+    if (sharded && reportedBrowsers.size !== browsers.length) {
+      throw new Error(`Missing browser coverage for shard ${shardIndex + 1}.`);
+    }
+    testExitCode ||= shardExitCode;
+  }
+
+  for (const [browser, coverageMap] of coverageByBrowser) {
+    const context = createCoverageReportContext({
+      dir: join(options.coverageDirectory, browser),
+      coverageMap,
+    });
+    coverageReports.create("html").execute(context);
+  }
+
+  let html = "<!doctype html><html><body><ul>";
+  for (const folder of folders) {
+    html += `<li><a href="${encodeURIComponent(folder)}/index.html">${folder}</a></li>`;
+  }
+  html += "</ul></body></html>";
+  writeFileSync(join(options.coverageDirectory, "index.html"), html);
+
+  if (!process.env.CI) {
+    for (const folder of folders) {
+      open(join(options.coverageDirectory, folder, "index.html"));
+    }
+  }
+
+  if (failTaskOnError && testExitCode) {
+    throw testExitCode;
+  }
 }
 
 export async function coverage() {

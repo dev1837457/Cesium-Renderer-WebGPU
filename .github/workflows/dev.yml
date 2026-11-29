@@ -51,8 +51,9 @@ jobs:
         run: npm run build
       - name: Chromium coverage
         env:
+          CESIUM_REQUIRE_WEBGPU: "1"
           CESIUM_SOFTWARE_GPU: "1"
-        run: npm run coverage -- --browsers ChromeHeadlessWebGPU --failTaskOnError --suppressPassed
+        run: npm run coverage -- --browsers ChromeHeadlessWebGPU --shards 4 --failTaskOnError --suppressPassed
       - name: upload coverage artifacts
         if: ${{ env.AWS_ACCESS_KEY_ID != '' }}
         run: aws s3 sync ./Build/Coverage s3://cesium-public-builds/cesium/$BRANCH/Build/Coverage --delete --color on
