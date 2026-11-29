@@ -229,8 +229,123 @@ async function voxels(C, scene, orthographic) {
   };
 }
 
+function multilevelVoxels(C, scene) {
+  const availableLevels = 3;
+  const size = 8;
+  const sampleCount = size ** 3;
+  let deepestRequested = 0;
+  let settled = false;
+  const provider = {
+    shape: C.VoxelShapeType.ELLIPSOID,
+    shapeTransform: C.Matrix4.fromScale(C.Ellipsoid.WGS84.radii),
+    minBounds: new C.Cartesian3(-0.36, -0.28, 100000),
+    maxBounds: new C.Cartesian3(0.36, 0.28, 600000),
+    dimensions: new C.Cartesian3(size, size, size),
+    names: ["color", "level"],
+    types: [C.MetadataType.VEC4, C.MetadataType.SCALAR],
+    componentTypes: [
+      C.MetadataComponentType.FLOAT32,
+      C.MetadataComponentType.FLOAT32,
+    ],
+    availableLevels,
+    async requestData({ tileLevel, tileX, tileY, tileZ }) {
+      deepestRequested = Math.max(deepestRequested, tileLevel);
+      const colors = new Float32Array(sampleCount * 4);
+      const levels = new Float32Array(sampleCount).fill(tileLevel);
+      const resolution = size * 2 ** tileLevel;
+      for (let z = 0, offset = 0; z < size; z++) {
+        for (let y = 0; y < size; y++) {
+          for (let x = 0; x < size; x++, offset += 4) {
+            const u = (tileX * size + x + 0.5) / resolution;
+            const v = (tileY * size + y + 0.5) / resolution;
+            const w = (tileZ * size + z + 0.5) / resolution;
+            colors[offset] = 0.2 + 0.75 * u;
+            colors[offset + 1] = 0.15 + 0.75 * v;
+            colors[offset + 2] = 0.3 + 0.6 * w;
+            colors[offset + 3] = 0.32;
+          }
+        }
+      }
+      return C.VoxelContent.fromMetadataArray([colors, levels]);
+    },
+  };
+  const customShader = new C.CustomShader({
+    fragmentShaderText:
+      typeof C.Scene.create === "function"
+        ? `fn fragmentMain(input: FragmentInput, material: ptr<function, ModelMaterial>) {
+            (*material).diffuse = input.metadata.color.rgb;
+            (*material).alpha = input.metadata.color.a;
+          }`
+        : `void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
+            material.diffuse = fsInput.metadata.color.rgb;
+            material.alpha = fsInput.metadata.color.a;
+          }`,
+  });
+  const primitive = scene.primitives.add(
+    new C.VoxelPrimitive({ provider, customShader, calculateStatistics: true }),
+  );
+  primitive.screenSpaceError = 2.0;
+  primitive.loadProgress.addEventListener((pending, processing) => {
+    settled = pending === 0 && processing === 0;
+  });
+
+  const destination = C.Cartesian3.fromDegrees(-13, 13, 6000000);
+  const target = C.Cartesian3.fromDegrees(2.3, 3.2, 350000);
+  const scratch = new C.Cartesian3();
+  scene.camera.setView({
+    destination,
+    orientation: {
+      direction: C.Cartesian3.normalize(
+        C.Cartesian3.subtract(target, destination, scratch),
+        scratch,
+      ),
+      up: C.Cartesian3.UNIT_Z,
+    },
+  });
+  return {
+    ready: () =>
+      primitive.ready &&
+      settled &&
+      deepestRequested === availableLevels - 1 &&
+      primitive.statistics.numberOfTilesWithContentReady > 9 &&
+      scene.frameState.commandList.length > 0,
+    assets: () => ({
+      deepestRequested,
+      residentTiles: primitive.statistics.numberOfTilesWithContentReady,
+    }),
+    async pickSamples() {
+      const { clientWidth, clientHeight } = scene.canvas;
+      const foreground = [];
+      // Sample cell interiors. The center ray is near a latitude boundary.
+      for (const [x, y] of [
+        [0.47, 0.47],
+        [0.55, 0.54],
+      ]) {
+        const cell = await scene.pickVoxel(
+          new C.Cartesian2(clientWidth * x, clientHeight * y),
+          1,
+          1,
+        );
+        foreground.push({
+          level: cell?.getProperty("level")?.[0],
+          color: Array.from(cell?.getProperty("color") ?? []),
+        });
+      }
+      const background = await scene.pickVoxel(new C.Cartesian2(1, 1), 1, 1);
+      return {
+        foreground,
+        backgroundMiss: background === undefined,
+      };
+    },
+  };
+}
+
 // Leave the rotating set of workloads stable for historical comparisons.
-export const optionalWorkloads = ["streaming-tiles", "voxels-orthographic"];
+export const optionalWorkloads = [
+  "streaming-tiles",
+  "voxels-orthographic",
+  "voxels-multilevel",
+];
 
 export const workloads = {
   "moving-points"(C, scene) {
@@ -533,6 +648,7 @@ export const workloads = {
   "voxels-orthographic"(C, scene) {
     return voxels(C, scene, true);
   },
+  "voxels-multilevel": multilevelVoxels,
   async "animated-model"(C, scene) {
     const start = performance.now();
     const model = scene.primitives.add(

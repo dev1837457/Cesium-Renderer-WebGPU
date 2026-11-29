@@ -57,6 +57,9 @@ Checkout order rotates across workloads and repetitions. Use `BENCH_ROUNDS=3` fo
 Set `BENCH_WIDTH` and `BENCH_HEIGHT` for a resolution sweep, or select named
 scenarios with `BENCH_WORKLOADS=dense-points,billboards`. The sampling controls
 are `BENCH_WARMUP`, `BENCH_SAMPLES`, and `BENCH_GPU_SAMPLES`.
+Select `BENCH_WORKLOADS=voxels-multilevel` to measure a three-level ellipsoid
+from outside the volume. The fixture waits for descendant tiles to load
+before sampling.
 Set `BENCH_GPU_BATCH` to record up to eight WebGPU frames per timestamp readback.
 The default is one frame per readback.
 Set `BENCH_PROFILE_DIR` to save Chromium CPU profiles from a separate warmed
@@ -68,7 +71,9 @@ Use the ordinary benchmark run to compare timings across builds.
 Build the port and matching upstream CesiumJS checkout with `npm run build-release`.
 Set `CESIUM_WEBGL_BUILD` to the upstream `Build/Cesium` directory to compare
 terrain, imagery, shadowed 3D Tiles, and both voxel camera projections. The
-comparison records both screenshots. The Sandcastle smoke tests use local assets.
+multilevel voxel check also compares child-cell metadata and checks that
+picking the background misses. The comparison records both screenshots.
+The Sandcastle smoke tests use local assets.
 
 ```sh
 SANDCASTLE_NO_EMBEDDINGS=1 SANDCASTLE_ORIGIN=http://localhost:8080 npm run build-sandcastle

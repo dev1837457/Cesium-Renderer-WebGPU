@@ -42,6 +42,7 @@ for (const workload of [
   "postprocess-msaa",
   "voxels",
   "voxels-orthographic",
+  "voxels-multilevel",
 ]) {
   test(`WebGPU matches upstream WebGL for ${workload}`, async ({
     cesiumPage,
@@ -74,6 +75,19 @@ for (const workload of [
             }
           : { changedRatio: 0.12, meanError: 12 },
       );
+      if (workload === "voxels-multilevel") {
+        for (const { voxelSamples } of [webgl, webgpu]) {
+          expect(voxelSamples.backgroundMiss).toBe(true);
+          expect(voxelSamples.foreground).toHaveLength(2);
+          for (const sample of voxelSamples.foreground) {
+            expect(sample.level).toBe(2);
+            expect(sample.color).toHaveLength(4);
+          }
+        }
+        expect(webgpu.voxelSamples.foreground).toEqual(
+          webgl.voxelSamples.foreground,
+        );
+      }
       if (workload.startsWith("textured-tiles")) {
         expect(webgl.depthSamples.map(({ tile }) => tile)).toEqual([
           true,
@@ -193,6 +207,7 @@ async function renderFixture(page, workload, webgpu) {
       }
       return {
         depthSamples,
+        voxelSamples: await fixture.pickSamples?.(),
         ready: readyFrames === 4,
         errors,
         commands,
@@ -206,5 +221,6 @@ async function renderFixture(page, workload, webgpu) {
   return {
     screenshot: await page.locator("canvas").screenshot(),
     depthSamples: result.depthSamples,
+    voxelSamples: result.voxelSamples,
   };
 }
