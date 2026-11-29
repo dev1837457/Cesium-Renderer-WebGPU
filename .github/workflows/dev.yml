@@ -120,7 +120,7 @@ jobs:
       - name: build the matching upstream WebGL reference
         if: ${{ !matrix.sandcastle_only }}
         run: |
-          git worktree add --detach "$RUNNER_TEMP/cesium-webgl" 094bd262830560120ea81ce759cd233559d442e0
+          git worktree add --detach "$RUNNER_TEMP/cesium-webgl" 01cbaa638ee0243d7a3b03246184374f5d3e4b5e
           cd "$RUNNER_TEMP/cesium-webgl"
           npm install --ignore-scripts
           npx gulp prepare
