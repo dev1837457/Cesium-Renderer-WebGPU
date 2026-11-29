@@ -60,8 +60,10 @@ are `BENCH_WARMUP`, `BENCH_SAMPLES`, and `BENCH_GPU_SAMPLES`.
 Select `BENCH_WORKLOADS=voxels-multilevel` to measure a three-level ellipsoid
 from outside the volume. The fixture waits for descendant tiles to load
 before sampling.
-Set `BENCH_GPU_BATCH` to record up to eight WebGPU frames per timestamp readback.
-The default is one frame per readback.
+Set `BENCH_GPU_BATCH` to record up to eight frames per timer readback on both
+renderers. The default is one frame per readback.
+Set `BENCH_RAW_TIMINGS=1` to retain chronological CPU and GPU samples in the
+JSON at the ordinary benchmark settings.
 Set `BENCH_PROFILE_DIR` to save Chromium CPU profiles from a separate warmed
 render phase and include WebGPU pass traces and grouped timings in the JSON.
 Use the ordinary benchmark run to compare timings across builds.

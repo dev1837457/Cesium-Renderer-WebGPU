@@ -119,6 +119,8 @@ function PointPrimitiveCollection(options) {
   this._boundingVolumeDirty = false;
 
   this._colorCommands = [];
+  this._hasDistanceOptions = false;
+  this._shaderHasDistanceOptions = false;
 
   /**
    * Determines if primitives in this collection will be shown.
@@ -468,8 +470,16 @@ function createPointBindings(pipeline, command, context) {
   ];
 }
 
-function createPointShader(context, shaderProgram, fragmentShaderEntryPoint) {
-  const source = `${shaderMath}\n${PointPrimitiveCollectionShader}\n${weightedTranslucency}`;
+function createPointShader(
+  context,
+  shaderProgram,
+  fragmentShaderEntryPoint,
+  hasDistanceOptions,
+) {
+  const source = `const HAS_DISTANCE_OPTIONS = ${hasDistanceOptions};
+${shaderMath}
+${PointPrimitiveCollectionShader}
+${weightedTranslucency}`;
   return ShaderProgram.replaceCache({
     context,
     shaderProgram,
@@ -622,6 +632,7 @@ function writeCompressedAttrib1(
 
   const translucency = pointPrimitive.translucencyByDistance;
   if (defined(translucency)) {
+    pointPrimitiveCollection._hasDistanceOptions = true;
     near = translucency.near;
     nearValue = translucency.nearValue;
     far = translucency.far;
@@ -666,6 +677,7 @@ function writeScaleByDistance(
 
   const scale = pointPrimitive.scaleByDistance;
   if (defined(scale)) {
+    pointPrimitiveCollection._hasDistanceOptions = true;
     near = scale.near;
     nearValue = scale.nearValue;
     far = scale.far;
@@ -692,6 +704,7 @@ function writeDistanceDisplayConditionAndDepthDisableAndSplitDirection(
 
   const distanceDisplayCondition = pointPrimitive.distanceDisplayCondition;
   if (defined(distanceDisplayCondition)) {
+    pointPrimitiveCollection._hasDistanceOptions = true;
     near = distanceDisplayCondition.near;
     far = distanceDisplayCondition.far;
 
@@ -700,6 +713,9 @@ function writeDistanceDisplayConditionAndDepthDisableAndSplitDirection(
   }
 
   let disableDepthTestDistance = pointPrimitive.disableDepthTestDistance;
+  if (disableDepthTestDistance !== 0.0) {
+    pointPrimitiveCollection._hasDistanceOptions = true;
+  }
   disableDepthTestDistance *= disableDepthTestDistance;
   if (disableDepthTestDistance === Number.POSITIVE_INFINITY) {
     disableDepthTestDistance = -1.0;
@@ -709,6 +725,9 @@ function writeDistanceDisplayConditionAndDepthDisableAndSplitDirection(
   const split = pointPrimitive.splitDirection;
   if (defined(split)) {
     direction = split;
+    if (split !== 0.0) {
+      pointPrimitiveCollection._hasDistanceOptions = true;
+    }
   }
   writer(i, near, far, disableDepthTestDistance, direction);
 }
@@ -892,6 +911,8 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
     }
 
     this._vaf = this._vaf && this._vaf.destroy();
+    // Full rewrites let the collection drop features that no point uses.
+    this._hasDistanceOptions = false;
 
     if (pointPrimitivesLength > 0) {
       // PERFORMANCE_IDEA:  Instead of creating a new one, resize like std::vector.
@@ -1051,16 +1072,27 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
     }
   }
 
-  if (blendOptionChanged) {
+  const hasDistanceOptions = this._hasDistanceOptions;
+  if (
+    blendOptionChanged ||
+    this._shaderHasDistanceOptions !== hasDistanceOptions
+  ) {
+    this._shaderHasDistanceOptions = hasDistanceOptions;
     const mixed = this._blendOption === BlendOption.OPAQUE_AND_TRANSLUCENT;
     this._sp = this._rsOpaque
-      ? createPointShader(context, this._sp, mixed ? "opaque" : "fragment")
+      ? createPointShader(
+          context,
+          this._sp,
+          mixed ? "opaque" : "fragment",
+          hasDistanceOptions,
+        )
       : this._sp?.destroy();
     this._spTranslucent = this._rsTranslucent
       ? createPointShader(
           context,
           this._spTranslucent,
           mixed ? "translucent" : "fragment",
+          hasDistanceOptions,
         )
       : this._spTranslucent?.destroy();
   }

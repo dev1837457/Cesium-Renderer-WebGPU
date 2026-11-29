@@ -1073,7 +1073,7 @@ describe(
 
       await verifyShadows(box, floor);
       expect(scene.shadowMap._shadowMapTexture.pixelFormat).toEqual(
-        PixelFormat.DEPTH_STENCIL,
+        PixelFormat.DEPTH_COMPONENT,
       );
     });
 

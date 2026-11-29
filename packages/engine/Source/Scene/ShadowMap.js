@@ -511,18 +511,18 @@ function destroyFramebuffer(shadowMap) {
 }
 
 function createFramebufferDepth(shadowMap, context) {
-  const depthStencilTexture = new Texture({
+  const depthTexture = new Texture({
     context: context,
     width: shadowMap._textureSize.x,
     height: shadowMap._textureSize.y,
-    pixelFormat: PixelFormat.DEPTH_STENCIL,
-    pixelDatatype: PixelDatatype.UNSIGNED_INT_24_8,
+    pixelFormat: PixelFormat.DEPTH_COMPONENT,
+    pixelDatatype: PixelDatatype.UNSIGNED_INT,
     sampler: Sampler.NEAREST,
   });
 
   const framebuffer = new Framebuffer({
     context: context,
-    depthStencilTexture: depthStencilTexture,
+    depthTexture: depthTexture,
     destroyAttachments: false,
   });
 
@@ -533,8 +533,8 @@ function createFramebufferDepth(shadowMap, context) {
     pass.passState.framebuffer = framebuffer;
   }
 
-  shadowMap._shadowMapTexture = depthStencilTexture;
-  shadowMap._depthAttachment = depthStencilTexture;
+  shadowMap._shadowMapTexture = depthTexture;
+  shadowMap._depthAttachment = depthTexture;
 }
 
 function createFramebufferCube(shadowMap, context) {

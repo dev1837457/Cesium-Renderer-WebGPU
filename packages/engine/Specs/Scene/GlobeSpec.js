@@ -1,5 +1,6 @@
 import {
   Cartesian3,
+  Cartographic,
   Color,
   HeadingPitchRoll,
   JulianDate,
@@ -59,6 +60,31 @@ describe(
         return globe.tilesLoaded;
       });
     }
+
+    it("recomputes terrain height at the same position after exaggeration changes", async function () {
+      const position = Cartographic.fromDegrees(1.0, 1.0);
+      scene.camera.setView({
+        destination: Rectangle.fromDegrees(0.9, 0.9, 1.1, 1.1),
+      });
+      await updateUntilDone(globe);
+
+      const height = globe.getHeight(position);
+      expect(height).toBeDefined();
+      expect(globe.getHeight(position)).toEqual(height);
+
+      const { verticalExaggeration, verticalExaggerationRelativeHeight } =
+        scene;
+      try {
+        scene.verticalExaggeration = 2.0;
+        scene.verticalExaggerationRelativeHeight = 100.0;
+        scene.renderForSpecs();
+        expect(globe.getHeight(position)).toBeLessThan(height - 50.0);
+      } finally {
+        scene.verticalExaggeration = verticalExaggeration;
+        scene.verticalExaggerationRelativeHeight =
+          verticalExaggerationRelativeHeight;
+      }
+    });
 
     it("renders with enableLighting", async function () {
       globe.enableLighting = true;

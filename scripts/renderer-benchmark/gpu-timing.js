@@ -1,4 +1,4 @@
-/* global GPUBufferUsage, GPUMapMode, GPUCommandEncoder, requestAnimationFrame */
+/* global GPUBufferUsage, GPUMapMode, GPUCommandEncoder */
 
 export function createGpuTimer(context, passNames, batchSize = 1) {
   const { device, _gl: gl } = context;
@@ -7,7 +7,7 @@ export function createGpuTimer(context, passNames, batchSize = 1) {
   }
   const extension = gl?.getExtension("EXT_disjoint_timer_query_webgl2");
   if (extension) {
-    return createWebGlTimer(gl, extension);
+    return createWebGlTimer(gl, extension, batchSize);
   }
   return undefined;
 }
@@ -173,38 +173,51 @@ function summarizeWebGpuFrame(times, labels) {
   };
 }
 
-function createWebGlTimer(gl, extension) {
+function createWebGlTimer(gl, extension, batchSize) {
+  const queries = Array.from({ length: batchSize }, () => gl.createQuery());
   return {
     method: "WebGL disjoint timer query",
-    async measure(render) {
-      const query = gl.createQuery();
-      try {
-        // A prior disjoint event invalidates earlier work only.
-        gl.getParameter(extension.GPU_DISJOINT_EXT);
+    batchSize,
+    async measureFrames(render, frameCount, nextFrame) {
+      const batch = queries.slice(0, frameCount);
+      // Like WebGPU, submit one frame per callback and wait for results only
+      // after submitting the entire batch.
+      gl.getParameter(extension.GPU_DISJOINT_EXT);
+      for (const query of batch) {
+        await nextFrame();
+        if (gl.isContextLost()) {
+          return [];
+        }
         gl.beginQuery(extension.TIME_ELAPSED_EXT, query);
         try {
           render();
         } finally {
           gl.endQuery(extension.TIME_ELAPSED_EXT);
         }
-        gl.flush();
-        const deadline = performance.now() + 5000;
-        while (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) {
-          if (performance.now() >= deadline || gl.isContextLost()) {
-            return undefined;
-          }
-          await new Promise(requestAnimationFrame);
+      }
+      gl.flush();
+      const deadline = performance.now() + 5000;
+      while (
+        !batch.every((query) =>
+          gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE),
+        )
+      ) {
+        if (performance.now() >= deadline || gl.isContextLost()) {
+          return [];
         }
-        if (gl.getParameter(extension.GPU_DISJOINT_EXT)) {
-          return undefined;
-        }
-        return {
-          elapsedMs: gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6,
-        };
-      } finally {
+        await nextFrame();
+      }
+      if (gl.getParameter(extension.GPU_DISJOINT_EXT)) {
+        return [];
+      }
+      return batch.map((query) => ({
+        elapsedMs: gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6,
+      }));
+    },
+    destroy() {
+      for (const query of queries) {
         gl.deleteQuery(query);
       }
     },
-    destroy() {},
   };
 }

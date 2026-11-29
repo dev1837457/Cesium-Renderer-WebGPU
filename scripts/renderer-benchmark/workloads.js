@@ -229,8 +229,12 @@ async function voxels(C, scene, orthographic) {
   };
 }
 
-function multilevelVoxels(C, scene) {
-  const availableLevels = 3;
+function multilevelVoxels(
+  C,
+  scene,
+  { opacity = 0.32, fullShell = false } = {},
+) {
+  const availableLevels = fullShell ? 1 : 3;
   const size = 8;
   const sampleCount = size ** 3;
   let deepestRequested = 0;
@@ -238,8 +242,16 @@ function multilevelVoxels(C, scene) {
   const provider = {
     shape: C.VoxelShapeType.ELLIPSOID,
     shapeTransform: C.Matrix4.fromScale(C.Ellipsoid.WGS84.radii),
-    minBounds: new C.Cartesian3(-0.36, -0.28, 100000),
-    maxBounds: new C.Cartesian3(0.36, 0.28, 600000),
+    minBounds: new C.Cartesian3(
+      fullShell ? -Math.PI : -0.36,
+      fullShell ? -Math.PI / 2 : -0.28,
+      100000,
+    ),
+    maxBounds: new C.Cartesian3(
+      fullShell ? Math.PI : 0.36,
+      fullShell ? Math.PI / 2 : 0.28,
+      600000,
+    ),
     dimensions: new C.Cartesian3(size, size, size),
     names: ["color", "level"],
     types: [C.MetadataType.VEC4, C.MetadataType.SCALAR],
@@ -262,7 +274,7 @@ function multilevelVoxels(C, scene) {
             colors[offset] = 0.2 + 0.75 * u;
             colors[offset + 1] = 0.15 + 0.75 * v;
             colors[offset + 2] = 0.3 + 0.6 * w;
-            colors[offset + 3] = 0.32;
+            colors[offset + 3] = opacity;
           }
         }
       }
@@ -305,9 +317,10 @@ function multilevelVoxels(C, scene) {
   return {
     ready: () =>
       primitive.ready &&
-      settled &&
       deepestRequested === availableLevels - 1 &&
-      primitive.statistics.numberOfTilesWithContentReady > 9 &&
+      (fullShell
+        ? primitive.statistics.numberOfTilesWithContentReady === 1
+        : settled && primitive.statistics.numberOfTilesWithContentReady > 9) &&
       scene.frameState.commandList.length > 0,
     assets: () => ({
       deepestRequested,

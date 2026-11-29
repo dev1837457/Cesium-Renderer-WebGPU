@@ -325,6 +325,24 @@ describe(
       expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
     });
 
+    it("applies a distance display condition added after the first render", async function () {
+      const point = pointPrimitives.add({
+        position: Cartesian3.ZERO,
+        color: Color.LIME,
+      });
+      camera.position = new Cartesian3(200.0, 0.0, 0.0);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
+
+      point.distanceDisplayCondition = new DistanceDisplayCondition(
+        10.0,
+        100.0,
+      );
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
+
+      point.distanceDisplayCondition = undefined;
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
+    });
+
     it("throws new pointPrimitive with invalid distanceDisplayCondition (near >= far)", function () {
       const dc = new DistanceDisplayCondition(100.0, 10.0);
       expect(function () {

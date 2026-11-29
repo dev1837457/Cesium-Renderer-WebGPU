@@ -189,6 +189,9 @@ function createVoxelShaderProgram(primitive, context) {
   const shapeUniforms = createShapeUniforms(shape);
   const custom = primitive._customShader;
   const fragment = custom.fragmentShaderText;
+  // Both fields depend on the computed step. Search the whole shader source,
+  // since users can pass the fragment input to another function.
+  const materialUsesStep = /\b(?:normalEC|travelDistance)\b/.test(fragment);
   const {
     sampleCount,
     clippingCount,
@@ -205,6 +208,8 @@ function createVoxelShaderProgram(primitive, context) {
   );
   const shapeCode = shapeShader(primitive);
   const source = [
+    `const ELLIPSOID_SHAPE = ${primitive.provider.shape === "ELLIPSOID"};`,
+    `const MATERIAL_USES_STEP = ${materialUsesStep};`,
     `const SAMPLE_COUNT: i32 = ${sampleCount};`,
     `const ROOT_TILE_ONLY = ${primitive._availableLevels === 1 && sampleCount === 1};`,
     `const INTERSECTION_COUNT: i32 = ${intersectionCount};`,

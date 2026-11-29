@@ -43,6 +43,7 @@ for (const workload of [
   "voxels",
   "voxels-orthographic",
   "voxels-multilevel",
+  "voxels-transparent-shell",
 ]) {
   test(`WebGPU matches upstream WebGL for ${workload}`, async ({
     cesiumPage,
@@ -151,12 +152,22 @@ async function renderFixture(page, workload, webgpu) {
       const date = Cesium.JulianDate.fromIso8601("2026-06-01T17:00:00Z");
       const wrappedGlobe = workload === "globe-2d-wrapped";
       const noGlobe = workload === "textured-tiles-no-globe";
+      const transparentShell = workload === "voxels-transparent-shell";
       const fixtureName = wrappedGlobe
         ? "globe-2d"
         : workload === "textured-tiles-msaa" || noGlobe
           ? "textured-tiles"
-          : workload;
-      const fixture = await workloads[fixtureName](Cesium, scene);
+          : transparentShell
+            ? "voxels-multilevel"
+            : workload;
+      // Use both sides of a shell with too little opacity to stop its rays
+      // at the first interval.
+      const fixture = transparentShell
+        ? await workloads[fixtureName](Cesium, scene, {
+            opacity: 0.08,
+            fullShell: true,
+          })
+        : await workloads[fixtureName](Cesium, scene);
       if (noGlobe) {
         scene.globe = undefined;
       }
@@ -208,8 +219,11 @@ async function renderFixture(page, workload, webgpu) {
       }
       return {
         depthSamples,
-        voxelSamples: await fixture.pickSamples?.(),
+        voxelSamples: transparentShell
+          ? undefined
+          : await fixture.pickSamples?.(),
         ready: readyFrames === 4,
+        assets: readyFrames === 4 ? undefined : fixture.assets?.(),
         errors,
         commands,
       };
@@ -217,7 +231,11 @@ async function renderFixture(page, workload, webgpu) {
     { moduleUrl, workload, webgpu },
   );
   expect(result.errors).toEqual([]);
-  expect(result.ready).toBe(true);
+  const renderer = webgpu ? "WebGPU" : "WebGL";
+  expect(
+    result.ready,
+    `${renderer} startup: ${JSON.stringify(result.assets)}`,
+  ).toBe(true);
   expect(result.commands).toBeGreaterThan(0);
   return {
     screenshot: await page.locator("canvas").screenshot(),

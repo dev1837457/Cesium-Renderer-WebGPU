@@ -129,6 +129,7 @@ export async function run({
   samples,
   gpuSamples,
   gpuBatch,
+  rawTimings,
   width,
   height,
   profile,
@@ -288,19 +289,13 @@ export async function run({
   const gpuTraces = profile ? [] : undefined;
   try {
     if (timer) {
-      const batchSize = timer.batchSize ?? 1;
+      const batchSize = timer.batchSize;
       for (let i = 0; i < gpuSamples; i += batchSize) {
-        let results;
-        if (timer.measureFrames !== undefined) {
-          results = await timer.measureFrames(
-            () => render(true),
-            Math.min(batchSize, gpuSamples - i),
-            nextFrame,
-          );
-        } else {
-          await nextFrame();
-          results = [await timer.measure(() => render(true))];
-        }
+        const results = await timer.measureFrames(
+          () => render(true),
+          Math.min(batchSize, gpuSamples - i),
+          nextFrame,
+        );
         for (const result of results) {
           if (result === undefined) {
             continue;
@@ -410,7 +405,7 @@ export async function run({
     msaaSamples: scene.msaaSamples,
     loading,
     streaming: fixture.streamMetrics?.(),
-    cpuSamplesMs: profile ? cpu.slice() : undefined,
+    cpuSamplesMs: profile || rawTimings ? cpu.slice() : undefined,
     cpuCommandCounts,
     cpuFrameMs: summarize(cpu),
     rafIntervalMs: summarize(intervals),
@@ -423,7 +418,7 @@ export async function run({
       method: timer?.method ?? "unavailable",
       requestedSamples: gpuSamples,
       readbackBatchSize: timer?.batchSize,
-      elapsedSamplesMs: profile ? elapsed.slice() : undefined,
+      elapsedSamplesMs: profile || rawTimings ? elapsed.slice() : undefined,
       elapsedMs: summarize(elapsed),
       passSumMs: summarize(passSum),
       passCount: summarize(passes),

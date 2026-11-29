@@ -40,26 +40,38 @@ fn unpackRgb(encoding: f32) -> vec3f {
     let corner = corners[vertexIndex];
     let relative = translateRelativeToEye(point.highAndSize.xyz, point.lowAndOutline.xyz, uniforms.cameraHigh.xyz, uniforms.cameraLow.xyz);
     let eye = uniforms.modelViewRelativeToEye * vec4f(relative, 1.0);
-    let eyeDistanceSquared = select(
-        dot(eye.xyz, eye.xyz), uniforms.depth.y, uniforms.depth.y >= 0.0,
-    );
+    var eyeDistanceSquared = 0.0;
+    if HAS_DISTANCE_OPTIONS || uniforms.depth.x > 0.0 {
+        eyeDistanceSquared = select(
+            dot(eye.xyz, eye.xyz), uniforms.depth.y, uniforms.depth.y >= 0.0,
+        );
+    }
 
     let alphas = unpackRgb(point.colors.w);
     let packedShowAndAlpha = u32(point.translucency.x);
-    let opacity = distanceScale(
-        vec4f(point.translucency.z, f32(packedShowAndAlpha & 255u) / 255.0,
-              point.translucency.w, point.translucency.y / 255.0),
-        eyeDistanceSquared,
-    );
     let size = point.highAndSize.w + 2.0 * point.lowAndOutline.w;
-    let scaledSize = size * uniforms.viewport.z * distanceScale(point.scale, eyeDistanceSquared);
+    var opacity = 1.0;
+    var scaledSize = size * uniforms.viewport.z;
+    var disableDepth = uniforms.depth.x;
+    var hiddenByDistance = false;
+    var splitDirection = 0.0;
+    if HAS_DISTANCE_OPTIONS {
+        opacity = distanceScale(
+            vec4f(point.translucency.z, f32(packedShowAndAlpha & 255u) / 255.0,
+                  point.translucency.w, point.translucency.y / 255.0),
+            eyeDistanceSquared,
+        );
+        scaledSize *= distanceScale(point.scale, eyeDistanceSquared);
+        disableDepth = select(disableDepth, point.distancesAndSplit.z, point.distancesAndSplit.z != 0.0);
+        hiddenByDistance = eyeDistanceSquared < point.distancesAndSplit.x || eyeDistanceSquared > point.distancesAndSplit.y;
+        splitDirection = point.distancesAndSplit.w;
+    }
     let paddedSize = max(1.0, scaledSize + 3.0);
     let inner = point.highAndSize.w / max(size, 0.000001);
 
     var clip = uniforms.projection * eye;
     let clipInDepth = clip.w > 0.0 && clip.z >= -clip.w && clip.z <= clip.w;
     var fromNearPlusOne = clip.w - uniforms.depth.z + 1.0;
-    let disableDepth = select(uniforms.depth.x, point.distancesAndSplit.z, point.distancesAndSplit.z != 0.0);
     if clipInDepth && (disableDepth < 0.0 || (eyeDistanceSquared > 0.0 && eyeDistanceSquared < disableDepth)) {
         clip.z = -clip.w;
         fromNearPlusOne = 1.0;
@@ -81,7 +93,7 @@ fn unpackRgb(encoding: f32) -> vec3f {
         clip.w,
     );
     if !validDepth || (packedShowAndAlpha >> 8u) == 0u || scaledSize <= 0.0 || opacity < 0.004 ||
-        eyeDistanceSquared < point.distancesAndSplit.x || eyeDistanceSquared > point.distancesAndSplit.y {
+        hiddenByDistance {
         clip = vec4f(2.0, 2.0, 0.0, 1.0);
     }
 
@@ -91,20 +103,23 @@ fn unpackRgb(encoding: f32) -> vec3f {
         vec4f(unpackRgb(point.colors.x), alphas.x * opacity),
         vec4f(unpackRgb(point.colors.y), alphas.y * opacity),
         vec4f(unpackRgb(point.colors.z), alphas.z),
-        vec4f(inner, 2.0 / paddedSize, point.distancesAndSplit.w, windowDepth),
+        vec4f(inner, 2.0 / paddedSize, splitDirection, windowDepth),
     );
 }
 
 fn pointColor(input: VertexOutput) -> vec4f {
-    if (input.shape.z < 0.0 && input.position.x > uniforms.viewport.w) ||
-        (input.shape.z > 0.0 && input.position.x < uniforms.viewport.w) {
+    if HAS_DISTANCE_OPTIONS && ((input.shape.z < 0.0 && input.position.x > uniforms.viewport.w) ||
+        (input.shape.z > 0.0 && input.position.x < uniforms.viewport.w)) {
         discard;
     }
     let distance = length(input.offset);
     let maxDistance = max(0.0, 0.5 - input.shape.y);
     let circle = 1.0 - smoothstep(maxDistance, 0.5, distance);
     let inner = input.shape.x;
-    let fill = select(0.0, 1.0 - smoothstep(maxDistance * inner, 0.5 * inner, distance), inner > 0.0);
+    var fill = circle;
+    if inner != 1.0 {
+        fill = select(0.0, 1.0 - smoothstep(maxDistance * inner, 0.5 * inner, distance), inner > 0.0);
+    }
     let color = mix(input.outline, input.color, fill);
     return vec4f(color.rgb, color.a * circle);
 }

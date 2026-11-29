@@ -398,62 +398,62 @@ function maintainInertia(
   }
 
   const ts = aggregator.getButtonPressTime(type, modifier);
+  if (!defined(ts)) {
+    return;
+  }
   const tr = aggregator.getButtonReleaseTime(type, modifier);
+  if (
+    !defined(tr) ||
+    (tr.getTime() - ts.getTime()) / 1000.0 >= inertiaMaxClickTimeThreshold ||
+    !movementState.inertiaEnabled
+  ) {
+    return;
+  }
 
-  const threshold = ts && tr && (tr.getTime() - ts.getTime()) / 1000.0;
-  const now = new Date();
-  const fromNow = tr && (now.getTime() - tr.getTime()) / 1000.0;
+  const lastMovement = aggregator.getLastMovement(type, modifier);
+  if (!defined(lastMovement) || sameMousePosition(lastMovement)) {
+    return;
+  }
 
-  if (ts && tr && threshold < inertiaMaxClickTimeThreshold) {
-    const d = decay(fromNow, decayCoef);
+  const fromNow = (Date.now() - tr.getTime()) / 1000.0;
+  const d = decay(fromNow, decayCoef);
+  movementState.motion.x =
+    (lastMovement.endPosition.x - lastMovement.startPosition.x) * 0.5;
+  movementState.motion.y =
+    (lastMovement.endPosition.y - lastMovement.startPosition.y) * 0.5;
 
-    const lastMovement = aggregator.getLastMovement(type, modifier);
-    if (
-      !defined(lastMovement) ||
-      sameMousePosition(lastMovement) ||
-      !movementState.inertiaEnabled
-    ) {
-      return;
-    }
+  movementState.startPosition = Cartesian2.clone(
+    lastMovement.startPosition,
+    movementState.startPosition,
+  );
 
-    movementState.motion.x =
-      (lastMovement.endPosition.x - lastMovement.startPosition.x) * 0.5;
-    movementState.motion.y =
-      (lastMovement.endPosition.y - lastMovement.startPosition.y) * 0.5;
+  movementState.endPosition = Cartesian2.multiplyByScalar(
+    movementState.motion,
+    d,
+    movementState.endPosition,
+  );
+  movementState.endPosition = Cartesian2.add(
+    movementState.startPosition,
+    movementState.endPosition,
+    movementState.endPosition,
+  );
 
-    movementState.startPosition = Cartesian2.clone(
-      lastMovement.startPosition,
+  // If value from the decreasing exponential function is close to zero,
+  // the end coordinates may be NaN.
+  if (
+    isNaN(movementState.endPosition.x) ||
+    isNaN(movementState.endPosition.y) ||
+    Cartesian2.distance(
       movementState.startPosition,
-    );
-
-    movementState.endPosition = Cartesian2.multiplyByScalar(
-      movementState.motion,
-      d,
       movementState.endPosition,
-    );
-    movementState.endPosition = Cartesian2.add(
-      movementState.startPosition,
-      movementState.endPosition,
-      movementState.endPosition,
-    );
+    ) < 0.5
+  ) {
+    return;
+  }
 
-    // If value from the decreasing exponential function is close to zero,
-    // the end coordinates may be NaN.
-    if (
-      isNaN(movementState.endPosition.x) ||
-      isNaN(movementState.endPosition.y) ||
-      Cartesian2.distance(
-        movementState.startPosition,
-        movementState.endPosition,
-      ) < 0.5
-    ) {
-      return;
-    }
-
-    if (!aggregator.isButtonDown(type, modifier)) {
-      const startPosition = aggregator.getStartMousePosition(type, modifier);
-      action(object, startPosition, movementState);
-    }
+  if (!aggregator.isButtonDown(type, modifier)) {
+    const startPosition = aggregator.getStartMousePosition(type, modifier);
+    action(object, startPosition, movementState);
   }
 }
 
@@ -488,7 +488,7 @@ function reactToInput(
   inertiaConstant,
   inertiaStateName,
 ) {
-  if (!defined(eventTypes)) {
+  if (!controller.enableInputs || !enabled || !defined(eventTypes)) {
     return;
   }
 
@@ -508,23 +508,20 @@ function reactToInput(
     const movement =
       aggregator.isMoving(type, modifier) &&
       aggregator.getMovement(type, modifier);
-    const startPosition = aggregator.getStartMousePosition(type, modifier);
-
-    if (controller.enableInputs && enabled) {
-      if (movement) {
-        action(controller, startPosition, movement);
-        activateInertia(controller, inertiaStateName);
-      } else if (inertiaConstant < 1.0) {
-        maintainInertia(
-          aggregator,
-          type,
-          modifier,
-          inertiaConstant,
-          action,
-          controller,
-          inertiaStateName,
-        );
-      }
+    if (movement) {
+      const startPosition = aggregator.getStartMousePosition(type, modifier);
+      action(controller, startPosition, movement);
+      activateInertia(controller, inertiaStateName);
+    } else if (inertiaConstant < 1.0) {
+      maintainInertia(
+        aggregator,
+        type,
+        modifier,
+        inertiaConstant,
+        action,
+        controller,
+        inertiaStateName,
+      );
     }
   }
 }
@@ -2919,6 +2916,11 @@ function adjustHeightForTerrain(controller, cameraChanged) {
     return;
   }
 
+  const globeHeight = scene.globeHeight;
+  if (!defined(globeHeight)) {
+    return;
+  }
+
   const camera = scene.camera;
   const ellipsoid = scene.ellipsoid ?? Ellipsoid.WGS84;
   const projection = scene.mapProjection;
@@ -2940,32 +2942,27 @@ function adjustHeightForTerrain(controller, cameraChanged) {
 
   let heightUpdated = false;
   if (cartographic.height < controller._minimumCollisionTerrainHeight) {
-    const globeHeight = controller._scene.globeHeight;
-    if (defined(globeHeight)) {
-      const height = globeHeight + controller.minimumZoomDistance;
-      const difference = globeHeight - controller._lastGlobeHeight;
-      const percentDifference = difference / controller._lastGlobeHeight;
+    const height = globeHeight + controller.minimumZoomDistance;
+    const difference = globeHeight - controller._lastGlobeHeight;
+    const percentDifference = difference / controller._lastGlobeHeight;
+    const canAdjust = cameraChanged || Math.abs(percentDifference) <= 0.1;
 
-      // Unless the camera has been moved by user input, to avoid big jumps during tile loads
-      // only make height updates when the globe height has been fairly stable across several frames
-      if (
-        cartographic.height < height &&
-        (cameraChanged || Math.abs(percentDifference) <= 0.1)
-      ) {
-        cartographic.height = height;
-        if (mode === SceneMode.SCENE3D) {
-          ellipsoid.cartographicToCartesian(cartographic, camera.position);
-        } else {
-          projection.project(cartographic, camera.position);
-        }
-        heightUpdated = true;
-      }
-
-      if (cameraChanged || Math.abs(percentDifference) <= 0.1) {
-        controller._lastGlobeHeight = globeHeight;
+    // Avoid large jumps during tile loads by waiting for heights to stabilize,
+    // unless input has moved the camera.
+    if (cartographic.height < height && canAdjust) {
+      cartographic.height = height;
+      if (mode === SceneMode.SCENE3D) {
+        ellipsoid.cartographicToCartesian(cartographic, camera.position);
       } else {
-        controller._lastGlobeHeight += difference * 0.1;
+        projection.project(cartographic, camera.position);
       }
+      heightUpdated = true;
+    }
+
+    if (canAdjust) {
+      controller._lastGlobeHeight = globeHeight;
+    } else {
+      controller._lastGlobeHeight += difference * 0.1;
     }
   }
 

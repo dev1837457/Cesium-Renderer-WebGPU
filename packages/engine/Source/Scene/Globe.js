@@ -64,6 +64,7 @@ function Globe(ellipsoid) {
 
   this._terrainProvider = terrainProvider;
   this._terrainProviderChanged = new Event();
+  this._heightCache = new WeakMap();
 
   this._vectorProvider = vectorProvider;
 
@@ -868,13 +869,35 @@ Globe.prototype.getHeight = function (cartographic) {
     return undefined;
   }
 
-  const projection = this._surface._tileProvider.tilingScheme.projection;
-  const ellipsoid = this._surface._tileProvider.tilingScheme.ellipsoid;
+  const surfaceTile = tile.data;
+  const mesh = surfaceTile.renderedMesh;
+  const { projection, ellipsoid } = this._surface._tileProvider.tilingScheme;
+  const { longitude, latitude } = cartographic;
+  const { exaggeration, exaggerationRelativeHeight } = mesh.encoding;
+  const minimumHeight = Math.min(
+    surfaceTile.tileBoundingRegion?.minimumHeight ?? 0.0,
+    -11500.0,
+  );
+
+  // Traverse to the current rendered mesh before reusing a height. Its
+  // identity changes as terrain loads, but exaggeration changes in place.
+  let cached = this._heightCache.get(mesh);
+  if (
+    defined(cached) &&
+    cached.longitude === longitude &&
+    cached.latitude === latitude &&
+    cached.ellipsoid === ellipsoid &&
+    cached.exaggeration === exaggeration &&
+    cached.exaggerationRelativeHeight === exaggerationRelativeHeight &&
+    cached.minimumHeight === minimumHeight
+  ) {
+    return cached.height;
+  }
 
   //cartesian has to be on the ellipsoid surface for `ellipsoid.geodeticSurfaceNormal`
   const cartesian = Cartesian3.fromRadians(
-    cartographic.longitude,
-    cartographic.latitude,
+    longitude,
+    latitude,
     0.0,
     ellipsoid,
     scratchGetHeightCartesian,
@@ -898,22 +921,16 @@ Globe.prototype.getHeight = function (cartographic) {
   if (!defined(rayOrigin)) {
     // intersection point is outside the ellipsoid, try other value
     // minimum height (-11500.0) for the terrain set, need to get this information from the terrain provider
-    let minimumHeight;
-    if (defined(tile.data.tileBoundingRegion)) {
-      minimumHeight = tile.data.tileBoundingRegion.minimumHeight;
-    }
-    const magnitude = Math.min(minimumHeight ?? 0.0, -11500.0);
-
     // multiply by the *positive* value of the magnitude
     const vectorToMinimumPoint = Cartesian3.multiplyByScalar(
       surfaceNormal,
-      Math.abs(magnitude) + 1,
+      Math.abs(minimumHeight) + 1,
       scratchGetHeightIntersection,
     );
     Cartesian3.subtract(cartesian, vectorToMinimumPoint, ray.origin);
   }
 
-  const intersection = tile.data.pick(
+  const intersection = surfaceTile.pick(
     ray,
     // Globe height is the same at a given cartographic regardless of the scene mode,
     // but the ray is constructed via a surface normal (which assumes 3D), so pick in 3D mode.
@@ -926,10 +943,22 @@ Globe.prototype.getHeight = function (cartographic) {
     return undefined;
   }
 
-  return ellipsoid.cartesianToCartographic(
+  const height = ellipsoid.cartesianToCartographic(
     intersection,
     scratchGetHeightCartographic,
   ).height;
+  if (!defined(cached)) {
+    cached = {};
+    this._heightCache.set(mesh, cached);
+  }
+  cached.longitude = longitude;
+  cached.latitude = latitude;
+  cached.ellipsoid = ellipsoid;
+  cached.exaggeration = exaggeration;
+  cached.exaggerationRelativeHeight = exaggerationRelativeHeight;
+  cached.minimumHeight = minimumHeight;
+  cached.height = height;
+  return height;
 };
 
 /**

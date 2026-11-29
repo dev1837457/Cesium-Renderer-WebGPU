@@ -163,6 +163,34 @@ fn intersectDepth(screen: vec2f, pixel: vec2i, ray: Ray, intersections: ptr<func
   }
 }
 
+// An exterior ray can start at the front shell without sorting if the
+// other cutouts leave the shell entry intact.
+fn firstEllipsoidShell(intersections: ptr<function, Intersections>) -> RayShapeIntersection {
+  let entry = (*intersections).boundaries[0].surface;
+  let inner = (*intersections).boundaries[1];
+  if (entry.w <= 0.0 || inner.surface.w <= entry.w || inner.positive || !inner.entry) {
+    return missingIntersection();
+  }
+  var exit = inner.surface;
+  for (var i = 4; i < INTERSECTION_COUNT * 2; i += 2) {
+    let cutoutEntry = (*intersections).boundaries[i].surface;
+    let cutoutExit = (*intersections).boundaries[i + 1].surface.w;
+    if (cutoutEntry.w == NO_HIT && cutoutExit == NO_HIT) {
+      continue;
+    }
+    // Preserve the sort's handling of ties and of rays that start in a cutout.
+    if (cutoutEntry.w == NO_HIT || cutoutExit == NO_HIT || cutoutExit < cutoutEntry.w ||
+        cutoutEntry.w == exit.w || (cutoutEntry.w <= entry.w && cutoutExit >= entry.w)) {
+      return missingIntersection();
+    }
+    if (cutoutEntry.w > entry.w && cutoutEntry.w < exit.w) {
+      exit = cutoutEntry;
+    }
+  }
+  (*intersections).index = -1;
+  return RayShapeIntersection(entry, exit);
+}
+
 fn intersectScene(
   screen: vec2f, pixel: vec2i, local: Ray, eye: Ray,
   intersections: ptr<function, Intersections>,
@@ -176,6 +204,12 @@ fn intersectScene(
   }
   CLIP_INTERSECTIONS
   intersectDepth(screen, pixel, eye, intersections);
+  if (ELLIPSOID_SHAPE) {
+    let front = firstEllipsoidShell(intersections);
+    if (front.entry.w != NO_HIT) {
+      return front;
+    }
+  }
   initializeIntersections(intersections);
   for (var i = 0; i < INTERSECTION_COUNT; i++) {
     var interval = nextIntersection(intersections);
@@ -210,9 +244,13 @@ fn raymarch(position: vec4f, pickMode: i32) -> vec4f {
   var color = vec4f(0.0);
   for (var i = 0; i < 1000; i++) {
     let sample = octreeSample.samples[0];
+    var step = vec4f(0.0);
+    var normal = vec3f(0.0);
     let positionLocal = local.position + time * local.direction;
-    let step = getStep(sample, local, interval, positionLocal, time, dimensions, rootVoxelSize);
-    let normal = select(-eye.direction, normalize(step.xyz), dot(step.xyz, step.xyz) > 0.0);
+    if (MATERIAL_USES_STEP) {
+      step = getStep(sample, local, interval, positionLocal, time, dimensions, rootVoxelSize);
+      normal = select(-eye.direction, normalize(step.xyz), dot(step.xyz, step.xyz) > 0.0);
+    }
     let metadata = sampleMetadata(octreeSample.samples);
     let voxel = VoxelSample(local.direction, step.w, i, sample.megatextureIndex, getSampleIndex(sample), intersections.distanceToDepthBuffer - time);
     let input = FragmentInput(VoxelAttributes(positionEC, normal), voxel, metadata, statistics);
@@ -225,8 +263,19 @@ fn raymarch(position: vec4f, pickMode: i32) -> vec4f {
       break;
     }
 
+    // If the material doesn't use the step, skip its calculation entirely
+    // when this sample ends the ray.
+    if (!MATERIAL_USES_STEP) {
+      step = getStep(sample, local, interval, positionLocal, time, dimensions, rootVoxelSize);
+    }
     time += select(0.001, step.w, step.w > 0.0);
     if (time > interval.exit.w) {
+      if (ELLIPSOID_SHAPE && intersections.index == -1) {
+        intersections.index = 0;
+        initializeIntersections(&intersections);
+        // Consume the front shell already rendered above.
+        _ = nextIntersection(&intersections);
+      }
       interval = nextIntersection(&intersections);
       if (interval.entry.w == NO_HIT) {
         break;

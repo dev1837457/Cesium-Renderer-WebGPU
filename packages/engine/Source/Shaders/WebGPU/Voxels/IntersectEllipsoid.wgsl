@@ -122,25 +122,39 @@ fn intersectFlippedCone(ray: Ray, sine: f32, shift: f32) -> array<RayShapeInters
   return array<RayShapeIntersection, 2>(first, second);
 }
 
-fn addLatitudeBounds(
-  ray: Ray, sine: f32, shift: f32, planeNormal: f32, kind: i32, index: i32,
-  intersections: ptr<function, Intersections>,
-) {
-  if (kind == 1) {
-    setShapeIntersection(intersections, index, transformNormalsToEC(intersectRegularCone(ray, sine, shift)));
-  } else if (kind == 2) {
-    setShapeIntersection(intersections, index, transformNormalsToEC(intersectZPlane(ray, planeNormal)));
-  } else if (kind == 3) {
-    let cones = intersectFlippedCone(ray, sine, shift);
-    setShapeIntersection(intersections, index, transformNormalsToEC(cones[0]));
-    setShapeIntersection(intersections, index + 1, transformNormalsToEC(cones[1]));
-  }
-}
-
 fn coversForwardShell(cutout: RayShapeIntersection, outer: RayShapeIntersection) -> bool {
   // Leave coincident boundary hits to the normal intersection sort.
   return cutout.entry.w != NO_HIT && cutout.exit.w != NO_HIT &&
     cutout.entry.w < max(outer.entry.w, 0.0) && cutout.exit.w > outer.exit.w;
+}
+
+fn addEllipsoidCutout(
+  intersections: ptr<function, Intersections>, index: i32,
+  cutout: RayShapeIntersection, outer: RayShapeIntersection,
+) -> bool {
+  if (coversForwardShell(cutout, outer)) {
+    return true;
+  }
+  setShapeIntersection(intersections, index, transformNormalsToEC(cutout));
+  return false;
+}
+
+fn addLatitudeBounds(
+  ray: Ray, sine: f32, shift: f32, planeNormal: f32, kind: i32, index: i32,
+  intersections: ptr<function, Intersections>, outer: RayShapeIntersection,
+) -> bool {
+  if (kind == 1) {
+    return addEllipsoidCutout(intersections, index, intersectRegularCone(ray, sine, shift), outer);
+  }
+  if (kind == 2) {
+    return addEllipsoidCutout(intersections, index, intersectZPlane(ray, planeNormal), outer);
+  }
+  if (kind == 3) {
+    let cones = intersectFlippedCone(ray, sine, shift);
+    return addEllipsoidCutout(intersections, index, cones[0], outer) ||
+      addEllipsoidCutout(intersections, index + 1, cones[1], outer);
+  }
+  return false;
 }
 
 fn intersectShape(ray: Ray, eye: Ray, intersections: ptr<function, Intersections>) {
@@ -148,19 +162,25 @@ fn intersectShape(ray: Ray, eye: Ray, intersections: ptr<function, Intersections
   if (outer.entry.w == NO_HIT || outer.exit.w < 0.0) {
     return;
   }
-  if (ELLIPSOID_LONGITUDE_KIND == 2) {
-    let west = intersectHalfSpace(ray, -shape.longitudeMinNormal);
-    if (coversForwardShell(west, outer)) {
+  if (ELLIPSOID_LONGITUDE_KIND == 1) {
+    let wedge = intersectRegularWedge(ray, shape.longitudeMinNormal, shape.longitudeMaxNormal);
+    if (coversForwardShell(wedge, outer)) {
       return;
     }
-    let east = intersectHalfSpace(ray, shape.longitudeMaxNormal);
-    if (coversForwardShell(east, outer)) {
+    setShapeIntersection(intersections, ELLIPSOID_LONGITUDE_INDEX, wedge);
+  } else if (ELLIPSOID_LONGITUDE_KIND == 2) {
+    if (addEllipsoidCutout(intersections, ELLIPSOID_LONGITUDE_INDEX, intersectHalfSpace(ray, -shape.longitudeMinNormal), outer) ||
+        addEllipsoidCutout(intersections, ELLIPSOID_LONGITUDE_INDEX + 1, intersectHalfSpace(ray, shape.longitudeMaxNormal), outer)) {
       return;
     }
-    setShapeIntersection(intersections, ELLIPSOID_LONGITUDE_INDEX, transformNormalsToEC(west));
-    setShapeIntersection(intersections, ELLIPSOID_LONGITUDE_INDEX + 1, transformNormalsToEC(east));
   } else {
     setAngularIntersections(ray, shape.longitudeMinNormal, shape.longitudeMaxNormal, ELLIPSOID_LONGITUDE_INDEX, ELLIPSOID_LONGITUDE_KIND, intersections);
+  }
+  let latitude = shape.ellipsoidRenderLatitudeSinMinMax;
+  let shift = shape.latitudeConeShifts;
+  if (addLatitudeBounds(ray, latitude.x, shift.x, -1.0, ELLIPSOID_MIN_LATITUDE_KIND, ELLIPSOID_MIN_LATITUDE_INDEX, intersections, outer) ||
+      addLatitudeBounds(ray, latitude.y, shift.y, 1.0, ELLIPSOID_MAX_LATITUDE_KIND, ELLIPSOID_MAX_LATITUDE_INDEX, intersections, outer)) {
+    return;
   }
   let inner = intersectIntersections(outer, intersectHeight(ray, shape.innerInverseRadii, false));
   if (inner.entry.w != NO_HIT && inner.entry.w < 0.0 &&
@@ -177,10 +197,6 @@ fn intersectShape(ray: Ray, eye: Ray, intersections: ptr<function, Intersections
       (*intersections).boundaries[3] = outerExit;
     }
   }
-  let latitude = shape.ellipsoidRenderLatitudeSinMinMax;
-  let shift = shape.latitudeConeShifts;
-  addLatitudeBounds(ray, latitude.x, shift.x, -1.0, ELLIPSOID_MIN_LATITUDE_KIND, ELLIPSOID_MIN_LATITUDE_INDEX, intersections);
-  addLatitudeBounds(ray, latitude.y, shift.y, 1.0, ELLIPSOID_MAX_LATITUDE_KIND, ELLIPSOID_MAX_LATITUDE_INDEX, intersections);
 }
 
 fn nearestPointAndRadiusOnEllipse(position: vec2f, radii: vec2f) -> vec3f {

@@ -29,6 +29,7 @@ const options = {
   samples: envInteger("BENCH_SAMPLES", 90, 2),
   gpuSamples: envInteger("BENCH_GPU_SAMPLES", 20, 0),
   gpuBatch: envInteger("BENCH_GPU_BATCH", 1, 1),
+  rawTimings: process.env.BENCH_RAW_TIMINGS === "1",
   width: envInteger("BENCH_WIDTH", 960, 1),
   height: envInteger("BENCH_HEIGHT", 540, 1),
   fixedCamera: process.env.BENCH_FIXED_CAMERA === "1",
