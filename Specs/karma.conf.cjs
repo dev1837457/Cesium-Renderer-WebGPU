@@ -1,5 +1,7 @@
 "use strict";
 
+const chromiumSoftwareGpuFlags = require("./chromiumSoftwareGpuFlags.cjs");
+
 module.exports = function (config) {
   const options = {
     // base path that will be used to resolve all patterns (eg. files, exclude)
@@ -84,10 +86,7 @@ module.exports = function (config) {
             ? [
                 "--no-sandbox",
                 "--disable-dev-shm-usage",
-                "--use-gl=angle",
-                "--use-angle=swiftshader",
-                "--use-webgpu-adapter=swiftshader",
-                "--enable-unsafe-swiftshader",
+                ...chromiumSoftwareGpuFlags,
               ]
             : []),
         ],

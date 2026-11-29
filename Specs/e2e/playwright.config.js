@@ -1,5 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 import yargs from "yargs";
+import chromiumSoftwareGpuFlags from "../chromiumSoftwareGpuFlags.cjs";
 
 const argv = yargs(process.argv).options({
   "update-snapshots": {
@@ -63,12 +64,7 @@ export default defineConfig({
           args: [
             "--enable-unsafe-webgpu",
             ...(process.env.CESIUM_SOFTWARE_GPU === "1"
-              ? [
-                  "--use-gl=angle",
-                  "--use-angle=swiftshader",
-                  "--use-webgpu-adapter=swiftshader",
-                  "--enable-unsafe-swiftshader",
-                ]
+              ? chromiumSoftwareGpuFlags
               : []),
           ],
         },
