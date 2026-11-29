@@ -124,7 +124,7 @@ jobs:
           export CESIUM_WEBGL_BUILD="$RUNNER_TEMP/cesium-webgl/Build/Cesium"
           specs=(webgpu.spec.js renderer-parity.spec.js voxel-cameras.spec.js sandcastle-release.spec.js sandcastle-interactions.spec.js)
           if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a -s '-screen 0 1280x800x24' npm run test-e2e-release-all -- --project=chromium --headed "${specs[@]}"
+            xvfb-run -a -s '-screen 0 1280x1024x24' npm run test-e2e-release-all -- --project=chromium "${specs[@]}"
           else
             npm run test-e2e-release-all -- --project=webkit "${specs[@]}"
           fi
