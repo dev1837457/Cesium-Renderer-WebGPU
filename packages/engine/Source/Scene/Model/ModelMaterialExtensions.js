@@ -13,6 +13,7 @@ function createModelMaterialExtensions(
   textureCoordinate,
   firstBinding,
   lit,
+  authoredTangent,
 ) {
   const material = resources.runtimePrimitive.primitive.material;
   const { specular, specularGlossiness, clearcoat, anisotropy } =
@@ -113,7 +114,9 @@ function createModelMaterialExtensions(
   const source = materialExtensions
     .replace("MATERIAL_TEXTURE_COUNT", String(Math.max(1, textures.length)))
     .replace("SAMPLE_MATERIAL_EXTENSIONS", samples.join("\n"))
-    .replace("ANISOTROPY_UV", anisotropyUv);
+    .replace("ANISOTROPY_UV", anisotropyUv)
+    .replace("MODEL_AUTHORED_EXTENSION_TANGENT", authoredTangent)
+    .replace("USE_SPECULAR_GLOSSINESS", String(usesGlossiness));
   const shader = `
     ${bindings.map(({ source }) => source).join("\n")}
     ${source}

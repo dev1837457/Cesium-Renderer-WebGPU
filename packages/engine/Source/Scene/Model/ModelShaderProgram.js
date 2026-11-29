@@ -58,6 +58,12 @@ const metadataPickBindings = [
   declareSampler(31, "metadataSampler"),
 ];
 
+// Split the static shader once. Each model only supplies its dynamic fragments.
+const modelTemplate =
+  `${imageryLayer}\n${modelMicrofacet}\n${atmosphereCommon}\n${modelSource}`.split(
+    /(\b[A-Z]+(?:_[A-Z]+)+\b)/,
+  );
+
 function attributeLayout(resources, name) {
   const location = resources.shaderBuilder.attributeLocations[name];
   const attribute = resources.attributes.find(
@@ -780,6 +786,7 @@ function shaderForModel(resources, limits) {
     textureCoordinate,
     firstImageryBinding + 2 * imagery.length,
     lit,
+    hasMaterialTangent ? "return authoredTangentFrame(input, normal);" : "",
   );
   const custom = createModelCustomShader(
     resources,
@@ -856,154 +863,100 @@ function shaderForModel(resources, limits) {
             12,
           ),
   };
-  const source =
-    `${imageryLayer}\n${modelMicrofacet}\n${atmosphereCommon}\n${modelSource}`
-      .replace("MODEL_OPTIONAL_UNIFORMS", optionalUniforms.join("\n  "))
-      .replace(
-        "MODEL_IMAGERY_UNIFORMS",
-        imagery.length === 0
-          ? ""
-          : `imageryLayers: array<ImageryLayer, ${imagery.length}>,`,
-      )
-      .replace(
-        "MODEL_INVERSE_VIEW_UNIFORM",
-        usesInverseView ? "inverseView: mat4x4f," : "",
-      )
-      .replace("MODEL_ATTRIBUTES", attributes.join("\n  "))
-      .replace("MODEL_DEFORMATION", deformation.code)
-      .replace("MODEL_CUSTOM_SHADER", custom?.source ?? "")
-      .replace("MODEL_CUSTOM_VERTEX", custom?.vertexCall ?? "")
-      .replace("MODEL_CUSTOM_FRAGMENT", custom?.fragmentCall ?? "")
-      .replace(
-        "MODEL_ATMOSPHERE_UNIFORMS",
-        hasFog
-          ? `fog: vec4f,
+  const substitutions = {
+    MODEL_OPTIONAL_UNIFORMS: optionalUniforms.join("\n  "),
+    MODEL_IMAGERY_UNIFORMS:
+      imagery.length === 0
+        ? ""
+        : `imageryLayers: array<ImageryLayer, ${imagery.length}>,`,
+    MODEL_INVERSE_VIEW_UNIFORM: usesInverseView ? "inverseView: mat4x4f," : "",
+    MODEL_ATTRIBUTES: attributes.join("\n  "),
+    MODEL_DEFORMATION: deformation.code,
+    MODEL_CUSTOM_SHADER: custom?.source ?? "",
+    MODEL_CUSTOM_VERTEX: custom?.vertexCall ?? "",
+    MODEL_CUSTOM_FRAGMENT: custom?.fragmentCall ?? "",
+    MODEL_ATMOSPHERE_UNIFORMS: hasFog
+      ? `fog: vec4f,
            atmosphereRayleigh: vec4f,
            atmosphereMie: vec4f,
            atmosphereLighting: vec4f,
            atmosphereShift: vec4f,
            atmosphereSettings: vec4f,`
-          : "",
-      )
-      .replace(
-        "PLANAR_FILL_UNIFORMS",
-        planarFill === undefined
-          ? ""
-          : "planarFillBackground: vec4f, planarFillOptions: vec4f, planarFillTransform: mat4x4f,",
-      )
-      .replace("PLANAR_FILL_FUNCTIONS", planarFill?.functions ?? "")
-      .replace(
-        "PLANAR_FILL_ID_PASS",
-        planarFill?.writesId
-          ? `if uniforms.planarFillOptions.x != 0.0 {
+      : "",
+    PLANAR_FILL_UNIFORMS:
+      planarFill === undefined
+        ? ""
+        : "planarFillBackground: vec4f, planarFillOptions: vec4f, planarFillTransform: mat4x4f,",
+    PLANAR_FILL_FUNCTIONS: planarFill?.functions ?? "",
+    PLANAR_FILL_ID_PASS: planarFill?.writesId
+      ? `if uniforms.planarFillOptions.x != 0.0 {
                return FragmentOutput(vec4f(getPlanarFillId(input), 0.0, 0.0, 1.0), getDepth(input));
              }`
-          : "",
-      )
-      .replace(
-        "PLANAR_FILL_BACKGROUND",
-        planarFill?.background ? "shaded = uniforms.planarFillBackground;" : "",
-      )
-      .replace(
-        "MODEL_COLOR_DEPTH",
-        planarFill === undefined
-          ? "getDepth(input)"
-          : "getPlanarFillDepth(input)",
-      )
-      .replace("MODEL_ATMOSPHERE_FUNCTION", hasFog ? modelAtmosphere : "")
-      .replace(
-        "MODEL_FOG",
-        hasFog
-          ? "shaded = vec4f(applyModelFog(input.positionEC, shaded.rgb), shaded.a);"
-          : "",
-      )
-      .replace(
-        "MODEL_FACE_NORMAL",
-        material?.doubleSided ? "select(-1.0, 1.0, facing)" : "1.0",
-      )
-      .replace("POINT_STYLE_FUNCTIONS", pointStyle?.source ?? "")
-      .replace(
-        "POINT_STYLE_SHOW",
-        pointStyle?.show === undefined
-          ? ""
-          : `if !${pointStyle.show} { clip = vec4f(2.0, 2.0, 0.0, 1.0); }`,
-      )
-      .replace("MODEL_MATERIAL_EXTENSIONS", materialExtras.source)
-      .replace(
-        "MODEL_AUTHORED_TANGENT_FUNCTION",
-        hasMaterialTangent
-          ? `fn authoredTangentFrame(input: VertexOutput, normal: vec3f) -> mat3x3f {
+      : "",
+    PLANAR_FILL_BACKGROUND: planarFill?.background
+      ? "shaded = uniforms.planarFillBackground;"
+      : "",
+    MODEL_COLOR_DEPTH:
+      planarFill === undefined
+        ? "getDepth(input)"
+        : "getPlanarFillDepth(input)",
+    MODEL_ATMOSPHERE_FUNCTION: hasFog ? modelAtmosphere : "",
+    MODEL_FOG: hasFog
+      ? "shaded = vec4f(applyModelFog(input.positionEC, shaded.rgb), shaded.a);"
+      : "",
+    MODEL_FACE_NORMAL: material?.doubleSided
+      ? "select(-1.0, 1.0, facing)"
+      : "1.0",
+    POINT_STYLE_FUNCTIONS: pointStyle?.source ?? "",
+    POINT_STYLE_SHOW:
+      pointStyle?.show === undefined
+        ? ""
+        : `if !${pointStyle.show} { clip = vec4f(2.0, 2.0, 0.0, 1.0); }`,
+    MODEL_MATERIAL_EXTENSIONS: materialExtras.source,
+    MODEL_AUTHORED_TANGENT_FUNCTION: hasMaterialTangent
+      ? `fn authoredTangentFrame(input: VertexOutput, normal: vec3f) -> mat3x3f {
                let faceSign = select(-1.0, 1.0, dot(normal, input.normalEC) > 0.0);
                let tangent = input.materialTangent.xyz;
                let direction = normalize(tangent - normal * dot(normal, tangent)) * faceSign;
                let bitangent = cross(normal, direction) * input.materialTangent.w * faceSign;
                return mat3x3f(direction, bitangent, normal);
              }`
-          : "",
-      )
-      .replace(
-        "MODEL_AUTHORED_NORMAL_MAP",
-        hasMaterialTangent
-          ? `return normalize(authoredTangentFrame(input, normal) *
+      : "",
+    MODEL_AUTHORED_NORMAL_MAP: hasMaterialTangent
+      ? `return normalize(authoredTangentFrame(input, normal) *
                vec3f(mapNormal.xy * uniforms.colorOptions.y, mapNormal.z));`
-          : "",
-      )
-      .replace(
-        "MODEL_AUTHORED_EXTENSION_TANGENT",
-        hasMaterialTangent ? "return authoredTangentFrame(input, normal);" : "",
-      )
-      .replace(
-        "SAMPLE_MODEL_MATERIAL_EXTENSIONS",
-        materialExtras.enabled
-          ? "sampleMaterialExtensions(input, geometryNormal, &material);"
-          : "",
-      )
-      .replaceAll(
-        "USE_SPECULAR_GLOSSINESS",
-        String(Boolean(materialExtras.usesGlossiness)),
-      )
-      .replace(
-        "MODEL_UNLIT_COLOR",
-        custom?.hasFragment ? "baseColor + material.emissive" : "baseColor",
-      )
-      .replace(
-        "MODEL_COVERAGE",
-        custom?.hasFragment
-          ? "vec4f(0.0, 0.0, 0.0, getModelMaterial(input, true).alpha)"
-          : "getBaseColor(input)",
-      )
-      .replace("MODEL_POSITIONS", transforms.positions)
-      .replace(
-        "MODEL_EXAGGERATION_FUNCTION",
-        hasVerticalExaggeration ? exaggerateModelHeight : "",
-      )
-      .replace(
-        "MODEL_EXAGGERATION",
-        hasVerticalExaggeration
-          ? `if uniforms.verticalExaggeration.x != 1.0 {
+      : "",
+    SAMPLE_MODEL_MATERIAL_EXTENSIONS: materialExtras.enabled
+      ? "sampleMaterialExtensions(input, geometryNormal, &material);"
+      : "",
+    USE_SPECULAR_GLOSSINESS: String(Boolean(materialExtras.usesGlossiness)),
+    MODEL_UNLIT_COLOR: custom?.hasFragment
+      ? "baseColor + material.emissive"
+      : "baseColor",
+    MODEL_COVERAGE: custom?.hasFragment
+      ? "vec4f(0.0, 0.0, 0.0, getModelMaterial(input, true).alpha)"
+      : "getBaseColor(input)",
+    MODEL_POSITIONS: transforms.positions,
+    MODEL_EXAGGERATION_FUNCTION: hasVerticalExaggeration
+      ? exaggerateModelHeight
+      : "",
+    MODEL_EXAGGERATION: hasVerticalExaggeration
+      ? `if uniforms.verticalExaggeration.x != 1.0 {
              positionEC = exaggerateModelHeight(
                positionEC, uniforms.geodeticEyeToEnu, uniforms.geodeticCurvature.xy,
                uniforms.geodeticEye.z, uniforms.verticalExaggeration.xy,
              );
              clip = uniforms.projection * vec4f(positionEC, 1.0);
            }`
-          : "",
-      )
-      .replace(
-        "MODEL_INSTANCE_UNIFORMS",
-        [
-          transforms.usesLegacyMatrices
-            ? "instancedModelView: mat4x4f, instanceNodeTransform: mat4x4f,"
-            : "",
-          transforms.usesProjectedMatrix
-            ? "instancedModelView2D: mat4x4f,"
-            : "",
-        ].join("\n  "),
-      )
-      .replace(
-        "POINT_CLOUD_POSITION",
-        pointCloudQuads
-          ? `
+      : "",
+    MODEL_INSTANCE_UNIFORMS: [
+      transforms.usesLegacyMatrices
+        ? "instancedModelView: mat4x4f, instanceNodeTransform: mat4x4f,"
+        : "",
+      transforms.usesProjectedMatrix ? "instancedModelView2D: mat4x4f," : "",
+    ].join("\n  "),
+    POINT_CLOUD_POSITION: pointCloudQuads
+      ? `
           let corners = array<vec2f, 4>(
             vec2f(1.0, -1.0), vec2f(1.0, 1.0),
             vec2f(-1.0, -1.0), vec2f(-1.0, 1.0),
@@ -1018,159 +971,104 @@ function shaderForModel(resources, limits) {
           );
           let pointSize = select(${pointStyle?.size ?? "size"}, customPointSize, customPointSize > 0.0);
           clip = vec4f(clip.xy + corners[corner] * pointSize * uniforms.pointViewport.xy * clip.w, clip.zw);`
-          : "",
-      )
-      .replace(
-        "MODEL_NORMAL",
-        normal === undefined ? "vec3f(0.0, 0.0, 1.0)" : toEye("normalMC"),
-      )
-      .replace(
-        "MODEL_SILHOUETTE",
-        normal === undefined
-          ? ""
-          : `let normalInView = normalize(normalEC);
+      : "",
+    MODEL_NORMAL:
+      normal === undefined ? "vec3f(0.0, 0.0, 1.0)" : toEye("normalMC"),
+    MODEL_SILHOUETTE:
+      normal === undefined
+        ? ""
+        : `let normalInView = normalize(normalEC);
            let projected = normalInView.xy * vec2f(uniforms.projection[0].x, uniforms.projection[1].y);
            clip = vec4f(clip.xy + projected * clip.w * uniforms.silhouetteOptions.x, clip.zw);`,
-      )
-      .replace(
-        "MODEL_PICK_COLOR",
-        pickColor === undefined ? "uniforms.pickColor" : "input.pickColor",
-      )
-      .replace("MODEL_COLOR", pointStyle?.color ?? vertexColor)
-      .replace(
-        "MODEL_SHADING",
-        pointStyle?.color !== undefined && lit
-          ? "base.rgb * shade(input, vec3f(1.0), material)"
-          : "shade(input, base.rgb, material)",
-      )
-      .replace(
-        "MODEL_COLOR_ENCODING",
-        pointStyle?.color === undefined
-          ? `if uniforms.renderOptions.z == 0.0 {
+    MODEL_PICK_COLOR:
+      pickColor === undefined ? "uniforms.pickColor" : "input.pickColor",
+    MODEL_COLOR: pointStyle?.color ?? vertexColor,
+    MODEL_SHADING:
+      pointStyle?.color !== undefined && lit
+        ? "base.rgb * shade(input, vec3f(1.0), material)"
+        : "shade(input, base.rgb, material)",
+    MODEL_COLOR_ENCODING:
+      pointStyle?.color === undefined
+        ? `if uniforms.renderOptions.z == 0.0 {
             ${lit ? "color = toneMap(color);" : ""}
             color = linearToSrgb(color);
           }`
-          : `if uniforms.renderOptions.z != 0.0 {
+        : `if uniforms.renderOptions.z != 0.0 {
             color = pow(color, vec3f(uniforms.renderOptions.y));
           }`,
-      )
-      .replace(
-        "TEXTURE_COORDINATES",
-        coordinates
-          .map((field, index) => `@location(${index + 5}) ${field}`)
-          .join("\n  "),
-      )
-      .replace("TEXTURE_VALUES", values.join("\n    "))
-      .replace("MODEL_UNIFORM_BINDING", modelUniformBinding.source)
-      .replace(
-        "TEXTURE_BINDINGS",
-        bindings.map(({ source }) => source).join("\n"),
-      )
-      .replace("SAMPLE_BASE_COLOR", baseColorSource)
-      .replace("SAMPLE_MODEL_IMAGERY", samples.join("\n  "))
-      .replace("SAMPLE_LIGHTING_TEXTURES", lightingSource.join("\n  "))
-      .replace(
-        "IMAGE_BASED_LIGHTING_FUNCTION",
-        hasImageBasedLighting ? imageBasedLightingSource : "",
-      )
-      .replace(
-        "IMAGE_BASED_LIGHTING",
-        hasImageBasedLighting
-          ? "evaluateImageBasedLighting(normal, view, f0, roughness, diffuseColor, material.specularWeight)"
-          : "vec3f(0.0)",
-      )
-      .replace(
-        "COAT_ENVIRONMENT",
-        hasImageBasedLighting
-          ? "evaluateImageBasedLighting(coatNormal, view, vec3f(0.04), coatRoughness, vec3f(0.0), 1.0) * material.occlusion"
-          : "vec3f(0.0)",
-      )
-      .replace(
-        "CLIPPING_PLANES_FUNCTION",
-        hasClippingPlanes ? clippingPlanesShader : "",
-      )
-      .replace(
-        "GEODETIC_COORDINATES_FUNCTION",
-        hasClippingPolygons || drapedVectors !== undefined
-          ? `${eyeToGeodeticDelta}\n${vectorGrid}`
-          : "",
-      )
-      .replace(
-        "CLIPPING_POLYGONS_FUNCTION",
-        hasClippingPolygons
-          ? `${vectorClipping}\n${modelClippingPolygons}`
-          : "",
-      )
-      .replace("DRAPED_VECTOR_FUNCTIONS", drapedVectors?.source ?? "")
-      .replace(
-        "SHADE_DRAPED_VECTORS",
-        drapedVectors === undefined
-          ? ""
-          : "shaded = drapeVectorLayer(input.drapedVectorUv, input.positionEC, shaded).color;",
-      )
-      .replaceAll(
-        "PICK_DRAPED_VECTORS",
-        drapedVectors === undefined
-          ? ""
-          : `let draped = drapeVectorLayer(input.drapedVectorUv, input.positionEC, vec4f(0.0));
+    TEXTURE_COORDINATES: coordinates
+      .map((field, index) => `@location(${index + 5}) ${field}`)
+      .join("\n  "),
+    TEXTURE_VALUES: values.join("\n    "),
+    MODEL_UNIFORM_BINDING: modelUniformBinding.source,
+    TEXTURE_BINDINGS: bindings.map(({ source }) => source).join("\n"),
+    SAMPLE_BASE_COLOR: baseColorSource,
+    SAMPLE_MODEL_IMAGERY: samples.join("\n  "),
+    SAMPLE_LIGHTING_TEXTURES: lightingSource.join("\n  "),
+    IMAGE_BASED_LIGHTING_FUNCTION: hasImageBasedLighting
+      ? imageBasedLightingSource
+      : "",
+    IMAGE_BASED_LIGHTING: hasImageBasedLighting
+      ? "evaluateImageBasedLighting(normal, view, f0, roughness, diffuseColor, material.specularWeight)"
+      : "vec3f(0.0)",
+    COAT_ENVIRONMENT: hasImageBasedLighting
+      ? "evaluateImageBasedLighting(coatNormal, view, vec3f(0.04), coatRoughness, vec3f(0.0), 1.0) * material.occlusion"
+      : "vec3f(0.0)",
+    CLIPPING_PLANES_FUNCTION: hasClippingPlanes ? clippingPlanesShader : "",
+    GEODETIC_COORDINATES_FUNCTION:
+      hasClippingPolygons || drapedVectors !== undefined
+        ? `${eyeToGeodeticDelta}\n${vectorGrid}`
+        : "",
+    CLIPPING_POLYGONS_FUNCTION: hasClippingPolygons
+      ? `${vectorClipping}\n${modelClippingPolygons}`
+      : "",
+    DRAPED_VECTOR_FUNCTIONS: drapedVectors?.source ?? "",
+    SHADE_DRAPED_VECTORS:
+      drapedVectors === undefined
+        ? ""
+        : "shaded = drapeVectorLayer(input.drapedVectorUv, input.positionEC, shaded).color;",
+    PICK_DRAPED_VECTORS:
+      drapedVectors === undefined
+        ? ""
+        : `let draped = drapeVectorLayer(input.drapedVectorUv, input.positionEC, vec4f(0.0));
            color = drapedVectorPickColor(draped, color);`,
-      )
-      .replaceAll(
-        "CLIP_POLYGON",
-        hasClippingPolygons ? "clipModelPolygon(input);" : "",
-      )
-      .replace("MODEL_FEATURE_FUNCTIONS", modelFeature?.source ?? "")
-      .replace(
-        "APPLY_FEATURE_STYLE",
-        modelFeature === undefined
-          ? "let featureStyle = vec4f(1.0);"
-          : `let featureStyle = getFeatureStyle(input);
+    CLIP_POLYGON: hasClippingPolygons ? "clipModelPolygon(input);" : "",
+    MODEL_FEATURE_FUNCTIONS: modelFeature?.source ?? "",
+    APPLY_FEATURE_STYLE:
+      modelFeature === undefined
+        ? "let featureStyle = vec4f(1.0);"
+        : `let featureStyle = getFeatureStyle(input);
            matchFeaturePass(featureStyle);`,
-      )
-      .replace(
-        "MODEL_FEATURE_ALPHA",
-        modelFeature === undefined ? "1.0" : "getFeatureStyle(input).a",
-      )
-      .replaceAll(
-        "MODEL_FEATURE_PICK",
-        modelFeature === undefined
-          ? "input.pickColor"
-          : "getFeaturePickColor(input)",
-      )
-      .replace(
-        "CLIP_DISTANCE",
-        hasClippingPlanes
-          ? `return clipAgainstPlanes(
+    MODEL_FEATURE_ALPHA:
+      modelFeature === undefined ? "1.0" : "getFeatureStyle(input).a",
+    MODEL_FEATURE_PICK:
+      modelFeature === undefined
+        ? "input.pickColor"
+        : "getFeaturePickColor(input)",
+    CLIP_DISTANCE: hasClippingPlanes
+      ? `return clipAgainstPlanes(
              modelClippingPlanes, uniforms.clippingPlanesMatrix,
              u32(uniforms.clippingParameters.x), uniforms.clippingParameters.y != 0.0, positionEC,
            );`
-          : "return 0.0;",
-      )
-      .replace(
-        "COMPOSITE_CLIPPING_EDGE",
-        hasClippingPlanes
-          ? `let eyeScale = select(-input.positionEC.z, 1.0, uniforms.projection[3].w == 1.0);
+      : "return 0.0;",
+    COMPOSITE_CLIPPING_EDGE: hasClippingPlanes
+      ? `let eyeScale = select(-input.positionEC.z, 1.0, uniforms.projection[3].w == 1.0);
   let pixelSize = max(uniforms.clippingParameters.z, uniforms.clippingParameters.w) * eyeScale;
   if clipDistance > 0.0 && clipDistance < pixelSize * uniforms.clippingEdgeStyle.a {
     shaded = vec4f(uniforms.clippingEdgeStyle.rgb, 1.0);
   }`
-          : "",
-      )
-      .replace(
-        "COMPOSITE_OUTLINE",
-        outline === undefined
-          ? ""
-          : `
+      : "",
+    COMPOSITE_OUTLINE:
+      outline === undefined
+        ? ""
+        : `
           let x = textureSample(outlineTexture, outlineSampler, vec2f(input.outline.x, 0.5)).r;
           let y = textureSample(outlineTexture, outlineSampler, vec2f(input.outline.y, 0.5)).r;
           let z = textureSample(outlineTexture, outlineSampler, vec2f(input.outline.z, 0.5)).r;
           let intensity = max(x, max(y, z)) * uniforms.outlineColor.a;
           color = mix(color, uniforms.outlineColor.rgb, intensity);`,
-      )
-      .replace(
-        "COMPOSITE_EDGES",
-        hasEdges
-          ? `
+    COMPOSITE_EDGES: hasEdges
+      ? `
           let texel = vec2i(input.position.xy);
           let packed = textureLoad(edgeDepthTexture, texel, 0);
           let edgeDepth = dot(packed, vec4f(1.0, 1.0 / 255.0, 1.0 / 65025.0, 1.0 / 16581375.0));
@@ -1187,8 +1085,13 @@ function shaderForModel(resources, limits) {
               ${edgeFeatureAttribute === undefined ? "" : "&& (edgeId == 0u || edgeId == input.edgeFeatureId)"} {
             shaded = textureLoad(edgeColorTexture, texel, 0);
           }`
-          : "",
-      );
+      : "",
+  };
+  const source = modelTemplate
+    .map((part, index) =>
+      index % 2 === 0 ? part : (substitutions[part] ?? part),
+    )
+    .join("");
   return {
     source,
     bindings,

@@ -90,7 +90,8 @@ function VoxelEllipsoidShape() {
     ellipsoidShapeUvLongitudeMinMaxMid: new Cartesian3(),
     ellipsoidLocalToShapeUvScale: new Cartesian3(),
     ellipsoidRenderLatitudeSinMinMax: new Cartesian2(),
-    clipMinMaxHeight: new Cartesian2(),
+    innerInverseRadii: new Cartesian3(),
+    outerInverseRadii: new Cartesian3(),
   };
 
   this._shaderDefines = {
@@ -515,11 +516,14 @@ VoxelEllipsoidShape.prototype.update = function (
   shaderDefines["ELLIPSOID_INTERSECTION_INDEX_HEIGHT_MIN"] = intersectionCount;
   intersectionCount += 1;
 
-  shaderUniforms.clipMinMaxHeight = Cartesian2.fromElements(
-    renderMinBounds.z - shapeMaxBounds.z,
-    renderMaxBounds.z - shapeMaxBounds.z,
-    shaderUniforms.clipMinMaxHeight,
-  );
+  const innerHeight = Math.fround(renderMinBounds.z - shapeMaxBounds.z);
+  const outerHeight = Math.fround(renderMaxBounds.z - shapeMaxBounds.z);
+  const { ellipsoidRadii, innerInverseRadii, outerInverseRadii } =
+    shaderUniforms;
+  // Match the shader's float32 addition at the clipped surface before taking
+  // its reciprocal. All rays in the draw use these same scaled axes.
+  inverseRadiiAtHeight(ellipsoidRadii, innerHeight, innerInverseRadii);
+  inverseRadiiAtHeight(ellipsoidRadii, outerHeight, outerInverseRadii);
 
   // The percent of space that is between the inner and outer ellipsoid.
   const thickness = shapeMaxBounds.z - shapeMinBounds.z;
@@ -663,6 +667,15 @@ VoxelEllipsoidShape.prototype.update = function (
 
   return true;
 };
+
+function inverseRadiiAtHeight(radii, height, result) {
+  return Cartesian3.fromElements(
+    1.0 / Math.fround(Math.fround(radii.x) + height),
+    1.0 / Math.fround(Math.fround(radii.y) + height),
+    1.0 / Math.fround(Math.fround(radii.z) + height),
+    result,
+  );
+}
 
 const scratchCameraPositionCartographic = new Cartographic();
 const surfacePositionScratch = new Cartesian3();

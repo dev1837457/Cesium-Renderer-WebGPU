@@ -74,6 +74,76 @@ function points(C, scene, collections, count, blendOption) {
   };
 }
 
+function traceTileStreaming(scene, tilesets) {
+  const frames = [];
+  let active;
+  function observe(object, name, label) {
+    const method = object?.[name];
+    if (method === undefined) {
+      return;
+    }
+    object[name] = function (...args) {
+      if (active === undefined) {
+        return method.apply(this, args);
+      }
+      const start = performance.now();
+      try {
+        return method.apply(this, args);
+      } finally {
+        const phase = (active.phases[label] ??= { ms: 0, calls: 0 });
+        phase.ms += performance.now() - start;
+        phase.calls++;
+      }
+    };
+  }
+
+  function onLoad() {
+    if (active !== undefined) {
+      active.loaded++;
+    }
+  }
+
+  function onUnload() {
+    if (active !== undefined) {
+      active.unloaded++;
+    }
+  }
+
+  const { device, _gl: gl } = scene.context;
+  observe(scene.camera, "viewBoundingSphere", "camera");
+  for (const tileset of tilesets) {
+    observe(tileset, "prePassesUpdate", "processing");
+    observe(tileset, "updateForPass", "traversalAndCommands");
+    observe(tileset, "postPassesUpdate", "evictionAndCleanup");
+    tileset.tileLoad.addEventListener(onLoad);
+    tileset.tileUnload.addEventListener(onUnload);
+  }
+  observe(scene.context, "draw", "drawEncoding");
+  observe(device, "createShaderModule", "shaderModule");
+  observe(device, "createRenderPipeline", "pipeline");
+  observe(device, "createBindGroup", "bindGroup");
+  observe(device?.queue, "writeBuffer", "bufferUpload");
+  observe(device?.queue, "writeTexture", "textureUpload");
+  observe(device?.queue, "submit", "submit");
+  observe(gl, "compileShader", "shaderModule");
+  observe(gl, "linkProgram", "pipeline");
+  observe(gl, "bufferData", "bufferUpload");
+  observe(gl, "bufferSubData", "bufferUpload");
+  observe(gl, "texImage2D", "textureUpload");
+
+  return {
+    frames,
+    beginFrameTrace(frame) {
+      active = { frame, loaded: 0, unloaded: 0, phases: {} };
+      return active;
+    },
+    endFrameTrace(trace, cpuMs, commands) {
+      frames.push({ ...trace, cpuMs, commands });
+      active = undefined;
+    },
+  };
+}
+
 function tileMemory(tilesets) {
   const memory = {
     tilesetContentBytes: 0,
@@ -330,7 +400,7 @@ export const workloads = {
       }),
     };
   },
-  async "streaming-tiles"(C, scene) {
+  async "streaming-tiles"(C, scene, profile) {
     const paths = [
       "Batched/BatchedTextured",
       "Instanced/InstancedTextured",
@@ -376,12 +446,15 @@ export const workloads = {
       scene.primitives.add(tileset);
     }
     const offset = new C.HeadingPitchRange(0, -Math.PI / 2, radius * 4);
+    const trace = profile ? traceTileStreaming(scene, manifests) : undefined;
     let current = 0;
     scene.camera.viewBoundingSphere(
       new C.BoundingSphere(centers[0], radius),
       offset,
     );
     return {
+      beginFrameTrace: trace?.beginFrameTrace,
+      endFrameTrace: trace?.endFrameTrace,
       ready: () => manifests[0].tilesLoaded && loads > 0,
       move(frame) {
         const next = Math.floor(frame / 12) % centers.length;
@@ -401,7 +474,13 @@ export const workloads = {
         );
       },
       streamMetrics() {
-        return { loads, unloads, peakContentBytes, ...tileMemory(manifests) };
+        return {
+          loads,
+          unloads,
+          peakContentBytes,
+          ...tileMemory(manifests),
+          frames: trace?.frames,
+        };
       },
     };
   },

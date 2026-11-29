@@ -132,6 +132,7 @@ export async function run({
   width,
   height,
   profile,
+  fixedCamera,
 }) {
   const C = window.Cesium;
   const webgpu = typeof C.Scene.create === "function";
@@ -171,13 +172,15 @@ export async function run({
   const startDate = C.JulianDate.fromIso8601("2026-06-01T12:00:00Z");
   const date = new C.JulianDate();
   const benchmarkStart = performance.now();
-  const fixture = await workloads[workload](C, scene);
+  const fixture = await workloads[workload](C, scene, profile);
   const setupMs = performance.now() - benchmarkStart;
   let frame = 0;
 
   function render(animate) {
     if (animate) {
       fixture.update?.(frame);
+    }
+    if (animate && !fixedCamera) {
       if (fixture.move) {
         fixture.move(frame);
       } else {
@@ -256,9 +259,16 @@ export async function run({
       intervals.push(raf - previousRaf);
     }
     previousRaf = raf;
+    const trace = fixture.beginFrameTrace?.(frame);
     const start = performance.now();
     render(true);
-    cpu.push(performance.now() - start);
+    const elapsed = performance.now() - start;
+    cpu.push(elapsed);
+    fixture.endFrameTrace?.(
+      trace,
+      elapsed,
+      scene.frameState.commandList.length,
+    );
     cpuCommandCounts?.push(scene.frameState.commandList.length);
   }
   await finish();
@@ -389,6 +399,7 @@ export async function run({
         architecture: device.adapterInfo.architecture,
         device: device.adapterInfo.device,
         isFallback: device.adapterInfo.isFallbackAdapter,
+        float32Filterable: device.features.has("float32-filterable"),
       }
     : glInfo && gl.getParameter(glInfo.UNMASKED_RENDERER_WEBGL);
   return {

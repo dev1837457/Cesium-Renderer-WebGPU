@@ -31,6 +31,7 @@ const options = {
   gpuBatch: envInteger("BENCH_GPU_BATCH", 1, 1),
   width: envInteger("BENCH_WIDTH", 960, 1),
   height: envInteger("BENCH_HEIGHT", 540, 1),
+  fixedCamera: process.env.BENCH_FIXED_CAMERA === "1",
 };
 // Eight frames of 512 queries fit Dawn's 4096-query limit.
 if (options.gpuBatch > 8) {

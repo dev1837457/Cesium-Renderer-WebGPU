@@ -24,6 +24,27 @@ describe(
       context.destroyForSpecs();
     });
 
+    it("reuses a recently released module and evicts older idle modules", function () {
+      const cache = new ShaderCache(context);
+      const source = "// reusable shader module";
+      try {
+        const module = cache.acquireShaderModule(source);
+        cache.releaseShaderModule(source);
+        expect(cache.acquireShaderModule(source)).toBe(module);
+        cache.releaseShaderModule(source);
+
+        for (let i = 0; i < 16; i++) {
+          const other = `// idle shader module ${i}`;
+          cache.acquireShaderModule(other);
+          cache.releaseShaderModule(other);
+        }
+        expect(cache.acquireShaderModule(source)).not.toBe(module);
+        cache.releaseShaderModule(source);
+      } finally {
+        cache.destroy();
+      }
+    });
+
     it("adds and removes", function () {
       const cache = new ShaderCache(context);
 

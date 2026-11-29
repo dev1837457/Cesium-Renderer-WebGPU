@@ -123,9 +123,8 @@ fn getStep(
 fn getRays(screen: vec2f) -> array<Ray, 2> {
   let ndc = screen * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0);
   let near = uniforms.inverseProjection * vec4f(ndc, -1.0, 1.0);
-  let viewPosition = near.xyz / near.w;
   if (uniforms.stepAndDepth.y != 0.0) {
-    let eyeOrigin = vec3f(viewPosition.xy, 0.0);
+    let eyeOrigin = vec3f(near.xy / near.w, 0.0);
     let eyeRayPoint = uniforms.inverseProjection * vec4f(ndc, 0.0, 1.0);
     let localOrigin = (uniforms.viewToLocal * vec4f(eyeOrigin, 1.0)).xyz;
     return array<Ray, 2>(
@@ -133,7 +132,9 @@ fn getRays(screen: vec2f) -> array<Ray, 2> {
       Ray(eyeOrigin, normalize(eyeRayPoint.xyz)),
     );
   }
-  let eyeDirection = normalize(viewPosition);
+  // The perspective direction uses only the direction of the unprojected
+  // point. Normalization cancels the homogeneous division's magnitude.
+  let eyeDirection = normalize(near.xyz) * select(-1.0, 1.0, near.w >= 0.0);
   let localDirection = (uniforms.directionToLocal * vec4f(eyeDirection, 0.0)).xyz;
   return array<Ray, 2>(
     Ray(uniforms.cameraPositionLocal.xyz, localDirection),

@@ -16,8 +16,7 @@ fn intersectZPlane(ray: Ray, normalZ: f32) -> RayShapeIntersection {
   return RayShapeIntersection(-far, boundary);
 }
 
-fn intersectHeight(ray: Ray, height: f32, convex: bool) -> RayShapeIntersection {
-  let inverseRadii = 1.0 / (shape.ellipsoidRadii + height);
+fn intersectHeight(ray: Ray, inverseRadii: vec3f, convex: bool) -> RayShapeIntersection {
   let position = ray.position * inverseRadii;
   let direction = ray.direction * inverseRadii;
   let a = dot(direction, direction);
@@ -145,13 +144,12 @@ fn addLatitudeBounds(
 }
 
 fn intersectShape(ray: Ray, eye: Ray, intersections: ptr<function, Intersections>) {
-  let heights = shape.clipMinMaxHeight;
-  let outer = intersectHeight(ray, heights.y, true);
+  let outer = intersectHeight(ray, shape.outerInverseRadii, true);
   setShapeIntersection(intersections, 0, outer);
   if (outer.entry.w == NO_HIT) {
     return;
   }
-  let inner = intersectIntersections(outer, intersectHeight(ray, heights.x, false));
+  let inner = intersectIntersections(outer, intersectHeight(ray, shape.innerInverseRadii, false));
   if (inner.entry.w != NO_HIT) {
     let outerExit = (*intersections).boundaries[1];
     (*intersections).boundaries[1] = Boundary(inner.entry, false, true);

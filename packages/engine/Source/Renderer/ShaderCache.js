@@ -1,6 +1,9 @@
 import { DeveloperError, defined, destroyObject } from "@cesium/core";
 import ShaderProgram from "./ShaderProgram.js";
 
+const maximumIdleModules = 16;
+const maximumIdleSourceLength = 1024 * 1024;
+
 /**
  * @private
  */
@@ -8,6 +11,8 @@ function ShaderCache(context) {
   this._context = context;
   this._shaders = {};
   this._modules = new Map();
+  this._idleModules = new Set();
+  this._idleSourceLength = 0;
   this._numberOfShaders = 0;
   this._shadersToRelease = {};
 }
@@ -62,6 +67,8 @@ ShaderCache.prototype.acquireShaderModule = function (source) {
       references: 0,
     };
     this._modules.set(source, entry);
+  } else if (this._idleModules.delete(source)) {
+    this._idleSourceLength -= source.length;
   }
   entry.references++;
   return entry.module;
@@ -69,8 +76,31 @@ ShaderCache.prototype.acquireShaderModule = function (source) {
 
 ShaderCache.prototype.releaseShaderModule = function (source) {
   const entry = this._modules.get(source);
-  if (entry !== undefined && --entry.references === 0) {
+  if (
+    entry === undefined ||
+    entry.references === 0 ||
+    --entry.references !== 0
+  ) {
+    return;
+  }
+  if (source.length > maximumIdleSourceLength) {
     this._modules.delete(source);
+    return;
+  }
+
+  // Streamed tiles can unload briefly before another tile uses the same
+  // shader. Retaining recent modules also keeps their shared pipelines usable.
+  const idle = this._idleModules;
+  idle.add(source);
+  this._idleSourceLength += source.length;
+  while (
+    idle.size > maximumIdleModules ||
+    this._idleSourceLength > maximumIdleSourceLength
+  ) {
+    const oldest = idle.values().next().value;
+    idle.delete(oldest);
+    this._modules.delete(oldest);
+    this._idleSourceLength -= oldest.length;
   }
 };
 
@@ -235,6 +265,7 @@ ShaderCache.prototype.destroy = function () {
     }
   }
   this._modules.clear();
+  this._idleModules.clear();
   return destroyObject(this);
 };
 export default ShaderCache;
