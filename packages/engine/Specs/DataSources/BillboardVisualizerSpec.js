@@ -24,6 +24,7 @@ import {
 import createGlobe from "../../../../Specs/createGlobe.js";
 import createScene from "../../../../Specs/createScene.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
+import { renderWebGPUFrame } from "../../../../Specs/webgpu.js";
 
 describe(
   "DataSources/BillboardVisualizer",
@@ -38,19 +39,20 @@ describe(
     });
 
     afterAll(function () {
-      scene.destroyForSpecs();
+      scene?.destroyForSpecs();
     });
 
     beforeEach(function () {
       entityCluster = new EntityCluster();
       entityCluster._initialize(scene);
+      scene.primitives.add(entityCluster);
     });
 
     afterEach(function () {
       if (defined(visualizer)) {
         visualizer = visualizer.destroy();
       }
-      entityCluster.destroy();
+      scene?.primitives.remove(entityCluster);
     });
 
     it("constructor throws if no entityCluster is passed.", function () {
@@ -178,9 +180,8 @@ describe(
 
       const bb = billboardCollection.get(0);
 
-      await pollToPromise(function () {
-        entityCluster.update(scene.frameState);
-        scene.renderForSpecs();
+      await pollToPromise(async function () {
+        await renderWebGPUFrame(scene);
         visualizer.update(time);
         return bb.ready;
       });
@@ -280,24 +281,24 @@ describe(
 
       const bb = billboardCollection.get(0);
 
-      await pollToPromise(function () {
-        scene.renderForSpecs();
+      await pollToPromise(async function () {
+        await renderWebGPUFrame(scene);
         visualizer.update(time);
         return bb.show;
       });
 
       billboard.show = new ConstantProperty(false);
 
-      await pollToPromise(function () {
-        scene.renderForSpecs();
+      await pollToPromise(async function () {
+        await renderWebGPUFrame(scene);
         visualizer.update(time);
         return !bb.show;
       });
 
       billboard.show = new ConstantProperty(true);
 
-      await pollToPromise(function () {
-        scene.renderForSpecs();
+      await pollToPromise(async function () {
+        await renderWebGPUFrame(scene);
         visualizer.update(time);
         return bb.show;
       });

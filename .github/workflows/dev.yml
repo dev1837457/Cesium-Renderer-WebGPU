@@ -41,6 +41,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/install-dependencies
+      - name: install Linux Chromium
+        run: |
+          npx playwright install --with-deps chromium
+          browser=$(node --input-type=module -e 'import { chromium } from "@playwright/test"; console.log(chromium.executablePath());')
+          "$browser" --version
+          echo "CHROME_BIN=$browser" >> "$GITHUB_ENV"
       - name: build
         run: npm run build
       - name: Chromium coverage
@@ -58,6 +64,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/install-dependencies
+      - name: install Linux Chromium
+        run: |
+          npx playwright install --with-deps chromium
+          browser=$(node --input-type=module -e 'import { chromium } from "@playwright/test"; console.log(chromium.executablePath());')
+          "$browser" --version
+          echo "CHROME_BIN=$browser" >> "$GITHUB_ENV"
       - name: build packaged release
         run: npm run build-release
       - name: release rendering specs

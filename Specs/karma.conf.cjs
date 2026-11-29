@@ -83,6 +83,7 @@ module.exports = function (config) {
           ...(process.env.CESIUM_SOFTWARE_GPU === "1"
             ? [
                 "--no-sandbox",
+                "--disable-dev-shm-usage",
                 "--use-gl=angle",
                 "--use-angle=swiftshader",
                 "--use-webgpu-adapter=swiftshader",
