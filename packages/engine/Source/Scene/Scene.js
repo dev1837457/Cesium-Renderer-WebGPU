@@ -2836,6 +2836,7 @@ function executeCommands(scene, passState) {
   const depthPlan = updateDepthPassPlan(scene, passState, picking, numFrustums);
   const {
     canCopyGlobePickDepthDirectly,
+    canDeferGlobePickDepthDirectly,
     canDeferPickDepth,
     canResolveTileDepthAtPick,
   } = depthPlan;
@@ -2919,16 +2920,21 @@ function executeCommands(scene, passState) {
       performPass(frustumCommands, Pass.GLOBE);
     }
 
-    // A 2D frustum containing only terrain can snapshot the hardware depth
-    // before it would normally be cleared. There is no later draw in this
-    // frustum that could need packed globe depth or change the pick result.
+    // A terrain-only projected frustum has no later draw that needs packed
+    // globe depth or changes the pick result.
     if (
-      canCopyGlobePickDepthDirectly &&
+      (canCopyGlobePickDepthDirectly || canDeferGlobePickDepthDirectly) &&
       !hasCommandsAfterPass(frustumCommands, Pass.GLOBE)
     ) {
       if (context.depthTexture && scene.useDepthPicking) {
         uniformState.globeDepthTexture = context.emptyGlobeDepthTexture;
-        copyPickDepth(scene, index, globeDepth, context, passState);
+        if (canDeferGlobePickDepthDirectly) {
+          scene._picking
+            .getPickDepth(scene, index)
+            .deferDepth(globeDepth.depthStencilTexture);
+        } else {
+          copyPickDepth(scene, index, globeDepth, context, passState);
+        }
       }
       continue;
     }
@@ -3264,15 +3270,18 @@ function updateDepthPassPlan(scene, passState, picking, numFrustums) {
     !scene._globeTranslucencyState.translucent &&
     scene._overlayCommandList.length === 0 &&
     BoundingRectangle.equals(scene._view.viewport, passState.viewport);
-  plan.canCopyGlobePickDepthDirectly =
-    canDeferGlobeDepth && scene.mode === SceneMode.SCENE2D;
-  plan.canDeferPickDepth =
+  const canKeepDepthAttachment =
     canDeferGlobeDepth &&
     numFrustums === 1 &&
     scene.msaaSamples === 1 &&
-    scene.mode === SceneMode.SCENE3D &&
     !environment.useWebVR &&
     !defined(environment.originalFramebuffer);
+  plan.canCopyGlobePickDepthDirectly =
+    canDeferGlobeDepth && scene.mode === SceneMode.SCENE2D;
+  plan.canDeferGlobePickDepthDirectly =
+    canKeepDepthAttachment && scene.mode === SceneMode.COLUMBUS_VIEW;
+  plan.canDeferPickDepth =
+    canKeepDepthAttachment && scene.mode === SceneMode.SCENE3D;
   plan.canResolveTileDepthAtPick =
     canDeferGlobeDepth &&
     clearGlobeDepth &&
@@ -4220,7 +4229,7 @@ function updateAndClearFramebuffers(scene, passState, clearColor) {
     passes.render &&
     !picking &&
     !defined(passState.framebuffer) &&
-    (scene.mode === SceneMode.SCENE3D || scene.mode === SceneMode.SCENE2D) &&
+    scene.mode !== SceneMode.MORPHING &&
     !useWebVR &&
     !(environmentState.isSunVisible && scene.sunBloom) &&
     BoundingRectangle.equals(view.viewport, passState.viewport);

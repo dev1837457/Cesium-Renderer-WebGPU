@@ -188,7 +188,12 @@ function getVertexDeformation(resources, declare, normal, needsTangent) {
     );
   }
   let hasMorphs = false;
-  for (const [index] of (primitive.morphTargets ?? []).entries()) {
+  const morphTargets = primitive.morphTargets ?? [];
+  const morphWeightsInUniform = morphTargets.length <= 4;
+  const weightSource = morphWeightsInUniform
+    ? "uniforms.morphWeights"
+    : "morphWeights";
+  for (const [index] of morphTargets.entries()) {
     const position = declare(
       `a_targetPosition_${index}`,
       `targetPosition${index}`,
@@ -202,17 +207,17 @@ function getVertexDeformation(resources, declare, normal, needsTangent) {
       : undefined;
     if (position !== undefined) {
       code.push(
-        `positionMC += input.${position.field} * morphWeights[${index}];`,
+        `positionMC += input.${position.field} * ${weightSource}[${index}];`,
       );
     }
     if (normalDelta !== undefined) {
       code.push(
-        `normalMC += input.${normalDelta.field} * morphWeights[${index}];`,
+        `normalMC += input.${normalDelta.field} * ${weightSource}[${index}];`,
       );
     }
     if (tangentDelta !== undefined) {
       code.push(
-        `tangentMC += input.${tangentDelta.field} * morphWeights[${index}];`,
+        `tangentMC += input.${tangentDelta.field} * ${weightSource}[${index}];`,
       );
     }
     hasMorphs ||=
@@ -220,7 +225,7 @@ function getVertexDeformation(resources, declare, normal, needsTangent) {
       normalDelta !== undefined ||
       tangentDelta !== undefined;
   }
-  if (hasMorphs) {
+  if (hasMorphs && !morphWeightsInUniform) {
     bindings.push(declareStorage(16, "morphWeights", "array<f32>"));
   }
 
@@ -260,7 +265,13 @@ function getVertexDeformation(resources, declare, normal, needsTangent) {
   if (needsTangent) {
     code.push("let bitangentMC = cross(normalMC, tangentMC) * tangentSignMC;");
   }
-  return { code: code.join("\n  "), bindings, hasMorphs, hasSkin };
+  return {
+    code: code.join("\n  "),
+    bindings,
+    hasMorphs,
+    morphWeightsInUniform,
+    hasSkin,
+  };
 }
 
 const materialTextures = [
@@ -812,6 +823,10 @@ function shaderForModel(resources, limits) {
   const hasVerticalExaggeration =
     resources.uniformMap.u_verticalExaggerationAndRelativeHeight !== undefined;
   const uniformOffsets = {
+    morphWeights:
+      deformation.hasMorphs && deformation.morphWeightsInUniform
+        ? addUniforms("morphWeights: vec4f,", 4)
+        : undefined,
     uv:
       activeTextures.length === 0
         ? undefined
@@ -1494,11 +1509,18 @@ function createBindings(options, frameState) {
     }
     if (hasMorphs) {
       const weights = uniforms.u_morphWeights();
-      if (morphWeightValues?.length !== weights.length) {
-        morphWeightValues = new Float32Array(weights.length);
+      const offset = uniformOffsets.morphWeights;
+      if (offset !== undefined) {
+        for (let i = 0; i < 4; i++) {
+          values[offset + i] = weights[i] ?? 0.0;
+        }
+      } else {
+        if (morphWeightValues?.length !== weights.length) {
+          morphWeightValues = new Float32Array(weights.length);
+        }
+        morphWeightValues.set(weights);
+        bindStorageBuffer(context, entries, 16, morphWeightValues);
       }
-      morphWeightValues.set(weights);
-      bindStorageBuffer(context, entries, 16, morphWeightValues);
     }
     if (hasSkin) {
       const matrices = uniforms.u_jointMatrices();

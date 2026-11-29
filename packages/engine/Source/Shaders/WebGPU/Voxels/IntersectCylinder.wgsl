@@ -41,7 +41,8 @@ fn intersectShape(local: Ray, eye: Ray, intersections: ptr<function, Intersectio
   } else if (CYLINDER_RADIUS_MIN >= 0) {
     setShapeIntersection(intersections, CYLINDER_RADIUS_MIN, intersectCylinder(local, radii.x, false));
   }
-  setAngularIntersections(local, shape.cylinderRenderAngleMinMax, CYLINDER_ANGLE_INDEX, CYLINDER_ANGLE_KIND, intersections);
+  let angles = shape.cylinderRenderAngleMinMax;
+  setAngularIntersections(local, longitudeNormal(angles.x), longitudeNormal(angles.y), CYLINDER_ANGLE_INDEX, CYLINDER_ANGLE_KIND, intersections);
 }
 
 fn convertLocalToShapeSpaceDerivative(position: vec3f) -> mat3x3f {

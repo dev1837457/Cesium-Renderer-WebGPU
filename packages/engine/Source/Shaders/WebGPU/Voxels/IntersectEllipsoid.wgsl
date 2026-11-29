@@ -69,12 +69,6 @@ fn getConeNormal(position: vec3f, convex: bool) -> vec3f {
   return normalize(vec3f(radial, radius * select(1.0, -1.0, position.z < 0.0)) * select(1.0, -1.0, convex));
 }
 
-fn getLatitudeConeShift(sine: f32) -> f32 {
-  let eccentricity = shape.eccentricitySquared;
-  let curvature = shape.ellipsoidRadii.x * inverseSqrt(1.0 - eccentricity * sine * sine);
-  return curvature * eccentricity * sine;
-}
-
 struct ConeIntersections {
   first: vec4f,
   second: vec4f,
@@ -82,8 +76,8 @@ struct ConeIntersections {
   secondInShadow: bool,
 }
 
-fn getConeIntersections(ray: Ray, sine: f32, convex: bool) -> ConeIntersections {
-  let shifted = Ray(ray.position + vec3f(0.0, 0.0, getLatitudeConeShift(sine)), ray.direction);
+fn getConeIntersections(ray: Ray, sine: f32, shift: f32, convex: bool) -> ConeIntersections {
+  let shifted = Ray(ray.position + vec3f(0.0, 0.0, shift), ray.direction);
   let intersections = intersectDoubleEndedCone(shifted, sine * sine);
   let first = shifted.position + intersections.x * shifted.direction;
   let second = shifted.position + intersections.y * shifted.direction;
@@ -95,8 +89,8 @@ fn getConeIntersections(ray: Ray, sine: f32, convex: bool) -> ConeIntersections 
   );
 }
 
-fn intersectRegularCone(ray: Ray, sine: f32) -> RayShapeIntersection {
-  let intersection = getConeIntersections(ray, sine, false);
+fn intersectRegularCone(ray: Ray, sine: f32, shift: f32) -> RayShapeIntersection {
+  let intersection = getConeIntersections(ray, sine, shift, false);
   let far = vec4f(normalize(ray.direction), VOXEL_INFINITY);
   if (intersection.firstInShadow && intersection.secondInShadow) {
     return missingIntersection();
@@ -112,8 +106,8 @@ fn intersectRegularCone(ray: Ray, sine: f32) -> RayShapeIntersection {
   return RayShapeIntersection(entry, exit);
 }
 
-fn intersectFlippedCone(ray: Ray, sine: f32) -> array<RayShapeIntersection, 2> {
-  let intersection = getConeIntersections(ray, sine, true);
+fn intersectFlippedCone(ray: Ray, sine: f32, shift: f32) -> array<RayShapeIntersection, 2> {
+  let intersection = getConeIntersections(ray, sine, shift, true);
   let far = vec4f(normalize(ray.direction), VOXEL_INFINITY);
   var first = RayShapeIntersection(-far, far);
   var second = missingIntersection();
@@ -129,37 +123,64 @@ fn intersectFlippedCone(ray: Ray, sine: f32) -> array<RayShapeIntersection, 2> {
 }
 
 fn addLatitudeBounds(
-  ray: Ray, sine: f32, planeNormal: f32, kind: i32, index: i32,
+  ray: Ray, sine: f32, shift: f32, planeNormal: f32, kind: i32, index: i32,
   intersections: ptr<function, Intersections>,
 ) {
   if (kind == 1) {
-    setShapeIntersection(intersections, index, transformNormalsToEC(intersectRegularCone(ray, sine)));
+    setShapeIntersection(intersections, index, transformNormalsToEC(intersectRegularCone(ray, sine, shift)));
   } else if (kind == 2) {
     setShapeIntersection(intersections, index, transformNormalsToEC(intersectZPlane(ray, planeNormal)));
   } else if (kind == 3) {
-    let cones = intersectFlippedCone(ray, sine);
+    let cones = intersectFlippedCone(ray, sine, shift);
     setShapeIntersection(intersections, index, transformNormalsToEC(cones[0]));
     setShapeIntersection(intersections, index + 1, transformNormalsToEC(cones[1]));
   }
 }
 
+fn coversForwardShell(cutout: RayShapeIntersection, outer: RayShapeIntersection) -> bool {
+  // Leave coincident boundary hits to the normal intersection sort.
+  return cutout.entry.w != NO_HIT && cutout.exit.w != NO_HIT &&
+    cutout.entry.w < max(outer.entry.w, 0.0) && cutout.exit.w > outer.exit.w;
+}
+
 fn intersectShape(ray: Ray, eye: Ray, intersections: ptr<function, Intersections>) {
   let outer = intersectHeight(ray, shape.outerInverseRadii, true);
-  setShapeIntersection(intersections, 0, outer);
-  if (outer.entry.w == NO_HIT) {
+  if (outer.entry.w == NO_HIT || outer.exit.w < 0.0) {
     return;
   }
+  if (ELLIPSOID_LONGITUDE_KIND == 2) {
+    let west = intersectHalfSpace(ray, -shape.longitudeMinNormal);
+    if (coversForwardShell(west, outer)) {
+      return;
+    }
+    let east = intersectHalfSpace(ray, shape.longitudeMaxNormal);
+    if (coversForwardShell(east, outer)) {
+      return;
+    }
+    setShapeIntersection(intersections, ELLIPSOID_LONGITUDE_INDEX, transformNormalsToEC(west));
+    setShapeIntersection(intersections, ELLIPSOID_LONGITUDE_INDEX + 1, transformNormalsToEC(east));
+  } else {
+    setAngularIntersections(ray, shape.longitudeMinNormal, shape.longitudeMaxNormal, ELLIPSOID_LONGITUDE_INDEX, ELLIPSOID_LONGITUDE_KIND, intersections);
+  }
   let inner = intersectIntersections(outer, intersectHeight(ray, shape.innerInverseRadii, false));
-  if (inner.entry.w != NO_HIT) {
-    let outerExit = (*intersections).boundaries[1];
-    (*intersections).boundaries[1] = Boundary(inner.entry, false, true);
-    (*intersections).boundaries[2] = Boundary(inner.exit, false, false);
-    (*intersections).boundaries[3] = outerExit;
+  if (inner.entry.w != NO_HIT && inner.entry.w < 0.0 &&
+      inner.exit.w > 0.0 && inner.exit.w < outer.exit.w) {
+    // The ray starts in the hollow interior. Only the far side of the shell
+    // is visible, and its entry keeps the inward-facing inner normal.
+    setShapeIntersection(intersections, 0, RayShapeIntersection(inner.exit, outer.exit));
+  } else {
+    setShapeIntersection(intersections, 0, outer);
+    if (inner.entry.w != NO_HIT) {
+      let outerExit = (*intersections).boundaries[1];
+      (*intersections).boundaries[1] = Boundary(inner.entry, false, true);
+      (*intersections).boundaries[2] = Boundary(inner.exit, false, false);
+      (*intersections).boundaries[3] = outerExit;
+    }
   }
   let latitude = shape.ellipsoidRenderLatitudeSinMinMax;
-  addLatitudeBounds(ray, latitude.x, -1.0, ELLIPSOID_MIN_LATITUDE_KIND, ELLIPSOID_MIN_LATITUDE_INDEX, intersections);
-  addLatitudeBounds(ray, latitude.y, 1.0, ELLIPSOID_MAX_LATITUDE_KIND, ELLIPSOID_MAX_LATITUDE_INDEX, intersections);
-  setAngularIntersections(ray, shape.ellipsoidRenderLongitudeMinMax, ELLIPSOID_LONGITUDE_INDEX, ELLIPSOID_LONGITUDE_KIND, intersections);
+  let shift = shape.latitudeConeShifts;
+  addLatitudeBounds(ray, latitude.x, shift.x, -1.0, ELLIPSOID_MIN_LATITUDE_KIND, ELLIPSOID_MIN_LATITUDE_INDEX, intersections);
+  addLatitudeBounds(ray, latitude.y, shift.y, 1.0, ELLIPSOID_MAX_LATITUDE_KIND, ELLIPSOID_MAX_LATITUDE_INDEX, intersections);
 }
 
 fn nearestPointAndRadiusOnEllipse(position: vec2f, radii: vec2f) -> vec3f {
@@ -207,17 +228,16 @@ fn radialOffset(point: vec2f) -> f32 {
 }
 
 fn convertEcToDeltaShape(position: vec3f) -> vec3f {
-  let camera = shape.cameraPositionCartographic;
-  let curvature = shape.ellipsoidCurvatureAtLatitude;
-  let cosLatitude = cos(camera.y);
-  let sinLatitude = sin(camera.y);
+  let sinLatitude = shape.cameraLatitudeSinCos.x;
+  let cosLatitude = shape.cameraLatitudeSinCos.y;
+  let radii = shape.cameraProjectionRadii;
   var enu = shape.ellipsoidEcToEastNorthUp * position;
-  let xy = vec2f((1.0 / curvature.x + camera.z) * cosLatitude - enu.y * sinLatitude + enu.z * cosLatitude, enu.x);
+  let xy = vec2f(radii.x - enu.y * sinLatitude + enu.z * cosLatitude, enu.x);
   let longitude = atan2(xy.y, xy.x);
   let dx = radialOffset(xy);
   enu += vec3f(-enu.x, -dx * sinLatitude, dx * cosLatitude);
 
-  let zx = vec2f(1.0 / curvature.y + camera.z + enu.z, enu.y);
+  let zx = vec2f(radii.y + enu.z, enu.y);
   let latitude = atan2(zx.y, zx.x);
   let height = enu.z + radialOffset(zx);
   return vec3f(longitude, latitude, height);

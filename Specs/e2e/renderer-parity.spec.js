@@ -41,6 +41,7 @@ for (const workload of [
   "shadowed-tiles",
   "postprocess-msaa",
   "voxels",
+  "voxels-orthographic",
 ]) {
   test(`WebGPU matches upstream WebGL for ${workload}`, async ({
     cesiumPage,

@@ -4,7 +4,6 @@ import {
   IndexDatatype,
   Matrix4,
   PrimitiveType,
-  clone,
   defined,
 } from "@cesium/core";
 import Buffer from "../../Renderer/Buffer.js";
@@ -218,17 +217,15 @@ function buildDrawCommandForModel(
     );
   }
 
-  // Initialize render state with default values
-  let renderState = clone(
-    RenderState.fromCache(primitiveRenderResources.renderStateOptions),
-    true,
-  );
-
-  renderState.cull.face = ModelUtility.getCullFace(
+  const options = primitiveRenderResources.renderStateOptions;
+  const face = ModelUtility.getCullFace(
     modelMatrix,
     primitiveRenderResources.primitiveType,
   );
-  renderState = RenderState.fromCache(renderState);
+  const renderState = RenderState.fromCache({
+    ...options,
+    cull: { ...options.cull, face },
+  });
 
   const hasClassification = defined(model.classificationType);
   const castShadows = hasClassification

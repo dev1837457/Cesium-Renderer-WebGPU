@@ -81,15 +81,17 @@ function VoxelEllipsoidShape() {
     cameraPositionCartographic: new Cartesian3(),
     ellipsoidEcToEastNorthUp: new Matrix3(),
     ellipsoidRadii: new Cartesian3(),
-    eccentricitySquared: 0.0,
     evoluteScale: new Cartesian2(),
-    ellipsoidCurvatureAtLatitude: new Cartesian2(),
+    cameraLatitudeSinCos: new Cartesian2(),
+    cameraProjectionRadii: new Cartesian2(),
     ellipsoidInverseRadiiSquared: new Cartesian3(),
-    ellipsoidRenderLongitudeMinMax: new Cartesian2(),
+    longitudeMinNormal: new Cartesian2(),
+    longitudeMaxNormal: new Cartesian2(),
     ellipsoidShapeUvLongitudeRangeOrigin: 0.0,
     ellipsoidShapeUvLongitudeMinMaxMid: new Cartesian3(),
     ellipsoidLocalToShapeUvScale: new Cartesian3(),
     ellipsoidRenderLatitudeSinMinMax: new Cartesian2(),
+    latitudeConeShifts: new Cartesian2(),
     innerInverseRadii: new Cartesian3(),
     outerInverseRadii: new Cartesian3(),
   };
@@ -489,7 +491,7 @@ VoxelEllipsoidShape.prototype.update = function (
   );
   const { x: radiiX, z: radiiZ } = shaderUniforms.ellipsoidRadii;
   const axisRatio = radiiZ / radiiX;
-  shaderUniforms.eccentricitySquared = 1.0 - axisRatio * axisRatio;
+  const eccentricitySquared = Math.fround(1.0 - axisRatio * axisRatio);
   shaderUniforms.evoluteScale = Cartesian2.fromElements(
     (radiiX * radiiX - radiiZ * radiiZ) / radiiX,
     (radiiZ * radiiZ - radiiX * radiiX) / radiiZ,
@@ -548,11 +550,8 @@ VoxelEllipsoidShape.prototype.update = function (
       intersectionCount += 2;
     }
 
-    shaderUniforms.ellipsoidRenderLongitudeMinMax = Cartesian2.fromElements(
-      renderMinBounds.x,
-      renderMaxBounds.x,
-      shaderUniforms.ellipsoidRenderLongitudeMinMax,
-    );
+    longitudeNormal(renderMinBounds.x, shaderUniforms.longitudeMinNormal);
+    longitudeNormal(renderMaxBounds.x, shaderUniforms.longitudeMaxNormal);
   }
 
   // Defaults are for the case where shapeLongitudeRange is zero, to avoid division by zero.
@@ -626,10 +625,17 @@ VoxelEllipsoidShape.prototype.update = function (
       }
     }
 
-    shaderUniforms.ellipsoidRenderLatitudeSinMinMax = Cartesian2.fromElements(
-      Math.sin(renderMinBounds.y),
-      Math.sin(renderMaxBounds.y),
+    const minSine = Math.fround(Math.sin(renderMinBounds.y));
+    const maxSine = Math.fround(Math.sin(renderMaxBounds.y));
+    Cartesian2.fromElements(
+      minSine,
+      maxSine,
       shaderUniforms.ellipsoidRenderLatitudeSinMinMax,
+    );
+    Cartesian2.fromElements(
+      latitudeConeShift(radiiX, eccentricitySquared, minSine),
+      latitudeConeShift(radiiX, eccentricitySquared, maxSine),
+      shaderUniforms.latitudeConeShifts,
     );
   }
 
@@ -677,7 +683,21 @@ function inverseRadiiAtHeight(radii, height, result) {
   );
 }
 
+function longitudeNormal(longitude, result) {
+  const angle = Math.fround(longitude);
+  return Cartesian2.fromElements(-Math.sin(angle), Math.cos(angle), result);
+}
+
+function latitudeConeShift(radius, eccentricitySquared, sine) {
+  const eccentricitySin = Math.fround(eccentricitySquared * sine);
+  const term = Math.fround(eccentricitySin * sine);
+  const inverseRoot = Math.fround(1.0 / Math.sqrt(Math.fround(1.0 - term)));
+  const curvature = Math.fround(Math.fround(radius) * inverseRoot);
+  return Math.fround(Math.fround(curvature * eccentricitySquared) * sine);
+}
+
 const scratchCameraPositionCartographic = new Cartographic();
+const cameraCurvatureScratch = new Cartesian2();
 const surfacePositionScratch = new Cartesian3();
 const enuTransformScratch = new Matrix4();
 const enuRotationScratch = new Matrix3();
@@ -711,9 +731,21 @@ VoxelEllipsoidShape.prototype.updateViewTransforms = function (frameState) {
     surfacePositionScratch,
   );
 
-  shaderUniforms.ellipsoidCurvatureAtLatitude = ellipsoid.getLocalCurvature(
+  const curvature = ellipsoid.getLocalCurvature(
     surfacePosition,
-    shaderUniforms.ellipsoidCurvatureAtLatitude,
+    cameraCurvatureScratch,
+  );
+  const latitude = Math.fround(cameraPositionCartographic.latitude);
+  const height = Math.fround(cameraPositionCartographic.height);
+  const sine = Math.fround(Math.sin(latitude));
+  const cosine = Math.fround(Math.cos(latitude));
+  const eastRadius = Math.fround(1.0 / Math.fround(curvature.x));
+  const northRadius = Math.fround(1.0 / Math.fround(curvature.y));
+  Cartesian2.fromElements(sine, cosine, shaderUniforms.cameraLatitudeSinCos);
+  Cartesian2.fromElements(
+    Math.fround(eastRadius + height) * cosine,
+    Math.fround(northRadius + height),
+    shaderUniforms.cameraProjectionRadii,
   );
 
   const enuToWorld = FixedFrameTransforms.eastNorthUpToFixedFrame(

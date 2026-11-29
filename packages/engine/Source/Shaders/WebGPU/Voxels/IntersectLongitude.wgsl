@@ -1,21 +1,25 @@
 fn transformNormalToEC(intersection: vec4f) -> vec4f {
-  return vec4f(normalize((uniforms.normal * vec4f(intersection.xyz, 0.0)).xyz), intersection.w);
+  // The raymarcher normalizes the selected surface normal.
+  return vec4f((uniforms.normal * vec4f(intersection.xyz, 0.0)).xyz, intersection.w);
 }
 
 fn transformNormalsToEC(interval: RayShapeIntersection) -> RayShapeIntersection {
   return RayShapeIntersection(transformNormalToEC(interval.entry), transformNormalToEC(interval.exit));
 }
 
-fn intersectLongitude(ray: Ray, angle: f32, positiveNormal: bool) -> vec4f {
-  let normal = vec2f(-sin(angle), cos(angle)) * select(-1.0, 1.0, positiveNormal);
+fn longitudeNormal(angle: f32) -> vec2f {
+  return vec2f(-sin(angle), cos(angle));
+}
+
+fn intersectLongitude(ray: Ray, normal: vec2f) -> vec4f {
   let speed = dot(ray.direction.xy, normal);
   let distance = -dot(ray.position.xy, normal);
   let time = select(distance / speed, NO_HIT, speed == 0.0);
   return vec4f(normal, 0.0, time);
 }
 
-fn intersectHalfSpace(ray: Ray, angle: f32, positiveNormal: bool) -> RayShapeIntersection {
-  let boundary = intersectLongitude(ray, angle, positiveNormal);
+fn intersectHalfSpace(ray: Ray, normal: vec2f) -> RayShapeIntersection {
+  let boundary = intersectLongitude(ray, normal);
   let far = vec4f(normalize(ray.direction), VOXEL_INFINITY);
   let front = (boundary.w > 0.0) == (dot(ray.position.xy, boundary.xy) > 0.0);
   if (front) {
@@ -24,15 +28,15 @@ fn intersectHalfSpace(ray: Ray, angle: f32, positiveNormal: bool) -> RayShapeInt
   return RayShapeIntersection(boundary, far);
 }
 
-fn intersectFlippedWedge(ray: Ray, angles: vec2f) -> array<RayShapeIntersection, 2> {
+fn intersectFlippedWedge(ray: Ray, firstNormal: vec2f, lastNormal: vec2f) -> array<RayShapeIntersection, 2> {
   return array<RayShapeIntersection, 2>(
-    transformNormalsToEC(intersectHalfSpace(ray, angles.x, false)),
-    transformNormalsToEC(intersectHalfSpace(ray, angles.y, true)),
+    transformNormalsToEC(intersectHalfSpace(ray, -firstNormal)),
+    transformNormalsToEC(intersectHalfSpace(ray, lastNormal)),
   );
 }
 
-fn intersectHalfPlane(ray: Ray, angle: f32) -> array<RayShapeIntersection, 2> {
-  let boundary = intersectLongitude(ray, angle, true);
+fn intersectHalfPlane(ray: Ray, normal: vec2f) -> array<RayShapeIntersection, 2> {
+  let boundary = intersectLongitude(ray, normal);
   let inside = dot(ray.position.xy + boundary.w * ray.direction.xy, vec2f(boundary.y, -boundary.x)) > 0.0;
   let far = transformNormalToEC(vec4f(normalize(ray.direction), VOXEL_INFINITY));
   if (!inside) {
@@ -45,9 +49,9 @@ fn intersectHalfPlane(ray: Ray, angle: f32) -> array<RayShapeIntersection, 2> {
   );
 }
 
-fn intersectRegularWedge(ray: Ray, angles: vec2f) -> RayShapeIntersection {
-  let west = intersectLongitude(ray, angles.x, false);
-  let east = intersectLongitude(ray, angles.y, true);
+fn intersectRegularWedge(ray: Ray, firstNormal: vec2f, lastNormal: vec2f) -> RayShapeIntersection {
+  let west = intersectLongitude(ray, -firstNormal);
+  let east = intersectLongitude(ray, lastNormal);
   let first = select(west, east, west.w > east.w);
   let last = select(east, west, west.w > east.w);
   let exits = (first.w >= 0.0) == (dot(ray.position.xy, first.xy) < 0.0);
@@ -66,17 +70,17 @@ fn intersectRegularWedge(ray: Ray, angles: vec2f) -> RayShapeIntersection {
 }
 
 fn setAngularIntersections(
-  ray: Ray, angles: vec2f, index: i32, angleKind: i32,
+  ray: Ray, firstNormal: vec2f, lastNormal: vec2f, index: i32, angleKind: i32,
   intersections: ptr<function, Intersections>,
 ) {
   if (angleKind == 1) {
-    setShapeIntersection(intersections, index, intersectRegularWedge(ray, angles));
+    setShapeIntersection(intersections, index, intersectRegularWedge(ray, firstNormal, lastNormal));
   } else if (angleKind == 2) {
-    let intervals = intersectFlippedWedge(ray, angles);
+    let intervals = intersectFlippedWedge(ray, firstNormal, lastNormal);
     setShapeIntersection(intersections, index, intervals[0]);
     setShapeIntersection(intersections, index + 1, intervals[1]);
   } else if (angleKind == 3) {
-    let intervals = intersectHalfPlane(ray, angles.x);
+    let intervals = intersectHalfPlane(ray, firstNormal);
     setShapeIntersection(intersections, index, intervals[0]);
     setShapeIntersection(intersections, index + 1, intervals[1]);
   }

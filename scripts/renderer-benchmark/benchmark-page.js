@@ -423,6 +423,7 @@ export async function run({
       method: timer?.method ?? "unavailable",
       requestedSamples: gpuSamples,
       readbackBatchSize: timer?.batchSize,
+      elapsedSamplesMs: profile ? elapsed.slice() : undefined,
       elapsedMs: summarize(elapsed),
       passSumMs: summarize(passSum),
       passCount: summarize(passes),

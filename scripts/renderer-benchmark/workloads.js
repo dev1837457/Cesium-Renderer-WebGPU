@@ -219,8 +219,10 @@ async function voxels(C, scene, orthographic) {
   );
   if (orthographic) {
     camera.switchToOrthographicFrustum();
+    // Frame the shell at its rendered distance. The camera is close to
+    // Earth's center, so its position is much closer than the voxel surface.
     camera.frustum.width =
-      2.0 * C.Cartesian3.magnitude(camera.position) * Math.tan(Math.PI / 6);
+      2.0 * C.Ellipsoid.WGS84.maximumRadius * Math.tan(Math.PI / 6);
   }
   return {
     ready: () => primitive.ready && scene.frameState.commandList.length > 0,
