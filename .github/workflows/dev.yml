@@ -85,7 +85,7 @@ jobs:
       matrix:
         include:
           - browser: chromium
-            os: ubuntu-latest
+            os: ubuntu-22.04
             software_gpu: "1"
           - browser: webkit
             os: macos-26
@@ -103,6 +103,11 @@ jobs:
       - uses: ./.github/actions/install-dependencies
       - name: install the browser
         run: npx playwright install --with-deps ${{ matrix.browser }}
+      - name: install Linux display and Vulkan dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libvulkan1 mesa-vulkan-drivers
       - name: build WebGPU release and gallery
         run: |
           npm run build-release
@@ -117,7 +122,12 @@ jobs:
       - name: release rendering and visual comparisons
         run: |
           export CESIUM_WEBGL_BUILD="$RUNNER_TEMP/cesium-webgl/Build/Cesium"
-          npm run test-e2e-release-all -- --project=${{ matrix.browser }} webgpu.spec.js renderer-parity.spec.js voxel-cameras.spec.js sandcastle-release.spec.js sandcastle-interactions.spec.js
+          specs=(webgpu.spec.js renderer-parity.spec.js voxel-cameras.spec.js sandcastle-release.spec.js sandcastle-interactions.spec.js)
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s '-screen 0 1280x800x24' npm run test-e2e-release-all -- --project=chromium --headed "${specs[@]}"
+          else
+            npm run test-e2e-release-all -- --project=webkit "${specs[@]}"
+          fi
       - name: upload screenshots on failure
         if: failure()
         uses: actions/upload-artifact@v4

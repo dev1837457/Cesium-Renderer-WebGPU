@@ -123,6 +123,7 @@ for (const workload of [
 }
 
 async function renderFixture(page, workload, webgpu) {
+  await page.bringToFront();
   const moduleUrl = "/scripts/renderer-benchmark/workloads.js";
   const result = await page.evaluate(
     async ({ moduleUrl, workload, webgpu }) => {

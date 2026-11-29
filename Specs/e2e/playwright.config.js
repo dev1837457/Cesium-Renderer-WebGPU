@@ -24,6 +24,20 @@ if (!process.env.CI) {
 
 const defaultViewport = { width: 960, height: 540 };
 
+// Chromium's headless Linux compositor can produce blank WebGPU screenshots.
+// CI runs the visual suite with an X display and Vulkan-backed ANGLE.
+const softwareChromiumArgs =
+  process.platform === "linux"
+    ? [
+        "--use-angle=vulkan",
+        "--use-vulkan=swiftshader",
+        "--use-webgpu-adapter=swiftshader",
+        "--enable-features=Vulkan",
+        "--disable-vulkan-surface",
+        "--enable-unsafe-swiftshader",
+      ]
+    : chromiumSoftwareGpuFlags;
+
 /**
  * @see https://playwright.dev/docs/test-configuration
  */
@@ -64,7 +78,7 @@ export default defineConfig({
           args: [
             "--enable-unsafe-webgpu",
             ...(process.env.CESIUM_SOFTWARE_GPU === "1"
-              ? chromiumSoftwareGpuFlags
+              ? softwareChromiumArgs
               : []),
           ],
         },

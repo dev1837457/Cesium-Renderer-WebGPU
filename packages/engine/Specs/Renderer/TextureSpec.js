@@ -1,4 +1,10 @@
-import { Cartesian2, Color, PixelDatatype, PixelFormat } from "@cesium/core";
+import {
+  Cartesian2,
+  Color,
+  DeveloperError,
+  PixelDatatype,
+  PixelFormat,
+} from "@cesium/core";
 import {
   loadKTX2,
   Resource,
@@ -258,7 +264,7 @@ describe(
           [context.astc, PixelFormat.RGBA_ASTC],
         ].find(([supported]) => supported)?.[1];
         if (pixelFormat === undefined) {
-          return undefined;
+          pending("Requires a WebGPU device with texture compression.");
         }
 
         const width = 4;
@@ -1143,11 +1149,12 @@ describe(
 
       it("throws when copying to a texture from the framebuffer with a compressed pixel format", function () {
         texture = createCompressedTexture();
-        if (texture !== undefined) {
-          expect(function () {
-            texture.copyFromFramebuffer();
-          }).toThrowDeveloperError();
-        }
+        expect(function () {
+          texture.copyFromFramebuffer(0, 0, 0, 0, 1, 1);
+        }).toThrowError(
+          DeveloperError,
+          "Framebuffer copy formats are incompatible.",
+        );
       });
 
       [
@@ -1343,14 +1350,12 @@ describe(
 
       it("throws when copyFrom is given a source with a compressed pixel format", function () {
         texture = createCompressedTexture();
-        if (texture !== undefined) {
-          const image = new Image();
-          expect(function () {
-            texture.copyFrom({
-              source: image,
-            });
-          }).toThrowDeveloperError();
-        }
+        expect(function () {
+          texture.copyFrom({ source: new ImageData(4, 4) });
+        }).toThrowError(
+          DeveloperError,
+          "Compressed texture uploads must cover a complete mip level.",
+        );
       });
 
       it("throws when generating mipmaps with a DEPTH_COMPONENT or DEPTH_STENCIL pixel format", function () {
@@ -1371,11 +1376,12 @@ describe(
 
       it("throws when generating mipmaps with a compressed pixel format", function () {
         texture = createCompressedTexture();
-        if (texture !== undefined) {
-          expect(function () {
-            texture.generateMipmap();
-          }).toThrowDeveloperError();
-        }
+        expect(function () {
+          texture.generateMipmap();
+        }).toThrowError(
+          DeveloperError,
+          "Compressed textures require supplied mip levels.",
+        );
       });
 
       it("generates mipmaps for non-power-of-two dimensions", async function () {
