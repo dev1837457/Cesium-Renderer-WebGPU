@@ -294,7 +294,11 @@ describe(
               const result =
                 pick === "pickPosition"
                   ? scene.pickPosition(Cartesian2.ZERO)
-                  : scene._picking[pick](scene, Cartesian2.ZERO, {});
+                  : scene._picking[pick](
+                      scene,
+                      Cartesian2.ZERO,
+                      pick === "pickMetadata" ? {} : undefined,
+                    );
               await expectAsync(result).toBeRejectedWithError(
                 "Cannot resolve the pick framebuffer.",
               );

@@ -249,9 +249,36 @@ describe(
       let blueOverRedImage;
       let blueOverRedFlippedImage;
 
-      let greenBasisKTX2Image;
-
       let texture;
+
+      function createCompressedTexture() {
+        const pixelFormat = [
+          [context.s3tc, PixelFormat.RGBA_DXT1],
+          [context.etc, PixelFormat.RGB8_ETC2],
+          [context.astc, PixelFormat.RGBA_ASTC],
+        ].find(([supported]) => supported)?.[1];
+        if (pixelFormat === undefined) {
+          return undefined;
+        }
+
+        const width = 4;
+        const height = 4;
+        return new Texture({
+          context,
+          width,
+          height,
+          pixelFormat,
+          source: {
+            arrayBufferView: new Uint8Array(
+              PixelFormat.compressedTextureSizeInBytes(
+                pixelFormat,
+                width,
+                height,
+              ),
+            ),
+          },
+        });
+      }
 
       async function expectSample(
         expected,
@@ -334,16 +361,6 @@ describe(
             blueOverRedFlippedImage = image;
           }),
         );
-
-        if (context.supportsBasis) {
-          promises.push(
-            loadKTX2("./Data/Images/Green4x4_ETC1S.ktx2").then(
-              function (image) {
-                greenBasisKTX2Image = image;
-              },
-            ),
-          );
-        }
 
         return Promise.all(promises);
       });
@@ -1125,17 +1142,8 @@ describe(
       });
 
       it("throws when copying to a texture from the framebuffer with a compressed pixel format", function () {
-        if (context.supportsBasis) {
-          texture = new Texture({
-            context: context,
-            width: greenBasisKTX2Image.width,
-            height: greenBasisKTX2Image.height,
-            pixelFormat: greenBasisKTX2Image.internalFormat,
-            source: {
-              arrayBufferView: greenBasisKTX2Image.bufferView,
-            },
-          });
-
+        texture = createCompressedTexture();
+        if (texture !== undefined) {
           expect(function () {
             texture.copyFromFramebuffer();
           }).toThrowDeveloperError();
@@ -1334,17 +1342,8 @@ describe(
       });
 
       it("throws when copyFrom is given a source with a compressed pixel format", function () {
-        if (context.supportsBasis) {
-          texture = new Texture({
-            context: context,
-            width: greenBasisKTX2Image.width,
-            height: greenBasisKTX2Image.height,
-            pixelFormat: greenBasisKTX2Image.internalFormat,
-            source: {
-              arrayBufferView: greenBasisKTX2Image.bufferView,
-            },
-          });
-
+        texture = createCompressedTexture();
+        if (texture !== undefined) {
           const image = new Image();
           expect(function () {
             texture.copyFrom({
@@ -1371,17 +1370,8 @@ describe(
       });
 
       it("throws when generating mipmaps with a compressed pixel format", function () {
-        if (context.supportsBasis) {
-          texture = new Texture({
-            context: context,
-            width: greenBasisKTX2Image.width,
-            height: greenBasisKTX2Image.height,
-            pixelFormat: greenBasisKTX2Image.internalFormat,
-            source: {
-              arrayBufferView: greenBasisKTX2Image.bufferView,
-            },
-          });
-
+        texture = createCompressedTexture();
+        if (texture !== undefined) {
           expect(function () {
             texture.generateMipmap();
           }).toThrowDeveloperError();

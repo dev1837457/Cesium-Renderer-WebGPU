@@ -671,76 +671,49 @@ describe(
       }).toThrowDeveloperError();
     });
 
+    function runRenderErrorFrame(showRenderLoopErrors) {
+      viewer = createViewer(container, {
+        useDefaultRenderLoop: false,
+        showRenderLoopErrors,
+      });
+      // Give the scene a drawable canvas even without the Viewer stylesheet.
+      viewer.canvas.style.width = "16px";
+      viewer.canvas.style.height = "16px";
+      const update = spyOn(viewer.scene.primitives, "update").and.throwError(
+        "Test render failure.",
+      );
+      const requestFrame = spyOn(window, "requestAnimationFrame");
+
+      viewer.useDefaultRenderLoop = true;
+      expect(viewer.useDefaultRenderLoop).toBeTrue();
+      const [render] = requestFrame.calls.mostRecent().args;
+      render(0);
+      expect(update).toHaveBeenCalled();
+    }
+
     it("stops the render loop when render throws", function () {
-      viewer = createViewer(container);
-      expect(viewer.useDefaultRenderLoop).toEqual(true);
-
-      const error = "foo";
-      viewer.scene.primitives.update = function () {
-        throw error;
-      };
-
-      return pollToPromise(function () {
-        return !viewer.useDefaultRenderLoop;
-      }, "render loop to be disabled.");
+      runRenderErrorFrame(true);
+      expect(viewer.useDefaultRenderLoop).toBeFalse();
     });
 
     it("shows the error panel when render throws", function () {
-      viewer = createViewer(container);
+      runRenderErrorFrame(true);
 
-      const error = "foo";
-      viewer.scene.primitives.update = function () {
-        throw error;
-      };
+      const panel = viewer._element.querySelector(".cesium-widget-errorPanel");
+      expect(panel).not.toBeNull();
+      expect(panel?.textContent).toContain("Test render failure.");
 
-      return pollToPromise(function () {
-        return !viewer.useDefaultRenderLoop;
-      }).catch(function () {
-        expect(
-          viewer._element.querySelector(".cesium-widget-errorPanel"),
-        ).not.toBeNull();
-
-        const messages = viewer._element.querySelectorAll(
-          ".cesium-widget-errorPanel-message",
-        );
-
-        let found = false;
-        for (let i = 0; i < messages.length; ++i) {
-          if (messages[i].textContent.indexOf(error) !== -1) {
-            found = true;
-          }
-        }
-
-        expect(found).toBe(true);
-
-        // click the OK button to dismiss the panel
-        DomEventSimulator.fireClick(
-          viewer._element.querySelector(".cesium-button"),
-        );
-
-        expect(
-          viewer._element.querySelector(".cesium-widget-errorPanel"),
-        ).toBeNull();
-      });
+      DomEventSimulator.fireClick(panel.querySelector("button"));
+      expect(
+        viewer._element.querySelector(".cesium-widget-errorPanel"),
+      ).toBeNull();
     });
 
     it("does not show the error panel if disabled", function () {
-      viewer = createViewer(container, {
-        showRenderLoopErrors: false,
-      });
-
-      const error = "foo";
-      viewer.scene.primitives.update = function () {
-        throw error;
-      };
-
-      return pollToPromise(function () {
-        return !viewer.useDefaultRenderLoop;
-      }).catch(function () {
-        expect(
-          viewer._element.querySelector(".cesium-widget-errorPanel"),
-        ).toBeNull();
-      });
+      runRenderErrorFrame(false);
+      expect(
+        viewer._element.querySelector(".cesium-widget-errorPanel"),
+      ).toBeNull();
     });
 
     it("can enable requestRender mode", function () {
