@@ -1922,8 +1922,9 @@ describe(
       });
 
       it("applies style to model without feature table", async function () {
+        // Compare every style against the same textured model.
         const model = await loadAndZoomToModelAsync(
-          { gltf: boxTexturedGlbUrl },
+          { gltf: boxTexturedGlbUrl, incrementallyLoadTextures: false },
           scene,
         );
 
