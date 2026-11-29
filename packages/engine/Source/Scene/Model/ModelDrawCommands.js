@@ -215,7 +215,7 @@ function buildDrawCommandForModel(
     shaderProgram: shaderProgram,
     cull: model.cull,
     pass: pass,
-    count: pointCloudQuads ? 6 : primitiveRenderResources.count,
+    count: pointCloudQuads ? 4 : primitiveRenderResources.count,
     owner: model,
     pickId: pickId,
     snapId: snapId,
@@ -224,7 +224,7 @@ function buildDrawCommandForModel(
       ? primitiveRenderResources.count
       : primitiveRenderResources.instanceCount,
     primitiveType: pointCloudQuads
-      ? PrimitiveType.TRIANGLES
+      ? PrimitiveType.TRIANGLE_STRIP
       : primitiveRenderResources.primitiveType,
     debugShowBoundingVolume: model.debugShowBoundingVolume,
     castShadows: castShadows,

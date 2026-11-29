@@ -974,9 +974,9 @@ function shaderForModel(resources, limits) {
         "POINT_CLOUD_POSITION",
         pointCloudQuads
           ? `
-          let corners = array<vec2f, 6>(
-            vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0),
-            vec2f(-1.0, -1.0), vec2f(1.0, 1.0), vec2f(-1.0, 1.0),
+          let corners = array<vec2f, 4>(
+            vec2f(1.0, -1.0), vec2f(1.0, 1.0),
+            vec2f(-1.0, -1.0), vec2f(-1.0, 1.0),
           );
           let viewDepth = max(0.0001, -positionEC.z);
           let attenuated = uniforms.pointParameters.y * uniforms.pointParameters.z / viewDepth;
@@ -1296,6 +1296,7 @@ function createBindings(options, frameState) {
     projectedOffset + (usesProjectedMatrix ? 16 : 0),
   );
   const unsignedValues = new Uint32Array(values.buffer);
+  let morphWeightValues;
   return function bindModel(command, context, nearestSamplers) {
     const state = context.uniformState;
     const uniforms = command.uniformMap;
@@ -1551,8 +1552,12 @@ function createBindings(options, frameState) {
       values[115] = shading?.attenuation ? 1.0 : 0.0;
     }
     if (hasMorphs) {
-      const weights = new Float32Array(uniforms.u_morphWeights());
-      bindStorageBuffer(context, entries, 16, weights);
+      const weights = uniforms.u_morphWeights();
+      if (morphWeightValues?.length !== weights.length) {
+        morphWeightValues = new Float32Array(weights.length);
+      }
+      morphWeightValues.set(weights);
+      bindStorageBuffer(context, entries, 16, morphWeightValues);
     }
     if (hasSkin) {
       const matrices = uniforms.u_jointMatrices();

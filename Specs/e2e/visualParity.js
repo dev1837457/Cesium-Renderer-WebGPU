@@ -62,6 +62,7 @@ export async function compareCanvases(
       const pixels = gl.width * gl.height;
       let changed = 0;
       let visible = 0;
+      let visibleGpu = 0;
       let error = 0;
       let saturatedGpu = 0;
       let saturatedGl = 0;
@@ -75,6 +76,7 @@ export async function compareCanvases(
       for (let i = 0; i < gl.data.length; i += 4) {
         let difference = 0;
         let backgroundDifference = 0;
+        let gpuBackgroundDifference = 0;
         for (let c = 0; c < 3; c++) {
           const channelError = Math.abs(gpu.data[i + c] - gl.data[i + c]);
           error += channelError;
@@ -83,9 +85,14 @@ export async function compareCanvases(
             backgroundDifference,
             Math.abs(gl.data[i + c] - gl.data[c]),
           );
+          gpuBackgroundDifference = Math.max(
+            gpuBackgroundDifference,
+            Math.abs(gpu.data[i + c] - gpu.data[c]),
+          );
         }
         changed += Number(difference > 32);
         visible += Number(backgroundDifference > 24);
+        visibleGpu += Number(gpuBackgroundDifference > 24);
         saturatedGpu += Number(isSaturated(gpu.data, i));
         saturatedGl += Number(isSaturated(gl.data, i));
       }
@@ -94,6 +101,7 @@ export async function compareCanvases(
         changedRatio: changed / pixels,
         meanError: error / (pixels * 3),
         visibleRatio: visible / pixels,
+        visibleGpuRatio: visibleGpu / pixels,
         saturatedRatio: Math.min(saturatedGpu, saturatedGl) / pixels,
       };
     },
@@ -101,7 +109,14 @@ export async function compareCanvases(
   );
   const diagnostic = JSON.stringify(result);
   expect(result.dimensionsMatch, diagnostic).toBe(true);
-  expect(result.visibleRatio, diagnostic).toBeGreaterThan(0.01);
+  expect(result.visibleRatio, diagnostic).toBeGreaterThan(
+    limit.minimumVisibleRatio ?? 0.01,
+  );
+  if (limit.minimumVisibleRatio !== undefined) {
+    expect(result.visibleGpuRatio, diagnostic).toBeGreaterThan(
+      limit.minimumVisibleRatio,
+    );
+  }
   expect(result.changedRatio, diagnostic).toBeLessThan(limit.changedRatio);
   expect(result.meanError, diagnostic).toBeLessThan(limit.meanError);
   if (limit.minimumSaturatedRatio !== undefined) {

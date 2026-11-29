@@ -146,6 +146,10 @@ function UniformState() {
   this._encodedCameraPositionMCDirty = true;
   this._encodedCameraPositionMC = new EncodedCartesian3();
   this._cameraPosition = new Cartesian3();
+  this._camera = undefined;
+  this._cameraEllipsoid = undefined;
+  this._cameraModel = new Matrix4();
+  this._cameraMode = undefined;
 
   this._sunPositionWC = new Cartesian3();
   this._sunPositionColumbusView = new Cartesian3();
@@ -1488,9 +1492,26 @@ function updateSunLightDirection(uniformState) {
  * @param {object} camera The camera to synchronize with.
  */
 UniformState.prototype.updateCamera = function (camera) {
-  setView(this, camera.viewMatrix);
-  setInverseView(this, camera.inverseViewMatrix);
-  setCamera(this, camera);
+  const view = camera.viewMatrix;
+  // Rendering can synchronize the same 3D camera again before executing its
+  // commands. Its ellipsoid and model determine the derived ENU transforms.
+  const sameCamera =
+    this._mode === SceneMode.SCENE3D &&
+    this._cameraMode === this._mode &&
+    this._camera === camera &&
+    this._cameraEllipsoid === this._ellipsoid &&
+    Matrix4.equals(this._cameraModel, this._model) &&
+    Matrix4.equals(this._view, view) &&
+    Cartesian3.equals(this._cameraPosition, camera.positionWC);
+  if (!sameCamera) {
+    setView(this, view);
+    setInverseView(this, camera.inverseViewMatrix);
+    setCamera(this, camera);
+    this._camera = camera;
+    this._cameraEllipsoid = this._ellipsoid;
+    Matrix4.clone(this._model, this._cameraModel);
+    this._cameraMode = this._mode;
+  }
 
   this._entireFrustum.x = camera.frustum.near;
   this._entireFrustum.y = camera.frustum.far;

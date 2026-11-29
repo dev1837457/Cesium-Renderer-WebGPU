@@ -3,8 +3,10 @@ import { compareCanvases, hasUpstream, openUpstream } from "./visualParity.js";
 
 for (const workload of [
   "textured-tiles",
+  "textured-tiles-no-globe",
   "textured-tiles-msaa",
   "instanced-tiles",
+  "point-cloud",
   "terrain-imagery",
   "globe-2d",
   "globe-2d-wrapped",
@@ -34,10 +36,9 @@ for (const workload of [
         webgpu.screenshot,
         webgl.screenshot,
         testInfo,
-        {
-          changedRatio: 0.12,
-          meanError: 12,
-        },
+        workload === "point-cloud"
+          ? { changedRatio: 0.009, meanError: 0.65, minimumVisibleRatio: 0.003 }
+          : { changedRatio: 0.12, meanError: 12 },
       );
       if (workload.startsWith("textured-tiles")) {
         expect(webgl.depthSamples.map(({ tile }) => tile)).toEqual([
@@ -51,6 +52,11 @@ for (const workload of [
         for (let i = 0; i < webgl.depthSamples.length; ++i) {
           const reference = webgl.depthSamples[i].position;
           const actual = webgpu.depthSamples[i].position;
+          if (workload === "textured-tiles-no-globe" && i === 1) {
+            expect(reference).toHaveLength(0);
+            expect(actual).toHaveLength(0);
+            continue;
+          }
           expect(reference).toHaveLength(3);
           expect(actual).toHaveLength(3);
           const distance = Math.hypot(
@@ -95,12 +101,16 @@ async function renderFixture(page, workload, webgpu) {
       });
       const date = Cesium.JulianDate.fromIso8601("2026-06-01T17:00:00Z");
       const wrappedGlobe = workload === "globe-2d-wrapped";
+      const noGlobe = workload === "textured-tiles-no-globe";
       const fixtureName = wrappedGlobe
         ? "globe-2d"
-        : workload === "textured-tiles-msaa"
+        : workload === "textured-tiles-msaa" || noGlobe
           ? "textured-tiles"
           : workload;
       const fixture = await workloads[fixtureName](Cesium, scene);
+      if (noGlobe) {
+        scene.globe = undefined;
+      }
       if (wrappedGlobe) {
         scene.camera.setView({
           destination: Cesium.Cartesian3.fromDegrees(178, 0, 5000000),
@@ -121,12 +131,19 @@ async function renderFixture(page, workload, webgpu) {
         readyFrames = fixture.ready() && globeReady ? readyFrames + 1 : 0;
       }
       await scene.context.device?.queue.onSubmittedWorkDone();
+      const commands = scene.frameState.commandList.length;
       const depthSamples = [];
       if (fixtureName === "textured-tiles" && readyFrames === 4) {
         const pixels = [
           new Cesium.Cartesian2(146, 250),
           new Cesium.Cartesian2(72, 160),
         ];
+        if (noGlobe && webgpu) {
+          // An ID pick must leave the depth from the displayed frame intact.
+          for (const pixel of pixels) {
+            await scene.pick(pixel, 1, 1);
+          }
+        }
         const worldPositions = await Promise.all(
           pixels.map((pixel) => scene.pickPosition(pixel)),
         );
@@ -144,7 +161,7 @@ async function renderFixture(page, workload, webgpu) {
         depthSamples,
         ready: readyFrames === 4,
         errors,
-        commands: scene.frameState.commandList.length,
+        commands,
       };
     },
     { moduleUrl, workload, webgpu },

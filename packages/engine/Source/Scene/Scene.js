@@ -2874,6 +2874,18 @@ function executeCommands(scene, passState) {
   for (let i = 0; i < numFrustums; ++i) {
     const index = numFrustums - i - 1;
     const frustumCommands = frustumCommandsList[index];
+    const { indices } = frustumCommands;
+    // Without terrain or later consumers of packed depth, a single frustum
+    // can keep the tile depth in the attachment until a position pick.
+    const canUseTileDepthDirectly =
+      canDeferPickDepth &&
+      !defined(scene.globe) &&
+      indices[Pass.GLOBE] === 0 &&
+      indices[Pass.TERRAIN_CLASSIFICATION] === 0 &&
+      indices[Pass.CESIUM_3D_TILE_EDGES] === 0 &&
+      indices[Pass.CESIUM_3D_TILE_PLANAR_FILL_ID] === 0 &&
+      indices[Pass.CESIUM_3D_TILE] > 0 &&
+      !hasCommandsAfterPass(frustumCommands, Pass.CESIUM_3D_TILE);
 
     if (scene.mode === SceneMode.SCENE2D) {
       // To avoid z-fighting in 2D, move the camera to just before the frustum
@@ -2939,13 +2951,13 @@ function executeCommands(scene, passState) {
     }
 
     if (useGlobeDepthFramebuffer) {
-      const indices = frustumCommands.indices;
       if (
-        !defined(scene.globe) &&
-        !useInvertClassification &&
-        indices[Pass.GLOBE] === 0 &&
-        indices[Pass.TERRAIN_CLASSIFICATION] === 0 &&
-        indices[Pass.CESIUM_3D_TILE] === 0
+        canUseTileDepthDirectly ||
+        (!defined(scene.globe) &&
+          !useInvertClassification &&
+          indices[Pass.GLOBE] === 0 &&
+          indices[Pass.TERRAIN_CLASSIFICATION] === 0 &&
+          indices[Pass.CESIUM_3D_TILE] === 0)
       ) {
         // The depth attachment only contains the clear value, which packs to zero.
         uniformState.globeDepthTexture = context.emptyGlobeDepthTexture;
@@ -3055,7 +3067,11 @@ function executeCommands(scene, passState) {
         resolveTileDepthAtPick =
           canResolveTileDepthAtPick &&
           !hasCommandsAfterPass(frustumCommands, Pass.CESIUM_3D_TILE);
-        if (useGlobeDepthFramebuffer && !resolveTileDepthAtPick) {
+        if (
+          useGlobeDepthFramebuffer &&
+          !resolveTileDepthAtPick &&
+          !canUseTileDepthDirectly
+        ) {
           globeDepth.prepareColorTextures(context, clearGlobeDepth);
           globeDepth.executeUpdateDepth(
             context,
