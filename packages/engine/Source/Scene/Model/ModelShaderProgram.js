@@ -33,6 +33,12 @@ import SceneMode from "../SceneMode.js";
 import LightingModel from "./LightingModel.js";
 import createModelCustomShader from "./ModelCustomShader.js";
 import createModelMaterialExtensions from "./ModelMaterialExtensions.js";
+import {
+  declareSampler,
+  declareStorage,
+  declareTexture,
+  declareUniform,
+} from "./ModelShaderBindings.js";
 import ModelComponents from "../ModelComponents.js";
 import PointCloudStylingPipelineStage from "./PointCloudStylingPipelineStage.js";
 import VertexAttributeSemantic from "../VertexAttributeSemantic.js";
@@ -45,6 +51,12 @@ const imageryUniformFloats = 28;
 const planarFillIdBinding = 41;
 const planarFillFeatureBinding = 42;
 const firstImageryBinding = 44;
+
+const modelUniformBinding = declareUniform(0, "uniforms", "Uniforms");
+const metadataPickBindings = [
+  declareTexture(30, "metadataTexture"),
+  declareSampler(31, "metadataSampler"),
+];
 
 function attributeLayout(resources, name) {
   const location = resources.shaderBuilder.attributeLocations[name];
@@ -203,9 +215,7 @@ function getVertexDeformation(resources, declare, normal, needsTangent) {
       tangentDelta !== undefined;
   }
   if (hasMorphs) {
-    bindings.push(
-      "@group(0) @binding(16) var<storage, read> morphWeights: array<f32>;",
-    );
+    bindings.push(declareStorage(16, "morphWeights", "array<f32>"));
   }
 
   const jointSets = [];
@@ -224,9 +234,7 @@ function getVertexDeformation(resources, declare, normal, needsTangent) {
   }
   const hasSkin = jointSets.length > 0;
   if (hasSkin) {
-    bindings.push(
-      "@group(0) @binding(17) var<storage, read> jointMatrices: array<mat4x4f>;",
-    );
+    bindings.push(declareStorage(17, "jointMatrices", "array<mat4x4f>"));
     code.push("var skinMatrix = mat4x4f();");
     for (const set of jointSets) {
       code.push(
@@ -297,8 +305,8 @@ function addModelFeature(
     return undefined;
   }
   bindings.push(
-    "@group(0) @binding(26) var featureStyles: texture_2d<f32>;",
-    "@group(0) @binding(27) var featurePickColors: texture_2d<f32>;",
+    declareTexture(26, "featureStyles"),
+    declareTexture(27, "featurePickColors"),
   );
   if (feature instanceof ModelComponents.FeatureIdTexture) {
     const reader = feature.textureReader;
@@ -313,8 +321,8 @@ function addModelFeature(
       index === 0 ? `bytes.${channel}` : `(bytes.${channel} << ${index * 8}u)`,
     );
     bindings.push(
-      "@group(0) @binding(28) var featureIds: texture_2d<f32>;",
-      "@group(0) @binding(29) var featureIdSampler: sampler;",
+      declareTexture(28, "featureIds"),
+      declareSampler(29, "featureIdSampler"),
     );
     return {
       uniform,
@@ -368,8 +376,11 @@ function addPlanarFill(
     const coordinate = textureCoordinate(reader.texCoord ?? 0);
     if (coordinate !== undefined) {
       bindings.push(
-        `@group(0) @binding(${planarFillFeatureBinding}) var planarFillFeatures: texture_2d<f32>;`,
-        `@group(0) @binding(${planarFillFeatureBinding + 1}) var planarFillFeatureSampler: sampler;`,
+        declareTexture(planarFillFeatureBinding, "planarFillFeatures"),
+        declareSampler(
+          planarFillFeatureBinding + 1,
+          "planarFillFeatureSampler",
+        ),
       );
       const channels = Array.from(reader.channels, (channel, index) =>
         index === 0
@@ -397,9 +408,7 @@ function addPlanarFill(
   const behind = featureId !== undefined && material.behind;
   const writesId = featureId !== undefined && resources.planarFillIdPass;
   if (behind) {
-    bindings.push(
-      `@group(0) @binding(${planarFillIdBinding}) var planarFillIds: texture_2d<f32>;`,
-    );
+    bindings.push(declareTexture(planarFillIdBinding, "planarFillIds"));
   }
   return {
     background: material.backgroundFill,
@@ -455,8 +464,7 @@ function createMetadataPickProgram(shaderProgram, info, coordinates) {
     components.push("0.0");
   }
   const source = /* wgsl */ `
-    @group(0) @binding(30) var metadataTexture: texture_2d<f32>;
-    @group(0) @binding(31) var metadataSampler: sampler;
+    ${metadataPickBindings.map(({ source }) => source).join("\n")}
 
     @fragment fn pickMetadata(input: VertexOutput) -> FragmentOutput {
       rejectTransparentPick(input);
@@ -479,8 +487,12 @@ function addModelImagery(
   values,
   limits,
 ) {
-  const textures = bindings.filter((binding) => binding.includes(": texture_"));
-  const samplers = bindings.filter((binding) => binding.endsWith(": sampler;"));
+  const textures = bindings.filter(
+    ({ layout }) => layout.texture !== undefined,
+  );
+  const samplers = bindings.filter(
+    ({ layout }) => layout.sampler !== undefined,
+  );
   const capacity = Math.max(
     0,
     Math.min(
@@ -507,8 +519,8 @@ function addModelImagery(
     const index = imagery.length;
     const binding = firstImageryBinding + 2 * index;
     bindings.push(
-      `@group(0) @binding(${binding}) var imagery${index}: texture_2d<f32>;`,
-      `@group(0) @binding(${binding + 1}) var imagerySampler${index}: sampler;`,
+      declareTexture(binding, `imagery${index}`),
+      declareSampler(binding + 1, `imagerySampler${index}`),
     );
     imagery.push({ input, binding });
     samples.push(`color = sampleImageryLayer(color, imagery${index}, imagerySampler${index},
@@ -637,8 +649,8 @@ function shaderForModel(resources, limits) {
     }
     const { name } = texture;
     bindings.push(
-      `@group(0) @binding(${2 * index + 1}) var ${name}Image: texture_2d<f32>;`,
-      `@group(0) @binding(${2 * index + 2}) var ${name}Sampler: sampler;`,
+      declareTexture(2 * index + 1, `${name}Image`),
+      declareSampler(2 * index + 2, `${name}Sampler`),
     );
     const uv = `${name}Uv`;
     const sample = `textureSample(${name}Image, ${name}Sampler, vec2f(${uv}.x, 1.0 - ${uv}.y))`;
@@ -670,9 +682,9 @@ function shaderForModel(resources, limits) {
   const hasEdges = resources.edgeGeometry !== undefined;
   if (hasEdges) {
     bindings.push(
-      "@group(0) @binding(11) var edgeColorTexture: texture_2d<f32>;",
-      "@group(0) @binding(12) var edgeIdTexture: texture_2d<f32>;",
-      "@group(0) @binding(13) var edgeDepthTexture: texture_2d<f32>;",
+      declareTexture(11, "edgeColorTexture"),
+      declareTexture(12, "edgeIdTexture"),
+      declareTexture(13, "edgeDepthTexture"),
     );
   }
   const edgeFeature = resources.runtimePrimitive.primitive.featureIds?.[0];
@@ -687,8 +699,8 @@ function shaderForModel(resources, limits) {
   const outline = declare("a_outlineCoordinates", "outline");
   if (outline !== undefined) {
     bindings.push(
-      "@group(0) @binding(14) var outlineTexture: texture_2d<f32>;",
-      "@group(0) @binding(15) var outlineSampler: sampler;",
+      declareTexture(14, "outlineTexture"),
+      declareSampler(15, "outlineSampler"),
     );
     coordinates.push("outline: vec3f,");
     values.push("input.outline,");
@@ -696,27 +708,25 @@ function shaderForModel(resources, limits) {
   const hasClippingPlanes =
     resources.uniformMap.model_clippingPlanes !== undefined;
   if (hasClippingPlanes) {
-    bindings.push(
-      "@group(0) @binding(18) var modelClippingPlanes: texture_2d<f32>;",
-    );
+    bindings.push(declareTexture(18, "modelClippingPlanes"));
   }
   const hasClippingPolygons =
     resources.uniformMap.u_clippingRectangleInverseSize !== undefined;
   if (hasClippingPolygons) {
     bindings.push(
-      "@group(0) @binding(23) var polygonEdges: texture_2d<f32>;",
-      "@group(0) @binding(24) var polygonIndices: texture_2d<f32>;",
-      "@group(0) @binding(25) var polygonGrid: texture_2d<f32>;",
+      declareTexture(23, "polygonEdges"),
+      declareTexture(24, "polygonIndices"),
+      declareTexture(25, "polygonGrid"),
     );
     coordinates.push("clippingUv: vec2f,");
     values.push("modelClippingUv(positionEC),");
   }
   if (hasImageBasedLighting) {
     bindings.push(
-      "@group(0) @binding(19) var environmentMap: texture_cube<f32>;",
-      "@group(0) @binding(20) var environmentSampler: sampler;",
-      "@group(0) @binding(21) var brdfLut: texture_2d<f32>;",
-      "@group(0) @binding(22) var brdfSampler: sampler;",
+      declareTexture(19, "environmentMap", "cube"),
+      declareSampler(20, "environmentSampler"),
+      declareTexture(21, "brdfLut"),
+      declareSampler(22, "brdfSampler"),
     );
   }
   const modelFeature = addModelFeature(
@@ -750,9 +760,7 @@ function shaderForModel(resources, limits) {
         );
   if (drapedVectors !== undefined) {
     for (const entry of drapedVectors.entries) {
-      bindings.push(
-        `@group(0) @binding(${entry.binding}) var ${entry.name}: texture_2d<f32>;`,
-      );
+      bindings.push(declareTexture(entry.binding, `${entry.name}`));
     }
     coordinates.push(`drapedVectorUv: vec2f,`);
     values.push(
@@ -1053,7 +1061,11 @@ function shaderForModel(resources, limits) {
           .join("\n  "),
       )
       .replace("TEXTURE_VALUES", values.join("\n    "))
-      .replace("TEXTURE_BINDINGS", bindings.join("\n"))
+      .replace("MODEL_UNIFORM_BINDING", modelUniformBinding.source)
+      .replace(
+        "TEXTURE_BINDINGS",
+        bindings.map(({ source }) => source).join("\n"),
+      )
       .replace("SAMPLE_BASE_COLOR", baseColorSource)
       .replace("SAMPLE_MODEL_IMAGERY", samples.join("\n  "))
       .replace("SAMPLE_LIGHTING_TEXTURES", lightingSource.join("\n  "))
@@ -1179,6 +1191,7 @@ function shaderForModel(resources, limits) {
       );
   return {
     source,
+    bindings,
     hasNormal: normal !== undefined,
     uniformOffsets,
     imageryOffset,
@@ -1813,49 +1826,14 @@ function createBindings(options, frameState) {
   };
 }
 
-function getModelBindingTypes(source) {
-  const types = new Map();
-  const declarations = source.matchAll(
-    /@group\(0\)\s*@binding\((\d+)\)\s*var(?:<([^>]+)>)?\s+\w+\s*:\s*([^;]+);/g,
-  );
-  for (const [, binding, address, type] of declarations) {
-    const visibility = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
-    const index = Number(binding);
-    if (address === "uniform") {
-      types.set(index, { visibility, buffer: { type: "uniform" } });
-    } else if (address?.startsWith("storage")) {
-      types.set(index, { visibility, buffer: { type: "read-only-storage" } });
-    } else if (type === "sampler") {
-      types.set(index, { visibility, sampler: { type: "filtering" } });
-    } else {
-      const texture = /^texture_(\w+)<([fiu]32)>$/.exec(type);
-      if (texture !== null) {
-        const [, dimension, component] = texture;
-        types.set(index, {
-          visibility,
-          texture: {
-            viewDimension: dimension.replaceAll("_", "-"),
-            sampleType:
-              component === "f32"
-                ? "float"
-                : component === "u32"
-                  ? "uint"
-                  : "sint",
-          },
-        });
-      }
-    }
-  }
-  return types;
-}
-
 function createModelBindingLayout(entries, types, nearestSamplers) {
   return entries.map(({ binding, resource }) => {
     const type = types.get(binding);
     if (type === undefined) {
       throw new Error(`Unknown model shader binding ${binding}.`);
     }
-    const entry = { binding, ...type };
+    const visibility = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+    const entry = { ...type, visibility };
     if (nearestSamplers.has(binding)) {
       entry.sampler = { type: "non-filtering" };
     } else if (entry.texture !== undefined) {
@@ -1933,7 +1911,17 @@ function createModelShaderProgram(resources, frameState) {
           if (nearestSamplers.size === 0) {
             return { program, entries };
           }
-          bindingTypes ??= getModelBindingTypes(source);
+          // Metadata picking adds these declarations only to its derived
+          // fragment program. The draw entries select the active bindings.
+          bindingTypes ??= new Map(
+            [
+              modelUniformBinding,
+              ...options.bindings,
+              ...metadataPickBindings,
+              ...(options.materialExtras.bindings ?? []),
+              ...(options.custom?.bindings ?? []),
+            ].map(({ layout }) => [layout.binding, layout]),
+          );
           const layout = createModelBindingLayout(
             entries,
             bindingTypes,

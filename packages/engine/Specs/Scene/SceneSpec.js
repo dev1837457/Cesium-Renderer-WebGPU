@@ -25,6 +25,8 @@ import {
   Atmosphere,
   BufferPolygonCollection,
   CesiumTerrainProvider,
+  CustomShader,
+  LightingModel,
   RequestScheduler,
   TaskProcessor,
   DrawCommand,
@@ -33,6 +35,8 @@ import {
   RenderState,
   ShaderProgram,
   Texture,
+  TextureUniform,
+  UniformType,
   SceneMode,
   Camera,
   DirectionalLight,
@@ -59,7 +63,10 @@ import createCanvas from "../../../../Specs/createCanvas.js";
 import createScene, {
   createWebGPUScene,
 } from "../../../../Specs/createScene.js";
-import { readWebGPUScenePixels } from "../../../../Specs/webgpu.js";
+import {
+  readWebGPUScenePixels,
+  withWebGPUValidation,
+} from "../../../../Specs/webgpu.js";
 import pollToPromise from "../../../../Specs/pollToPromise.js";
 import { Model } from "@cesium/engine";
 
@@ -574,11 +581,14 @@ function createPropertyTextureGltfVec4() {
  *
  * @param {Scene} scene The scene
  * @param {object} gltf The gltf
+ * @param {CustomShader} [customShader] Optional shader for the model.
+ * @returns {Promise<Model>} The loaded model.
  */
-async function loadAsModel(scene, gltf) {
+async function loadAsModel(scene, gltf, customShader) {
   const basePath = "SPEC_BASE_PATH";
   const model = await Model.fromGltfAsync({
     gltf: gltf,
+    customShader: customShader,
     basePath: basePath,
     // This is important to make sure that the property
     // texture is fully loaded when the model is rendered!
@@ -593,6 +603,7 @@ async function loadAsModel(scene, gltf) {
     },
     { timeout: 10000 },
   );
+  return model;
 }
 
 /**
@@ -3328,6 +3339,94 @@ describe(
         expect(metadataSchema.id).toEqual("ExampleSchema");
         expect(metadataSchema.classes).toBeDefined();
         scene.destroyForSpecs();
+      });
+
+      it("picks property metadata with sampled and load-only custom textures on a device without float filtering", async function () {
+        const adapter = await navigator.gpu.requestAdapter();
+        const device = await adapter.requestDevice();
+        const width = textureSizeX * canvasScaling;
+        const height = textureSizeY * canvasScaling;
+        const target = await createWebGPUScene({
+          canvas: createCanvas(width, height),
+          contextOptions: { device },
+        });
+        const customShader = new CustomShader({
+          lightingModel: LightingModel.UNLIT,
+          uniforms: {
+            floatImage: {
+              type: UniformType.SAMPLER_2D,
+              value: new TextureUniform({
+                width: 1,
+                height: 1,
+                pixelDatatype: PixelDatatype.FLOAT,
+                typedArray: new Float32Array([0, 1, 0, 1]),
+              }),
+            },
+            colorImage: {
+              type: UniformType.SAMPLER_2D,
+              value: new TextureUniform({
+                width: 1,
+                height: 1,
+                typedArray: new Uint8Array([0, 0, 255, 255]),
+              }),
+            },
+            opacityImage: {
+              type: UniformType.SAMPLER_2D,
+              value: new TextureUniform({
+                width: 1,
+                height: 1,
+                pixelDatatype: PixelDatatype.FLOAT,
+                typedArray: new Float32Array([0, 0, 0, 1]),
+              }),
+            },
+          },
+          fragmentShaderText: `
+            fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+              let a = textureSample(floatImage, floatImageSampler, vec2f(0.5));
+              let b = textureSample(colorImage, colorImageSampler, vec2f(0.5));
+              let opacity = textureLoad(opacityImage, vec2i(0), 0);
+              (*material).diffuse = a.rgb + b.rgb;
+              (*material).alpha = a.a * b.a * opacity.a;
+            }`,
+        });
+        try {
+          const model = await loadAsModel(
+            target,
+            createPropertyTextureGltfScalar(),
+            customShader,
+          );
+          fitCameraToUnitSquare(target.camera);
+          const center = new Cartesian2(width / 2, height / 2);
+          const readCenter = () =>
+            readWebGPUScenePixels(target, {
+              x: center.x,
+              y: center.y,
+              width: 1,
+              height: 1,
+            });
+          const cyan = new Uint8Array([0, 255, 255, 255]);
+          expect(await readCenter()).toEqual(cyan);
+
+          await withWebGPUValidation(target.context, async () => {
+            expect((await target.pickAsync(center))?.primitive).toBe(model);
+            expect(
+              await pickMetadataAt(
+                target,
+                "ExampleSchema",
+                "exampleClass",
+                "example_UINT8_SCALAR",
+                0,
+                1,
+              ),
+            ).toBe(127);
+          });
+
+          expect(await readCenter()).toEqual(cyan);
+        } finally {
+          target.destroyForSpecs();
+          customShader.destroy();
+          device.destroy();
+        }
       });
 
       it("picks UINT8 SCALAR from a property texture", async function () {

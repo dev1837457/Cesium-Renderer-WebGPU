@@ -1,5 +1,10 @@
 import { Cartesian3, Matrix3, Matrix4 } from "@cesium/core";
 import materialExtensions from "../../Shaders/WebGPU/ModelMaterialExtensions.js";
+import {
+  declareSampler,
+  declareTexture,
+  declareUniform,
+} from "./ModelShaderBindings.js";
 
 const transformScratch = new Matrix4();
 
@@ -63,10 +68,12 @@ function createModelMaterialExtensions(
       anisotropy *= directionSample.b;`,
     ],
   ];
-  const bindings = [];
   const samples = [];
   const textures = [];
   const uniformBinding = firstBinding++;
+  const bindings = [
+    declareUniform(uniformBinding, "extensions", "MaterialExtensionUniforms"),
+  ];
   let anisotropyUv = "vec2f(0.0)";
   for (const [uniform, texture, sample] of textureOptions) {
     if (texture === undefined || resources.uniformMap[uniform] === undefined) {
@@ -82,8 +89,8 @@ function createModelMaterialExtensions(
     firstBinding += 2;
     textures.push({ uniform, binding });
     bindings.push(
-      `@group(0) @binding(${binding}) var ${name}: texture_2d<f32>;`,
-      `@group(0) @binding(${binding + 1}) var ${name}Sampler: sampler;`,
+      declareTexture(binding, name),
+      declareSampler(binding + 1, `${name}Sampler`),
     );
     const uv = `extensionUv${index}`;
     samples.push(
@@ -108,14 +115,14 @@ function createModelMaterialExtensions(
     .replace("SAMPLE_MATERIAL_EXTENSIONS", samples.join("\n"))
     .replace("ANISOTROPY_UV", anisotropyUv);
   const shader = `
-    @group(0) @binding(${uniformBinding}) var<uniform> extensions: MaterialExtensionUniforms;
-    ${bindings.join("\n")}
+    ${bindings.map(({ source }) => source).join("\n")}
     ${source}
   `;
 
   const packed = new Float32Array(16 + Math.max(1, textures.length) * 16);
   return {
     source: shader,
+    bindings,
     usesGlossiness,
     enabled: true,
     nextBinding: firstBinding,

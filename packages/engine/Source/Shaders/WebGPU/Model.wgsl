@@ -64,7 +64,7 @@ struct ModelMaterial {
   anisotropyTangent: vec3f,
 }
 
-@group(0) @binding(0) var<uniform> uniforms: Uniforms;
+MODEL_UNIFORM_BINDING
 
 TEXTURE_BINDINGS
 

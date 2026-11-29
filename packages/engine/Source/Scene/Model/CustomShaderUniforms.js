@@ -1,5 +1,10 @@
 import { DeveloperError } from "@cesium/core";
 import Texture from "../../Renderer/Texture.js";
+import {
+  declareSampler,
+  declareTexture,
+  declareUniform,
+} from "./ModelShaderBindings.js";
 
 const scalarTypes = {
   float: "f32",
@@ -60,7 +65,7 @@ function createCustomShaderUniforms(
   firstBinding,
   uniformName = "customUniforms",
 ) {
-  const declarations = [];
+  const bindings = [];
   const fields = [];
   const textures = [];
   const values = [];
@@ -74,15 +79,11 @@ function createCustomShaderUniforms(
     if (type === "sampler2D" || type === "samplerCube") {
       const dimension = type === "samplerCube" ? "cube" : "2d";
       const texture = firstBinding++;
-      declarations.push(
-        `@group(0) @binding(${texture}) var ${name}: texture_${dimension}<f32>;`,
-      );
+      bindings.push(declareTexture(texture, name, dimension));
       let sampler;
       if (new RegExp(`\\b${name}Sampler\\b`).test(shaderText)) {
         sampler = firstBinding++;
-        declarations.push(
-          `@group(0) @binding(${sampler}) var ${name}Sampler: sampler;`,
-        );
+        bindings.push(declareSampler(sampler, `${name}Sampler`));
       }
       textures.push({ name, texture, sampler });
       continue;
@@ -101,16 +102,20 @@ function createCustomShaderUniforms(
     });
     floatCount += Math.ceil((columns * columnStride) / 4) * 4;
   }
+  let uniformStruct = "";
   if (fields.length !== 0) {
-    declarations.push(`struct CustomUniforms { ${fields.join("\n")} }
-      @group(0) @binding(${uniformBinding}) var<uniform> ${uniformName}: CustomUniforms;`);
+    uniformStruct = `struct CustomUniforms { ${fields.join("\n")} }\n`;
+    bindings.push(
+      declareUniform(uniformBinding, uniformName, "CustomUniforms"),
+    );
   }
 
   const packed = new Float32Array(floatCount);
   const signed = new Int32Array(packed.buffer);
   const unsigned = new Uint32Array(packed.buffer);
   return {
-    source: declarations.join("\n"),
+    source: uniformStruct + bindings.map(({ source }) => source).join("\n"),
+    bindings,
     hasSampledTextures: textures.some(({ sampler }) => sampler !== undefined),
     bind(context, entries, nearestSamplers) {
       for (const { name, texture, sampler } of textures) {

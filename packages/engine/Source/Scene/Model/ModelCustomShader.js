@@ -1,3 +1,4 @@
+import { declareSampler, declareTexture } from "./ModelShaderBindings.js";
 import { DeveloperError } from "@cesium/core";
 import createCustomShaderUniforms from "./CustomShaderUniforms.js";
 import CustomShaderMode from "./CustomShaderMode.js";
@@ -150,11 +151,14 @@ function addTextureSample(reader, uv, textures, declarations, firstBinding) {
   const binding = firstBinding + 2 * index;
   const texture = `customTexture${index}`;
   const sampler = `customSampler${index}`;
-  declarations.push(
-    `@group(0) @binding(${binding}) var ${texture}: texture_2d<f32>;`,
-    `@group(0) @binding(${binding + 1}) var ${sampler}: sampler;`,
-  );
-  textures.push({ reader, binding });
+  textures.push({
+    reader,
+    binding,
+    bindings: [
+      declareTexture(binding, texture),
+      declareSampler(binding + 1, sampler),
+    ],
+  });
   const coordinates = textureCoordinates(uv, reader.transform);
   const functionName = `sampleCustomTexture${index}`;
   declarations.push(`
@@ -331,9 +335,13 @@ function metadataFields(resources, stage, features, shader) {
         const texture = `customPropertyTable${index}`;
         sampleFunction = `readCustomPropertyTable${index}`;
         tableBindings.set(table, sampleFunction);
-        textures.push({ reader: table, binding, loadOnly: true });
+        textures.push({
+          reader: table,
+          binding,
+          loadOnly: true,
+          bindings: [declareTexture(binding, texture)],
+        });
         declarations.push(`
-          @group(0) @binding(${binding}) var ${texture}: texture_2d<f32>;
           fn ${sampleFunction}(featureId: i32, offset: i32) -> vec4f {
             if (featureId < 0 || featureId >= ${table.count}) { return vec4f(); }
             let dimensions = vec2i(textureDimensions(${texture}));
@@ -651,8 +659,13 @@ function createModelCustomShader(
     [vertexInput && vertex, fragmentInput && fragment].join("\n"),
     firstBinding + 2 * textures.length,
   );
-  declarations.unshift(uniforms.source);
+  const textureBindings = textures.flatMap(({ bindings }) => bindings);
+  declarations.unshift(
+    uniforms.source,
+    ...textureBindings.map(({ source }) => source),
+  );
   return {
+    bindings: [...uniforms.bindings, ...textureBindings],
     source: declarations.join("\n"),
     vertexCall,
     fragmentCall,
