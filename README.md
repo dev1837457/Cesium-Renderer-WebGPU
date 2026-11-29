@@ -1,24 +1,20 @@
-# CesiumJS
+# Cesium-Renderer-WebGPU
 
-[![Build Status](https://github.com/CesiumGS/cesium/actions/workflows/dev.yml/badge.svg)](https://github.com/CesiumGS/cesium/actions/workflows/dev.yml)
-[![npm](https://img.shields.io/npm/v/cesium)](https://www.npmjs.com/package/cesium)
-[![Docs](https://img.shields.io/badge/docs-online-orange.svg)](https://cesium.com/learn/)
+An independent, renderer-focused WebGPU port of CesiumJS, based on the CesiumJS 1.147.0 source snapshot. This is a full CesiumJS checkout, not a standalone rendering package or an official Cesium release.
 
-![Cesium](https://github.com/CesiumGS/cesium/wiki/logos/Cesium_Logo_Color.jpg)
+The port adds a WebGPU backend and WGSL shaders, with changes to the scene and asset paths that feed them. It includes local examples and tests for terrain and imagery, 3D Tiles, models, billboards, voxels, shadows, post-processing, and picking. Tests exercise selected workloads; they do not establish complete WebGL parity or browser support.
 
-CesiumJS is a JavaScript library for creating 3D globes and 2D maps in a web browser without a plugin. This checkout uses WebGPU for hardware-accelerated graphics and is tuned for dynamic-data visualization.
+## Build and run
 
-Built on open formats, CesiumJS is designed for robust interoperability and scaling for massive datasets.
+Use Node.js 22 or newer, npm, and a browser with WebGPU enabled. From the repository root:
 
----
+```sh
+npm install
+npm run build
+npm run start -- --no-embeddings
+```
 
-[**Examples**](https://sandcastle.cesium.com/) :earth_asia: [**Docs**](https://cesium.com/learn/cesiumjs-learn/) :earth_americas: [**Website**](https://cesium.com/cesiumjs) :earth_africa: [**Forum**](https://community.cesium.com/) :earth_asia: [**User Stories**](https://cesium.com/user-stories/)
-
----
-
-## :rocket: Get started
-
-Run `npm run build` in this checkout to build the WebGPU renderer. Serve the application over HTTPS or localhost and open it in a browser with WebGPU enabled.
+Open http://localhost:8080/ and follow the Sandcastle link. WebGPU requires a secure context (localhost works). Some examples require a network connection or your own Cesium ion credentials. Use `npm run build-release` for the optimized build. The upstream `cesium` package on npm is not this port.
 
 ### Compare renderer performance
 
@@ -106,53 +102,6 @@ The browser outcome tests verify voxel picking after shape changes,
 camera events during zoom, and scene mode switches in
 `sandcastle-interactions.spec.js`.
 
-### npm & yarn
+## License and attribution
 
-For an application using a module bundler, install this built checkout as a local dependency.
-
-```sh
-npm install /path/to/cesium
-```
-
-Then, import CesiumJS in your app code. Import individual modules to benefit from tree shaking optimizations through most build tools:
-
-```js
-import { Viewer } from "cesium";
-import "cesium/Build/CesiumUnminified/Widgets/widgets.css";
-
-const viewer = await Viewer.create("cesiumContainer");
-```
-
-In addition to the `cesium` package, CesiumJS is also [distributed as scoped npm packages for better dependency management](https://cesium.com/blog/2022/12/07/modular-structure-in-cesiumjs/):
-
-- [`@cesium/engine`](./packages/engine/README.md) - CesiumJS's core, rendering, and data APIs
-- [`@cesium/widgets`](./packages/widgets/README.md) - A widgets library for use with CesiumJS
-
-### What next?
-
-See our [Quickstart Guide](https://cesium.com/learn/cesiumjs-learn/cesiumjs-quickstart/) for more information on getting a CesiumJS app up and running.
-
-Instructions for serving local data are in the CesiumJS
-[Offline Guide](./Documentation/OfflineGuide/README.md).
-
-Interested in contributing? See [CONTRIBUTING.md](CONTRIBUTING.md). :heart:
-
-## :green_book: License
-
-[Apache 2.0](http://www.apache.org/licenses/LICENSE-2.0.html). CesiumJS is free for both commercial and non-commercial use.
-
-## :earth_americas: Where does the Global 3D Content come from?
-
-The Cesium platform follows an [open-core business model](https://cesium.com/why-cesium/open-ecosystem/cesium-business-model/) with open source runtime engines such as CesiumJS and optional commercial subscription to Cesium ion.
-
-CesiumJS can stream [3D content such as terrain, imagery, and 3D Tiles from the commercial Cesium ion platform](https://cesium.com/platform/cesium-ion/content/) alongside open standards from other offline or online services. We provide Cesium ion as the quickest option for all users to get up and running, but you are free to use any combination of content sources with CesiumJS that you please.
-
-Bring your own data for tiling, hosting, and streaming from Cesium ion. [Using Cesium ion](https://cesium.com/ion/signup/) helps support CesiumJS development.
-
-## :white_check_mark: Features
-
-- Stream in 3D Tiles and other standard formats from Cesium ion or another source
-- Visualize and analyze on a high-precision WGS84 globe
-- Share with users on desktop or mobile
-
-See more in the [CesiumJS Features Checklist](https://github.com/CesiumGS/cesium/wiki/CesiumJS-Features-Checklist).
+Based on [CesiumJS](https://github.com/CesiumGS/cesium). See [LICENSE.md](LICENSE.md) for Apache 2.0 terms and third-party notices.
