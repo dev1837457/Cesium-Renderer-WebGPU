@@ -91,6 +91,10 @@ jobs:
           - browser: webkit
             os: macos-26
             software_gpu: "0"
+          - browser: chromium
+            os: macos-26
+            software_gpu: "0"
+            sandcastle_only: true
     runs-on: ${{ matrix.os }}
     env:
       CESIUM_REQUIRE_WEBGPU: "1"
@@ -114,6 +118,7 @@ jobs:
           npm run build-release
           npm run build-sandcastle
       - name: build the matching upstream WebGL reference
+        if: ${{ !matrix.sandcastle_only }}
         run: |
           git worktree add --detach "$RUNNER_TEMP/cesium-webgl" 094bd262830560120ea81ce759cd233559d442e0
           cd "$RUNNER_TEMP/cesium-webgl"
@@ -121,19 +126,25 @@ jobs:
           npx gulp prepare
           npm run build-release
       - name: release rendering and visual comparisons
+        if: ${{ !matrix.sandcastle_only }}
         run: |
           export CESIUM_WEBGL_BUILD="$RUNNER_TEMP/cesium-webgl/Build/Cesium"
-          specs=(webgpu.spec.js renderer-parity.spec.js voxel-cameras.spec.js sandcastle-release.spec.js sandcastle-interactions.spec.js)
+          renderer_specs=(webgpu.spec.js renderer-parity.spec.js voxel-cameras.spec.js)
           if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a -s '-screen 0 1280x1024x24' npm run test-e2e-release-all -- --project=chromium "${specs[@]}"
+            xvfb-run -a -s '-screen 0 1280x1024x24' npm run test-e2e-release-all -- --project=chromium "${renderer_specs[@]}"
           else
-            npm run test-e2e-release-all -- --project=webkit "${specs[@]}"
+            npm run test-e2e-release-all -- --project=${{ matrix.browser }} "${renderer_specs[@]}" sandcastle-release.spec.js sandcastle-interactions.spec.js
           fi
+      - name: Sandcastle rendering and interactions
+        if: ${{ matrix.sandcastle_only }}
+        # The live gallery uses the default render loop. SwiftShader can time
+        # out on its continuous rendering and asynchronous voxel pick readbacks.
+        run: npm run test-e2e-release-all -- --project=chromium sandcastle-release.spec.js sandcastle-interactions.spec.js
       - name: upload screenshots on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.browser }}-release-rendering
+          name: ${{ matrix.browser }}-${{ matrix.os }}-release-rendering
           path: Build/Specs/e2e/artifacts
   node-smoke-test:
     runs-on: ubuntu-latest
