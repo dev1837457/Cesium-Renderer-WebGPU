@@ -44,6 +44,9 @@ describe(
       let primitives;
       let camera;
       const largeRectangle = Rectangle.fromDegrees(-1.0, -1.0, 1.0, 1.0);
+      // In the 10-pixel viewport, leave the enlarged search area's nearest
+      // pixel inside the primitive instead of placing it on a triangle edge.
+      const pickSearchRectangle = Rectangle.fromDegrees(-2.0, -2.0, 2.0, 2.0);
       const smallRectangle = Rectangle.fromDegrees(
         -0.0001,
         -0.0001,
@@ -187,7 +190,7 @@ describe(
             destination: Rectangle.fromDegrees(-10.0, -10.0, 10.0, 10.0),
           });
 
-          const rectangle = createLargeRectangle(0.0);
+          const rectangle = createRectangle(0.0, pickSearchRectangle);
 
           const position = new Cartesian2(7, 7);
           expect((await scene.pick(position, 5, 5))?.primitive).toBe(rectangle);
@@ -596,7 +599,7 @@ describe(
             destination: Rectangle.fromDegrees(-10.0, -10.0, 10.0, 10.0),
           });
 
-          const rectangle = createLargeRectangle(0.0);
+          const rectangle = createRectangle(0.0, pickSearchRectangle);
 
           const position = new Cartesian2(7, 7);
           const hits = await scene.drillPick(position, undefined, 5, 5);
