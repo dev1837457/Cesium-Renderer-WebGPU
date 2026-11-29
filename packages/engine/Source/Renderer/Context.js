@@ -3,6 +3,7 @@ import {
   ComponentDatatype,
   Matrix4,
   DeveloperError,
+  Event,
   PrimitiveType,
   RuntimeError,
   WebGLConstants,
@@ -10,7 +11,6 @@ import {
 } from "@cesium/core";
 import BindGroupCache from "./BindGroupCache.js";
 import CubeMap from "./CubeMap.js";
-import loadKTX2 from "../Core/loadKTX2.js";
 import ContextLimits from "./ContextLimits.js";
 import DrawCommand from "./DrawCommand.js";
 import Framebuffer from "./Framebuffer.js";
@@ -348,13 +348,27 @@ function renderPassDescriptor(frame, clear) {
 }
 
 const framebufferFrames = new WeakMap();
+const deviceStates = new WeakMap();
 
-function frameForFramebuffer(framebuffer) {
+function getDeviceState(device) {
+  let state = deviceStates.get(device);
+  if (state === undefined) {
+    state = { lost: undefined, event: new Event() };
+    deviceStates.set(device, state);
+    device.lost.then((info) => {
+      state.lost = info;
+      state.event.raiseEvent(info);
+    });
+  }
+  return state;
+}
+
+function frameForFramebuffer(framebuffer, device) {
   let frame = framebufferFrames.get(framebuffer);
-  if (frame === undefined) {
-    // Framebuffer attachments stay fixed until the manager replaces the
-    // framebuffer. Reuse their views and encoding descriptors across passes.
+  const attachmentRevision = Texture.getAttachmentRevision(device);
+  if (frame?.attachmentRevision !== attachmentRevision) {
     frame = {
+      attachmentRevision,
       colors: framebuffer.colorAttachments.map((attachment, index) => ({
         format: attachment.format,
         view: attachment.attachmentView ?? attachment.view,
@@ -499,16 +513,20 @@ class Context {
     this.id = createGuid();
     this.canvas = canvas;
     this.device = options.device;
+    this._deviceState = getDeviceState(this.device);
+    if (this.deviceLostInfo !== undefined) {
+      throw new RuntimeError(
+        "Cannot create a WebGPU context on a lost device.",
+      );
+    }
     this.format = options.format;
-    loadKTX2.setKTX2SupportedFormats(
-      this.s3tc,
-      false,
-      this.astc,
-      this.etc,
-      false,
-      this.bc7,
-      true,
-    );
+    this.textureCompressionFormats = Object.freeze({
+      s3tc: this.s3tc,
+      astc: this.astc,
+      etc: this.etc,
+      bc7: this.bc7,
+      rgba: true,
+    });
     this._alphaMode = options.alphaMode ?? "opaque";
     this._canvasContext = canvas.getContext("webgpu");
     if (this._canvasContext === null) {
@@ -578,6 +596,18 @@ class Context {
     this._defaultRenderState = new RenderState();
     this._pickObjects = new Map();
     this._nextPickColor = 0;
+    this.deviceLost = new Event();
+    this._removeDeviceLostListener = this._deviceState.event.addEventListener(
+      (info) => this.deviceLost.raiseEvent(info),
+    );
+  }
+
+  get deviceLostInfo() {
+    return this._deviceState.lost;
+  }
+
+  get maximumCubeMapSize() {
+    return this.maximumTextureSize;
   }
 
   get framebufferHeight() {
@@ -803,6 +833,12 @@ class Context {
   }
 
   beginFrame() {
+    const lost = this.deviceLostInfo;
+    if (lost !== undefined) {
+      throw new RuntimeError(
+        `WebGPU device lost (${lost.reason}). ${lost.message}`,
+      );
+    }
     if (this._encoder !== undefined) {
       throw new DeveloperError(
         "End the current frame before beginning another.",
@@ -1156,7 +1192,7 @@ class Context {
     this._openPass(
       framebuffer === undefined
         ? this._getSurface()
-        : frameForFramebuffer(framebuffer),
+        : frameForFramebuffer(framebuffer, this.device),
     );
   }
 
@@ -1185,7 +1221,7 @@ class Context {
         frame:
           framebuffer === undefined
             ? this._getSurface()
-            : frameForFramebuffer(framebuffer),
+            : frameForFramebuffer(framebuffer, this.device),
         clear: {},
       };
     }
@@ -1305,6 +1341,13 @@ class Context {
       near !== previous[4] ||
       far !== previous[5]
     ) {
+      //>>includeStart('debug', pragmas.debug);
+      if (width > this.maximumTextureSize || height > this.maximumTextureSize) {
+        throw new DeveloperError(
+          "The viewport exceeds the WebGPU device's maximum dimensions.",
+        );
+      }
+      //>>includeEnd('debug');
       pass.setViewport(x, frame.height - y - height, width, height, near, far);
       previous[0] = x;
       previous[1] = y;
@@ -1615,6 +1658,7 @@ class Context {
 
   destroy() {
     this._destroyed = true;
+    this._removeDeviceLostListener();
     this.abortFrame();
     this._uniformBufferPool.destroy();
     this._storageBufferPool?.destroy();

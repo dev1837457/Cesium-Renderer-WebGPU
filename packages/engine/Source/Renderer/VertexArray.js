@@ -42,7 +42,13 @@ function updateBufferRange(buffer, array, offset, count) {
   );
 }
 
-function interleaveAttributes(descriptors, context, usage, ownedBuffers) {
+function interleaveAttributes(
+  descriptors,
+  context,
+  usage,
+  ownedBuffers,
+  verticesPerSource = 1,
+) {
   const groups = new Map();
   for (const descriptor of descriptors) {
     const divisor = descriptor.instanceDivisor ?? 0;
@@ -89,13 +95,15 @@ function interleaveAttributes(descriptors, context, usage, ownedBuffers) {
       stride += width;
     }
     stride = Math.ceil(stride / 4) * 4;
-    const interleaved = new Uint8Array(count * stride);
+    const repetitions = group[0].instanceDivisor > 0 ? 1 : verticesPerSource;
+    const interleaved = new Uint8Array(count * stride * repetitions);
     for (const { bytes, width, offset } of fields) {
       for (let row = 0; row < count; row++) {
-        interleaved.set(
-          bytes.subarray(row * width, (row + 1) * width),
-          row * stride + offset,
-        );
+        const value = bytes.subarray(row * width, (row + 1) * width);
+        const start = row * stride * repetitions + offset;
+        for (let copy = 0; copy < repetitions; copy++) {
+          interleaved.set(value, start + copy * stride);
+        }
       }
     }
 
@@ -172,9 +180,11 @@ class VertexArray {
         this._addAttribute(attribute, usedIndices, context);
       }
       if (
-        options.compactStaticAttributes &&
-        this._attributeSlots.length > context.device.limits.maxVertexBuffers &&
-        this.layouts.length > context.device.limits.maxVertexBuffers
+        options.verticesPerSource > 1 ||
+        (options.compactStaticAttributes &&
+          this._attributeSlots.length >
+            context.device.limits.maxVertexBuffers &&
+          this.layouts.length > context.device.limits.maxVertexBuffers)
       ) {
         this._compactStaticAttributes(context, options);
       }
@@ -193,12 +203,21 @@ class VertexArray {
 
     for (const slot of this._attributeSlots) {
       const { attribute, buffer, stride } = slot;
+      const { instanceDivisor, componentDatatype, vertexFormatComponents } =
+        attribute;
       if (stride === 0 || !buffer.hasCpuCopy) {
+        if (
+          options.verticesPerSource > 1 &&
+          stride !== 0 &&
+          instanceDivisor === 0
+        ) {
+          throw new DeveloperError(
+            "Point quad expansion requires the source vertex data.",
+          );
+        }
         retained.push(attribute);
         continue;
       }
-      const { instanceDivisor, componentDatatype, componentsPerAttribute } =
-        attribute;
       const count =
         instanceDivisor === 0
           ? (options.numberOfVertices ?? this.numberOfVertices)
@@ -215,10 +234,10 @@ class VertexArray {
       }
       const values = ComponentDatatype.createTypedArray(
         componentDatatype,
-        count * componentsPerAttribute,
+        count * vertexFormatComponents,
       );
       const bytes = new Uint8Array(values.buffer);
-      const width = componentsPerAttribute * values.BYTES_PER_ELEMENT;
+      const width = vertexFormatComponents * values.BYTES_PER_ELEMENT;
       const offset = attribute.offsetInBytes;
       if (offset + (count - 1) * stride + width > source.length) {
         throw new DeveloperError("Static vertex attribute exceeds its buffer.");
@@ -230,7 +249,7 @@ class VertexArray {
       descriptors.push({
         ...attribute,
         typedArray: values,
-        vertexFormatComponents: componentsPerAttribute,
+        vertexFormatComponents,
       });
     }
 
@@ -242,7 +261,11 @@ class VertexArray {
       context,
       BufferUsage.STATIC_DRAW,
       this._ownedBuffers,
+      options.verticesPerSource,
     );
+    if (options.verticesPerSource > 1) {
+      this.numberOfVertices *= options.verticesPerSource;
+    }
     this._attributes = [];
     this._attributeSlots = [];
     this._layoutsDirty = true;
@@ -314,6 +337,7 @@ class VertexArray {
 
     const datatype = constant ? ComponentDatatype.FLOAT : componentDatatype;
     const formatComponents = attribute.vertexFormatComponents ?? components;
+    normalized.vertexFormatComponents = formatComponents;
     const width = ComponentDatatype.getSizeInBytes(datatype) * formatComponents;
     const stride = constant ? 0 : strideInBytes || width;
     const prefix =

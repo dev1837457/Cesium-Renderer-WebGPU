@@ -1,11 +1,14 @@
 import {
   BoundingSphere,
   DeveloperError,
+  IndexDatatype,
   Matrix4,
   PrimitiveType,
   clone,
   defined,
 } from "@cesium/core";
+import Buffer from "../../Renderer/Buffer.js";
+import BufferUsage from "../../Renderer/BufferUsage.js";
 import DrawCommand from "../../Renderer/DrawCommand.js";
 import RenderState from "../../Renderer/RenderState.js";
 import SceneMode from "../SceneMode.js";
@@ -117,34 +120,71 @@ function buildDrawCommandForModel(
   shaderProgram,
   frameState,
 ) {
-  const indexBuffer = getIndexBuffer(primitiveRenderResources);
+  const sourceIndices = getIndexBuffer(primitiveRenderResources);
   const pointCloudQuads = shaderProgram.pointCloudQuads;
+  const instanceCount = primitiveRenderResources.instanceCount;
+  // Ordinary point clouds advance their attributes once per quad instance.
+  // Indexed points and glTF instances instead use actual quad vertex indices
+  // so the source point and the model instance remain independent.
+  const pointStrip =
+    pointCloudQuads && sourceIndices === undefined && !instanceCount;
+  const expandedPoints = pointCloudQuads && !pointStrip;
 
   const position = ModelUtility.getAttributeBySemantic(
     primitiveRenderResources.runtimePrimitive.primitive,
     VertexAttributeSemantic.POSITION,
   );
-  const vertexArray = new VertexArray({
-    context: frameState.context,
-    indexBuffer: indexBuffer,
-    compactStaticAttributes: true,
-    numberOfVertices: position?.count,
-    instanceCount: pointCloudQuads
-      ? position?.count
-      : primitiveRenderResources.instanceCount,
-    attributes: primitiveRenderResources.attributes
-      .filter((attribute) =>
-        shaderProgram.vertexAttributeLocations.has(attribute.index),
+  const context = frameState.context;
+  const indexBuffer = expandedPoints
+    ? createPointQuadIndices(
+        context,
+        sourceIndices,
+        position.count,
+        primitiveRenderResources.count,
       )
-      .map((attribute) => ({
-        ...attribute,
-        index: shaderProgram.vertexAttributeLocations.get(attribute.index),
-        instanceDivisor: pointCloudQuads ? 1 : attribute.instanceDivisor,
-      })),
-  });
+    : sourceIndices;
+  let vertexArray;
+  try {
+    vertexArray = new VertexArray({
+      context: context,
+      indexBuffer: indexBuffer,
+      compactStaticAttributes: true,
+      numberOfVertices: position?.count,
+      verticesPerSource: expandedPoints ? 4 : 1,
+      instanceCount: pointStrip ? position?.count : instanceCount,
+      attributes: primitiveRenderResources.attributes
+        .filter((attribute) =>
+          shaderProgram.vertexAttributeLocations.has(attribute.index),
+        )
+        .map((attribute) => ({
+          ...attribute,
+          index: shaderProgram.vertexAttributeLocations.get(attribute.index),
+          instanceDivisor:
+            pointStrip && attribute.value === undefined
+              ? 1
+              : attribute.instanceDivisor,
+        })),
+    });
+  } catch (error) {
+    if (expandedPoints) {
+      indexBuffer.destroy();
+    }
+    throw error;
+  }
 
   const model = primitiveRenderResources.model;
   model._pipelineResources.push(vertexArray);
+
+  if (expandedPoints) {
+    const statistics = model.statistics;
+    statistics.addBuffer(indexBuffer, false);
+    for (let i = 0; i < vertexArray.numberOfAttributes; i++) {
+      const buffer = vertexArray.getAttribute(i).vertexBuffer;
+      if (buffer !== undefined) {
+        statistics.addBuffer(buffer, buffer.hasCpuCopy);
+      }
+    }
+  }
 
   const pass = primitiveRenderResources.alphaOptions.pass;
   const sceneGraph = model.sceneGraph;
@@ -215,22 +255,54 @@ function buildDrawCommandForModel(
     shaderProgram: shaderProgram,
     cull: model.cull,
     pass: pass,
-    count: pointCloudQuads ? 4 : primitiveRenderResources.count,
+    count: pointStrip
+      ? 4
+      : expandedPoints
+        ? indexBuffer.numberOfIndices
+        : primitiveRenderResources.count,
     owner: model,
     pickId: pickId,
     snapId: snapId,
     pickMetadataAllowed: true,
-    instanceCount: pointCloudQuads
-      ? primitiveRenderResources.count
-      : primitiveRenderResources.instanceCount,
-    primitiveType: pointCloudQuads
+    instanceCount: pointStrip ? primitiveRenderResources.count : instanceCount,
+    primitiveType: pointStrip
       ? PrimitiveType.TRIANGLE_STRIP
-      : primitiveRenderResources.primitiveType,
+      : expandedPoints
+        ? PrimitiveType.TRIANGLES
+        : primitiveRenderResources.primitiveType,
     debugShowBoundingVolume: model.debugShowBoundingVolume,
     castShadows: castShadows,
     receiveShadows: receiveShadows,
   });
   return command;
+}
+
+function createPointQuadIndices(context, source, vertexCount, pointCount) {
+  let indices;
+  if (source !== undefined) {
+    indices =
+      source.bytesPerIndex === 2
+        ? new Uint16Array(source.numberOfIndices)
+        : new Uint32Array(source.numberOfIndices);
+    source.copyCpuData(indices);
+  }
+  const quads = IndexDatatype.createTypedArray(vertexCount * 4, pointCount * 6);
+  for (let point = 0; point < pointCount; point++) {
+    const base = 4 * (indices?.[point] ?? point);
+    const start = point * 6;
+    quads[start] = base;
+    quads[start + 1] = base + 1;
+    quads[start + 2] = base + 2;
+    quads[start + 3] = base + 2;
+    quads[start + 4] = base + 1;
+    quads[start + 5] = base + 3;
+  }
+  return Buffer.createIndexBuffer({
+    context,
+    typedArray: quads,
+    usage: BufferUsage.STATIC_DRAW,
+    indexDatatype: IndexDatatype.fromTypedArray(quads),
+  });
 }
 
 /**

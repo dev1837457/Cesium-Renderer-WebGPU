@@ -10,7 +10,6 @@ import {
   RuntimeError,
 } from "@cesium/core";
 import {
-  ContextLimits,
   Cesium3DTileBatchTable,
   Cesium3DTileStyle,
   parseBatchTable,
@@ -679,41 +678,21 @@ describe(
       );
     });
 
-    // WebGPU has no render path without vertex texture sampling.
-    xit("renders when vertex texture fetch is not supported", function () {
-      // Disable VTF
-      const maximumVertexTextureImageUnits =
-        ContextLimits.maximumVertexTextureImageUnits;
-      ContextLimits._maximumVertexTextureImageUnits = 0;
-
-      return Cesium3DTilesTester.loadTileset(scene, withoutBatchTableUrl).then(
-        async function (tileset) {
-          await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
-
-          // Re-enable VTF
-          ContextLimits._maximumVertexTextureImageUnits =
-            maximumVertexTextureImageUnits;
-        },
+    it("renders feature colors when the batch texture spans multiple rows", async function () {
+      spyOnProperty(scene.context, "maximumTextureSize", "get").and.returnValue(
+        4,
       );
-    });
-
-    it("renders with featuresLength greater than maximumTextureSize", function () {
-      // Set maximum texture size to 4 temporarily. Batch length of b3dm file is 10.
-      const maximumTextureSize = ContextLimits.maximumTextureSize;
-      ContextLimits._maximumTextureSize = 4;
-
-      return Cesium3DTilesTester.loadTileset(scene, withoutBatchTableUrl).then(
-        async function (tileset) {
-          const content = tileset.root.content;
-          expect(content.featuresLength).toBeGreaterThan(
-            ContextLimits._maximumTextureSize,
-          );
-          await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
-
-          // Reset maximum texture size
-          ContextLimits._maximumTextureSize = maximumTextureSize;
-        },
+      const tileset = await Cesium3DTilesTester.loadTileset(
+        scene,
+        withoutBatchTableUrl,
       );
+      const content = tileset.root.content;
+      await Cesium3DTilesTester.expectRenderTileset(scene, tileset);
+
+      const dimensions = content.batchTable._batchTexture.textureDimensions;
+      expect(dimensions.x).toBe(4);
+      expect(dimensions.y).toBe(Math.ceil(content.featuresLength / 4));
+      expect(dimensions.y).toBeGreaterThan(1);
     });
 
     it("renders with featuresLength of zero", function () {
@@ -765,22 +744,6 @@ describe(
       return Cesium3DTilesTester.loadTileset(scene, withoutBatchTableUrl).then(
         async function (tileset) {
           await expectRenderTranslucent(tileset);
-        },
-      );
-    });
-
-    // WebGPU has no render path without vertex texture sampling.
-    xit("renders translucent style when vertex texture fetch is not supported", function () {
-      // Disable VTF
-      const maximumVertexTextureImageUnits =
-        ContextLimits.maximumVertexTextureImageUnits;
-      ContextLimits._maximumVertexTextureImageUnits = 0;
-      return Cesium3DTilesTester.loadTileset(scene, withoutBatchTableUrl).then(
-        async function (tileset) {
-          await expectRenderTranslucent(tileset);
-          // Re-enable VTF
-          ContextLimits._maximumVertexTextureImageUnits =
-            maximumVertexTextureImageUnits;
         },
       );
     });

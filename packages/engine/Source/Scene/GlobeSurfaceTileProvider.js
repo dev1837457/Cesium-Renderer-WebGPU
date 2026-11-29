@@ -33,7 +33,6 @@ import TerrainQuantization from "../Core/TerrainQuantization.js";
 import VectorProvider from "../Core/VectorProvider.js";
 import Buffer from "../Renderer/Buffer.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
-import ContextLimits from "../Renderer/ContextLimits.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
@@ -2575,7 +2574,8 @@ function addDrawCommandsForTile(tileProvider, tile, frameState) {
   }
 
   // @ts-expect-error Missing types.
-  let maxTextures = ContextLimits.maximumTextureImageUnits;
+  let maxTextures =
+    frameState.context.device.limits.maxSampledTexturesPerShaderStage;
 
   let waterMaskTexture = surfaceTile.waterMaskTexture;
   let waterMaskTranslationAndScale = surfaceTile.waterMaskTranslationAndScale;

@@ -50,6 +50,30 @@ describe(
       expectWebGPUPixels(pixels, [255, 0, 0, 255]);
     });
 
+    it("renders through the same framebuffer after its texture gains mipmaps", async function () {
+      const texture = new Texture({ context, width: 4, height: 4 });
+      framebuffer = new Framebuffer({ context, colorTextures: [texture] });
+      const options = { framebuffer, width: 1, height: 1 };
+      const red = await readWebGPUPixels(
+        context,
+        () => {
+          new ClearCommand({ framebuffer, color: Color.RED }).execute(context);
+        },
+        options,
+      );
+      expectWebGPUPixels(red, [255, 0, 0, 255]);
+
+      texture.generateMipmap();
+      const green = await readWebGPUPixels(
+        context,
+        () => {
+          new ClearCommand({ framebuffer, color: Color.LIME }).execute(context);
+        },
+        options,
+      );
+      expectWebGPUPixels(green, [0, 255, 0, 255]);
+    });
+
     it("has a color texture attachment", function () {
       framebuffer = new Framebuffer({
         context: context,

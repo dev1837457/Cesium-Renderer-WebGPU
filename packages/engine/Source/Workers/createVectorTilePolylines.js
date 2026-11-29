@@ -48,28 +48,6 @@ const scratchPrev = new Cartesian3();
 const scratchCur = new Cartesian3();
 const scratchNext = new Cartesian3();
 
-function findAdjacentPoint(
-  positions,
-  offset,
-  count,
-  index,
-  step,
-  current,
-  result,
-) {
-  for (
-    let adjacent = index + step;
-    adjacent >= 0 && adjacent < count;
-    adjacent += step
-  ) {
-    Cartesian3.unpack(positions, (offset + adjacent) * 3, result);
-    if (!Cartesian3.equals(current, result)) {
-      return result;
-    }
-  }
-  return undefined;
-}
-
 function createVectorTilePolylines(parameters, transferableObjects) {
   const encodedPositions = new Uint16Array(parameters.positions);
   const widths = new Uint16Array(parameters.widths);
@@ -113,60 +91,60 @@ function createVectorTilePolylines(parameters, transferableObjects) {
     const width = widths[i];
     const batchId = batchIds[i];
 
-    for (let j = 0; j < count; ++j) {
+    // Every duplicate in a corner uses the same two distinct neighbors.
+    // Find each run once so long runs still take linear time.
+    for (let start = 0; start < count;) {
       const current = Cartesian3.unpack(
         positions,
-        (offset + j) * 3,
+        (offset + start) * 3,
         scratchCur,
       );
-      // A duplicated corner still needs the directions of both adjoining
-      // segments so their shared miter covers the whole corner.
-      let previous = findAdjacentPoint(
-        positions,
-        offset,
-        count,
-        j,
-        -1,
-        current,
-        scratchPrev,
-      );
-      let next = findAdjacentPoint(
-        positions,
-        offset,
-        count,
-        j,
-        1,
-        current,
-        scratchNext,
-      );
-      if (previous === undefined) {
-        Cartesian3.subtract(current, next ?? current, scratchPrev);
-        previous = Cartesian3.add(current, scratchPrev, scratchPrev);
-      }
-      if (next === undefined) {
-        Cartesian3.subtract(current, previous, scratchNext);
-        next = Cartesian3.add(current, scratchNext, scratchNext);
+      let end = start + 1;
+      while (end < count) {
+        Cartesian3.unpack(positions, (offset + end) * 3, scratchNext);
+        if (!Cartesian3.equals(current, scratchNext)) {
+          break;
+        }
+        ++end;
       }
 
-      Cartesian3.subtract(previous, center, previous);
+      if (start > 0) {
+        Cartesian3.unpack(positions, (offset + start - 1) * 3, scratchPrev);
+      } else {
+        Cartesian3.subtract(
+          current,
+          end < count ? scratchNext : current,
+          scratchPrev,
+        );
+        Cartesian3.add(current, scratchPrev, scratchPrev);
+      }
+      if (end === count) {
+        Cartesian3.subtract(current, scratchPrev, scratchNext);
+        Cartesian3.add(current, scratchNext, scratchNext);
+      }
+
+      Cartesian3.subtract(scratchPrev, center, scratchPrev);
       Cartesian3.subtract(current, center, current);
-      Cartesian3.subtract(next, center, next);
+      Cartesian3.subtract(scratchNext, center, scratchNext);
 
-      const startK = j === 0 ? 2 : 0;
-      const endK = j === count - 1 ? 2 : 4;
+      for (let j = start; j < end; ++j) {
+        const startK = j === 0 ? 2 : 0;
+        const endK = j === count - 1 ? 2 : 4;
 
-      for (let k = startK; k < endK; ++k) {
-        Cartesian3.pack(current, curPositions, positionIndex);
-        Cartesian3.pack(previous, prevPositions, positionIndex);
-        Cartesian3.pack(next, nextPositions, positionIndex);
-        positionIndex += 3;
+        for (let k = startK; k < endK; ++k) {
+          Cartesian3.pack(current, curPositions, positionIndex);
+          Cartesian3.pack(scratchPrev, prevPositions, positionIndex);
+          Cartesian3.pack(scratchNext, nextPositions, positionIndex);
+          positionIndex += 3;
 
-        const direction = k - 2 < 0 ? -1.0 : 1.0;
-        expandAndWidth[expandAndWidthIndex++] = 2 * (k % 2) - 1;
-        expandAndWidth[expandAndWidthIndex++] = direction * width;
+          const direction = k - 2 < 0 ? -1.0 : 1.0;
+          expandAndWidth[expandAndWidthIndex++] = 2 * (k % 2) - 1;
+          expandAndWidth[expandAndWidthIndex++] = direction * width;
 
-        vertexBatchIds[batchIdIndex++] = batchId;
+          vertexBatchIds[batchIdIndex++] = batchId;
+        }
       }
+      start = end;
     }
 
     offset += count;

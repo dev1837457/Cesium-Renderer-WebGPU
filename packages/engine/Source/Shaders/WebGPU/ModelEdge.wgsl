@@ -8,6 +8,7 @@ struct Uniforms {
     viewportAndPattern: vec4f,
     depth: vec4f,
     line: vec4f,
+    EDGE_EXAGGERATION_UNIFORMS
 }
 
 struct EdgeVertex {
@@ -38,10 +39,11 @@ struct EdgeAttachments {
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
 
 @vertex fn vertex(input: EdgeVertex) -> VertexOutput {
-    let eye = uniforms.modelView * vec4f(input.position, 1.0);
-    let otherEye = uniforms.modelView * vec4f(input.other, 1.0);
+    var eye = uniforms.modelView * vec4f(input.position, 1.0);
+    var otherEye = uniforms.modelView * vec4f(input.other, 1.0);
     var clip = uniforms.modelViewProjection * vec4f(input.position, 1.0);
-    let otherClip = uniforms.modelViewProjection * vec4f(input.other, 1.0);
+    var otherClip = uniforms.modelViewProjection * vec4f(input.other, 1.0);
+    EDGE_EXAGGERATION_POSITIONS
     let dimensions = uniforms.viewportAndPattern.xy;
     let screen = (clip.xy / clip.w * 0.5 + 0.5) * dimensions;
     let otherScreen = (otherClip.xy / otherClip.w * 0.5 + 0.5) * dimensions;

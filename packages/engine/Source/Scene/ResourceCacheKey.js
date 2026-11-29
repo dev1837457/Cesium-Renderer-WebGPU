@@ -543,7 +543,23 @@ ResourceCacheKey.getImageCacheKey = function (options) {
     baseResource,
   );
 
-  return `image:${imageCacheKey}`;
+  const image = gltf.images[imageId];
+  const mimeType = image.mimeType;
+  const uri = image.uri ?? "";
+  const knownNonKtx =
+    /^(image\/(?:png|jpeg|webp|avif))$/i.test(mimeType ?? "") ||
+    /^(?:data:image\/(?:png|jpeg|webp|avif)[;,])|\.(?:png|jpe?g|webp|avif)(?:[?#]|$)/i.test(
+      uri,
+    );
+  const formats = options.textureCompressionFormats;
+  if (formats === undefined || (knownNonKtx && !options.isKtx2)) {
+    return `image:${imageCacheKey}`;
+  }
+
+  const targets = ["s3tc", "pvrtc", "astc", "etc", "etc1", "bc7", "rgba"]
+    .filter((format) => formats[format])
+    .join(",");
+  return `image:${imageCacheKey}-ktx2:${targets}`;
 };
 
 /**

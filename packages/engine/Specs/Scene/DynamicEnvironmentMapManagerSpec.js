@@ -7,7 +7,6 @@ import {
   Math as CesiumMath,
 } from "@cesium/core";
 import {
-  ContextLimits,
   CubeMap,
   DynamicAtmosphereLightingType,
   DynamicEnvironmentMapManager,
@@ -78,25 +77,43 @@ describe("Scene/DynamicEnvironmentMapManager", function () {
     expect(manager._mipmapLevels).toBe(0);
   });
 
+  it("keeps queued environment maps in the scene that owns them", function () {
+    const context = { maximumCubeMapSize: 2 };
+    const firstScene = { context, commandList: [] };
+    const secondScene = { context, commandList: [] };
+    const first = {};
+    const second = { owner: { isDestroyed: () => false } };
+    DynamicEnvironmentMapManager._queueCommand(first, firstScene);
+    DynamicEnvironmentMapManager._queueCommand(second, firstScene);
+    DynamicEnvironmentMapManager._updateCommandQueue(secondScene);
+
+    expect(firstScene.commandList).toEqual([first]);
+    expect(secondScene.commandList).toEqual([]);
+  });
+
   describe(
     "render tests",
     () => {
       const time = JulianDate.fromIso8601("2024-08-30T10:45:00Z");
 
-      let scene, originalMaximumCubeMapSize, manager;
+      let scene, manager;
 
       beforeAll(async () => {
         scene = await createWebGPUScene({
           skyBox: false,
         });
-        originalMaximumCubeMapSize = ContextLimits.maximumCubeMapSize;
-        // To keep tests fast, don't throttle
-        ContextLimits._maximumCubeMapSize = Number.POSITIVE_INFINITY;
       });
 
       afterAll(() => {
         scene.destroyForSpecs();
-        ContextLimits._maximumCubeMapSize = originalMaximumCubeMapSize;
+      });
+
+      beforeEach(() => {
+        spyOnProperty(
+          scene.context,
+          "maximumCubeMapSize",
+          "get",
+        ).and.returnValue(Number.POSITIVE_INFINITY);
       });
 
       afterEach(() => {

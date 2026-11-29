@@ -1,4 +1,9 @@
-import { ComponentDatatype, Matrix3, defined } from "@cesium/core";
+import {
+  ComponentDatatype,
+  Matrix3,
+  PrimitiveType,
+  defined,
+} from "@cesium/core";
 import ShaderDestination from "../../Renderer/ShaderDestination.js";
 import Buffer from "../../Renderer/Buffer.js";
 import BufferUsage from "../../Renderer/BufferUsage.js";
@@ -474,14 +479,17 @@ function generateImplicitFeatureIdAttribute(
       implicitFeatureIds,
       count,
     );
+    const hasCpuCopy =
+      !instanceDivisor &&
+      renderResources.primitiveType === PrimitiveType.POINTS;
     vertexBuffer = Buffer.createVertexBuffer({
+      keepCpuCopy: hasCpuCopy,
       context: frameState.context,
       typedArray: typedArray,
       usage: BufferUsage.STATIC_DRAW,
     });
     vertexBuffer.vertexArrayDestroyable = false;
     model._pipelineResources.push(vertexBuffer);
-    const hasCpuCopy = false;
     model.statistics.addBuffer(vertexBuffer, hasCpuCopy);
   } else {
     value = [implicitFeatureIds.offset];

@@ -46,7 +46,11 @@ export default defineConfig({
       maxDiffPixelRatio: 0.02,
     },
   },
-  updateSnapshots: updateSnapshots ? "all" : "missing",
+  updateSnapshots: updateSnapshots
+    ? "all"
+    : process.env.CI
+      ? "none"
+      : "missing",
 
   projects: [
     {

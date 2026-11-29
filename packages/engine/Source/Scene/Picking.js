@@ -432,6 +432,22 @@ Picking.prototype.pickAsync = async function (
  */
 Picking.prototype.pick = Picking.prototype.pickAsync;
 
+function encodePickFrame(context, encode) {
+  context.beginFrame();
+  const encoder = context._encoder;
+  function abort(error) {
+    if (context._encoder === encoder) {
+      context.abortFrame();
+    }
+    throw error;
+  }
+  try {
+    return encode()?.catch(abort);
+  } catch (error) {
+    return abort(error);
+  }
+}
+
 /**
  * Returns an object with information about the voxel sample rendered at
  * a particular window coordinate. Returns <code>undefined</code> if there is no
@@ -495,15 +511,13 @@ Picking.prototype.pickVoxelCoordinate = async function (
 
   context.uniformState.update(frameState);
 
-  context.beginFrame();
-  scene.updateEnvironment();
-
-  passState = pickFramebuffer.begin(drawingBufferRectangle, viewport);
-
-  scene.updateAndExecuteCommands(passState, scratchColorZero);
-  scene.resolveFramebuffers(passState);
-
-  return pickFramebuffer.readCenterPixel(drawingBufferRectangle);
+  return encodePickFrame(context, () => {
+    scene.updateEnvironment();
+    passState = pickFramebuffer.begin(drawingBufferRectangle, viewport);
+    scene.updateAndExecuteCommands(passState, scratchColorZero);
+    scene.resolveFramebuffers(passState);
+    return pickFramebuffer.readCenterPixel(drawingBufferRectangle);
+  });
 };
 
 /**
@@ -590,30 +604,32 @@ Picking.prototype.pickMetadata = async function (
   // call can detect any changes in the picked metadata description,
   // and update the derived commands for the new picked metadata
   // property
-  frameState.pickingMetadata = true;
-  frameState.pickedMetadataInfo = pickedMetadataInfo;
-  context.uniformState.update(frameState);
+  const rawMetadataPixel = await encodePickFrame(context, () => {
+    const previousMetadata = frameState.pickedMetadataInfo;
+    const previousPicking = frameState.pickingMetadata;
+    frameState.pickingMetadata = true;
+    frameState.pickedMetadataInfo = pickedMetadataInfo;
+    try {
+      context.uniformState.update(frameState);
+      scene.updateEnvironment();
+      passState = pickFramebuffer.begin(drawingBufferRectangle, viewport);
+      scene.updateAndExecuteCommands(passState, scratchColorZero);
 
-  context.beginFrame();
-  scene.updateEnvironment();
-
-  passState = pickFramebuffer.begin(drawingBufferRectangle, viewport);
-
-  scene.updateAndExecuteCommands(passState, scratchColorZero);
-
-  // When OIT is enabled, then the resolveFrameBuffers function
-  // will juggle around several frame buffers, and eventually use
-  // the "environmentState.originalFramebuffer" instead of the
-  // picking frame buffer. Skipping a million questions, just
-  // switch OIT off here:
-  const oldOIT = scene._environmentState.useOIT;
-  scene._environmentState.useOIT = false;
-  scene.resolveFramebuffers(passState);
-  scene._environmentState.useOIT = oldOIT;
-
-  const readback = pickFramebuffer.readCenterPixel(drawingBufferRectangle);
-  frameState.pickingMetadata = false;
-  const rawMetadataPixel = await readback;
+      // Resolve directly to the pick framebuffer without an OIT composite.
+      const environment = scene._environmentState;
+      const previousOIT = environment.useOIT;
+      environment.useOIT = false;
+      try {
+        scene.resolveFramebuffers(passState);
+      } finally {
+        environment.useOIT = previousOIT;
+      }
+      return pickFramebuffer.readCenterPixel(drawingBufferRectangle);
+    } finally {
+      frameState.pickingMetadata = previousPicking;
+      frameState.pickedMetadataInfo = previousMetadata;
+    }
+  });
 
   const metadataValue = MetadataPicking.decodeMetadataValues(
     pickedMetadataInfo.classProperty,
@@ -662,19 +678,23 @@ function renderTranslucentDepthForPick(scene, drawingBufferPosition) {
   );
   frameState.tilesetPassState = pickTilesetPassState;
 
-  context.beginFrame();
-  scene.updateEnvironment();
-  environmentState.renderTranslucentDepthForPick = true;
-  passState = pickDepthFramebuffer.update(
-    context,
-    drawingBufferPosition,
-    viewport,
-  );
-
-  scene.updateAndExecuteCommands(passState, scratchColorZero);
-  scene.resolveFramebuffers(passState);
-
-  context.endFrame();
+  encodePickFrame(context, () => {
+    scene.updateEnvironment();
+    const previousDepth = environmentState.renderTranslucentDepthForPick;
+    environmentState.renderTranslucentDepthForPick = true;
+    try {
+      passState = pickDepthFramebuffer.update(
+        context,
+        drawingBufferPosition,
+        viewport,
+      );
+      scene.updateAndExecuteCommands(passState, scratchColorZero);
+      scene.resolveFramebuffers(passState);
+      context.endFrame();
+    } finally {
+      environmentState.renderTranslucentDepthForPick = previousDepth;
+    }
+  });
 }
 
 const scratchPerspectiveFrustum = new PerspectiveFrustum();

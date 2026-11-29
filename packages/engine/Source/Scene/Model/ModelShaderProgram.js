@@ -10,6 +10,7 @@ import {
 } from "@cesium/core";
 import clippingPlanesShader from "../../Shaders/WebGPU/ClippingPlanes.js";
 import atmosphereCommon from "../../Shaders/WebGPU/AtmosphereCommon.js";
+import exaggerateModelHeight from "../../Shaders/WebGPU/ExaggerateModelHeight.js";
 import eyeToGeodeticDelta from "../../Shaders/WebGPU/EyeToGeodeticDelta.js";
 import imageryLayer from "../../Shaders/WebGPU/ImageryLayer.js";
 import weightedTranslucency from "../../Shaders/WebGPU/WeightedTranslucency.js";
@@ -28,6 +29,7 @@ import vectorGrid from "../../Shaders/WebGPU/VectorGrid.js";
 import createDrapedVectorShader from "../DrapedVectorShader.js";
 import DynamicAtmosphereLightingType from "../DynamicAtmosphereLightingType.js";
 import EdgeDisplayMode from "../EdgeDisplayMode.js";
+import SceneMode from "../SceneMode.js";
 import LightingModel from "./LightingModel.js";
 import createModelCustomShader from "./ModelCustomShader.js";
 import createModelMaterialExtensions from "./ModelMaterialExtensions.js";
@@ -108,9 +110,9 @@ function getInstanceTransforms(declare, resources) {
     const position2D = declare("a_position2D", "position2D");
     const positions =
       position2D === undefined
-        ? "let positionEC = (uniforms.modelView * position).xyz; var clip = uniforms.modelViewProjection * position;"
+        ? "var positionEC = (uniforms.modelView * position).xyz; var clip = uniforms.modelViewProjection * position;"
         : `let eye = uniforms.instancedModelView2D * vec4f(input.${position2D.field}, 1.0);
-           let positionEC = eye.xyz;
+           var positionEC = eye.xyz;
            var clip = uniforms.projection * eye;`;
     return {
       positions,
@@ -132,7 +134,7 @@ function getInstanceTransforms(declare, resources) {
     projected === undefined
       ? `let eye = ${position};`
       : `let eye = uniforms.instancedModelView2D * (${projected} * position);`,
-    "let positionEC = eye.xyz;",
+    "var positionEC = eye.xyz;",
     "var clip = uniforms.projection * eye;",
   ];
   const normal = legacy
@@ -550,10 +552,7 @@ function shaderForModel(resources, limits) {
       ? undefined
       : { ...attribute, field: attributeFields.get(attribute.location) };
   }
-  const pointCloudQuads =
-    resources.primitiveType === PrimitiveType.POINTS &&
-    resources.indices === undefined &&
-    !resources.instanceCount;
+  const pointCloudQuads = resources.primitiveType === PrimitiveType.POINTS;
   if (pointCloudQuads) {
     attributes.push("@builtin(vertex_index) corner: u32,");
   }
@@ -795,6 +794,8 @@ function shaderForModel(resources, limits) {
     imageryOffset += size;
     return offset;
   }
+  const hasVerticalExaggeration =
+    resources.uniformMap.u_verticalExaggerationAndRelativeHeight !== undefined;
   const uniformOffsets = {
     uv:
       activeTextures.length === 0
@@ -816,12 +817,17 @@ function shaderForModel(resources, limits) {
         )
       : undefined,
     geodetic:
-      hasClippingPolygons || drapedVectors !== undefined
+      hasClippingPolygons ||
+      drapedVectors !== undefined ||
+      hasVerticalExaggeration
         ? addUniforms(
             "geodeticEyeToEnu: mat4x4f, geodeticEye: vec4f, clippingUvTransform: vec4f, geodeticCurvature: vec4f,",
             28,
           )
         : undefined,
+    verticalExaggeration: hasVerticalExaggeration
+      ? addUniforms("verticalExaggeration: vec4f,", 4)
+      : undefined,
     feature:
       modelFeature === undefined
         ? undefined
@@ -960,6 +966,22 @@ function shaderForModel(resources, limits) {
       )
       .replace("MODEL_POSITIONS", transforms.positions)
       .replace(
+        "MODEL_EXAGGERATION_FUNCTION",
+        hasVerticalExaggeration ? exaggerateModelHeight : "",
+      )
+      .replace(
+        "MODEL_EXAGGERATION",
+        hasVerticalExaggeration
+          ? `if uniforms.verticalExaggeration.x != 1.0 {
+             positionEC = exaggerateModelHeight(
+               positionEC, uniforms.geodeticEyeToEnu, uniforms.geodeticCurvature.xy,
+               uniforms.geodeticEye.z, uniforms.verticalExaggeration.xy,
+             );
+             clip = uniforms.projection * vec4f(positionEC, 1.0);
+           }`
+          : "",
+      )
+      .replace(
         "MODEL_INSTANCE_UNIFORMS",
         [
           transforms.usesLegacyMatrices
@@ -978,6 +1000,7 @@ function shaderForModel(resources, limits) {
             vec2f(1.0, -1.0), vec2f(1.0, 1.0),
             vec2f(-1.0, -1.0), vec2f(-1.0, 1.0),
           );
+          let corner = input.corner & 3u;
           let viewDepth = max(0.0001, -positionEC.z);
           let attenuated = uniforms.pointParameters.y * uniforms.pointParameters.z / viewDepth;
           let size = select(
@@ -986,7 +1009,7 @@ function shaderForModel(resources, limits) {
             uniforms.pointViewport.w != 0.0,
           );
           let pointSize = select(${pointStyle?.size ?? "size"}, customPointSize, customPointSize > 0.0);
-          clip = vec4f(clip.xy + corners[input.corner] * pointSize * uniforms.pointViewport.xy * clip.w, clip.zw);`
+          clip = vec4f(clip.xy + corners[corner] * pointSize * uniforms.pointViewport.xy * clip.w, clip.zw);`
           : "",
       )
       .replace(
@@ -1173,6 +1196,7 @@ function shaderForModel(resources, limits) {
     hasSkin: deformation.hasSkin,
     hasClippingPlanes,
     hasClippingPolygons,
+    hasVerticalExaggeration,
     hasFog,
     usesInverseView,
     usesLegacyMatrices: transforms.usesLegacyMatrices,
@@ -1272,6 +1296,7 @@ function createBindings(options, frameState) {
     hasSkin,
     hasClippingPlanes,
     hasClippingPolygons,
+    hasVerticalExaggeration,
     hasFog,
     usesInverseView,
     usesLegacyMatrices,
@@ -1594,7 +1619,11 @@ function createBindings(options, frameState) {
         resource: uniforms.model_clippingPlanes().view,
       });
     }
-    if (hasClippingPolygons || drapedVectors !== undefined) {
+    if (
+      hasClippingPolygons ||
+      drapedVectors !== undefined ||
+      hasVerticalExaggeration
+    ) {
       Matrix4.pack(
         Matrix4.fromRotationTranslation(
           state.eyeToEnu,
@@ -1614,6 +1643,12 @@ function createBindings(options, frameState) {
         values,
         uniformOffsets.geodetic + 24,
       );
+    }
+    if (hasVerticalExaggeration) {
+      const exaggeration = uniforms.u_verticalExaggerationAndRelativeHeight();
+      values[uniformOffsets.verticalExaggeration] =
+        frameState.mode === SceneMode.SCENE3D ? exaggeration.x : 1.0;
+      values[uniformOffsets.verticalExaggeration + 1] = exaggeration.y;
     }
     if (hasClippingPolygons) {
       values[uniformOffsets.geodetic + 19] = command.owner.clippingPolygons

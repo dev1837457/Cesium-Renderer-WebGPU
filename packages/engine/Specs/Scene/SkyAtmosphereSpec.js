@@ -28,36 +28,27 @@ describe(
       scene.mode = SceneMode.SCENE3D;
     });
 
-    it("draws sky with camera in atmosphere", async function () {
-      const s = new SkyAtmosphere();
+    [
+      ["in the atmosphere", 1000, 0.2],
+      ["in space", 500000, -0.35],
+    ].forEach(([location, height, pitch]) => {
+      it(`draws sky with the camera ${location}`, async function () {
+        const atmosphere = new SkyAtmosphere();
+        const previous = scene.skyAtmosphere;
+        scene.skyAtmosphere = atmosphere;
+        scene.environmentState.isReadyForAtmosphere = true;
+        scene.camera.setView({
+          destination: Cartesian3.fromDegrees(-75.5847, 40.0397, height),
+          orientation: { heading: -CesiumMath.PI_OVER_TWO, pitch, roll: 0 },
+        });
 
-      expect(await readWebGPUScenePixels(scene)).toEqual(background);
-      scene.render();
-
-      const command = s.update(scene.frameState);
-      expect(command).toBeDefined();
-      const { context } = scene;
-      await withWebGPUValidation(context, () =>
-        context.executeOffscreen(command),
-      );
-
-      s.destroy();
-    });
-
-    it("draws sky with camera in space", async function () {
-      const s = new SkyAtmosphere();
-
-      expect(await readWebGPUScenePixels(scene)).toEqual(background);
-      scene.render();
-
-      const command = s.update(scene.frameState);
-      expect(command).toBeDefined();
-      const { context } = scene;
-      await withWebGPUValidation(context, () =>
-        context.executeOffscreen(command),
-      );
-
-      s.destroy();
+        try {
+          expect(await readWebGPUScenePixels(scene)).not.toEqual(background);
+        } finally {
+          scene.skyAtmosphere = previous;
+          atmosphere.destroy();
+        }
+      });
     });
 
     it("draws sky with dynamic lighting (scene light source)", async function () {

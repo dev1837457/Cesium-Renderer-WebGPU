@@ -1,4 +1,4 @@
-import { RuntimeError, clone } from "@cesium/core";
+import { PixelFormat, RuntimeError, clone } from "@cesium/core";
 import {
   GltfImageLoader,
   GltfTextureLoader,
@@ -364,7 +364,7 @@ describe(
       expect(textureLoader.texture.gpuTexture.mipLevelCount).toBe(3);
     });
 
-    it("loads KTX2/Basis texture with incompatible mipmap sampler", async function () {
+    it("loads KTX2/Basis texture without mipmaps using the device compression profile", async function () {
       if (!scene.context.supportsBasis) {
         return;
       }
@@ -384,19 +384,82 @@ describe(
         supportedImageFormats: new SupportedImageFormats({
           basis: true,
         }),
+        textureCompressionFormats: scene.context.textureCompressionFormats,
         asynchronous: false,
       });
 
       await textureLoader.load();
       await waitForLoaderProcess(textureLoader, scene);
 
+      const { s3tc, astc, etc, bc7 } = scene.context.textureCompressionFormats;
+      const compressed = s3tc || astc || etc || bc7;
       expect(GltfLoaderUtil.createSampler).toHaveBeenCalledWith({
         gltf: gltfKtx2MissingMipmap,
         textureInfo: gltf.materials[0].emissiveTexture,
-        compressedTextureNoMipmap: true,
+        compressedTextureNoMipmap: compressed,
       });
       expect(textureLoader.texture.sampler.minificationFilter).toBe(
-        TextureMinificationFilter.NEAREST,
+        compressed
+          ? TextureMinificationFilter.NEAREST
+          : TextureMinificationFilter.NEAREST_MIPMAP_NEAREST,
+      );
+    });
+
+    it("keeps decoded KTX2 images separate across compression profiles", async function () {
+      if (!scene.context.supportsBasis) {
+        return;
+      }
+
+      const options = {
+        gltf: gltfKtx2,
+        imageId: 1,
+        gltfResource,
+        baseResource: gltfKtx2BaseResource,
+      };
+      const bc = ResourceCache.getImageLoader({
+        ...options,
+        textureCompressionFormats: { s3tc: true, rgba: true },
+      });
+      const rgba = ResourceCache.getImageLoader({
+        ...options,
+        textureCompressionFormats: { rgba: true },
+      });
+      await Promise.all([bc.load(), rgba.load()]);
+
+      expect(PixelFormat.isCompressedFormat(bc.image.internalFormat)).toBe(
+        true,
+      );
+      expect(rgba.image.internalFormat).toBe(PixelFormat.RGBA);
+    });
+
+    it("generates mipmaps for a single-level KTX2 RGBA fallback", async function () {
+      if (!scene.context.supportsBasis) {
+        return;
+      }
+      const gltfWithMipmapSampler = clone(gltfKtx2, true);
+      gltfWithMipmapSampler.samplers[0].minFilter =
+        TextureMinificationFilter.NEAREST_MIPMAP_NEAREST;
+      const textureLoader = ResourceCache.getTextureLoader({
+        gltf: gltfWithMipmapSampler,
+        textureInfo: gltfWithMipmapSampler.materials[0].emissiveTexture,
+        gltfResource,
+        baseResource: gltfKtx2BaseResource,
+        supportedImageFormats: new SupportedImageFormats({ basis: true }),
+        frameState: {
+          context: {
+            id: scene.context.id,
+            textureCompressionFormats: { rgba: true },
+          },
+        },
+        asynchronous: false,
+      });
+
+      await textureLoader.load();
+      await waitForLoaderProcess(textureLoader, scene);
+
+      expect(textureLoader.texture.gpuTexture.mipLevelCount).toBe(3);
+      expect(textureLoader.texture.sampler.minificationFilter).toBe(
+        TextureMinificationFilter.NEAREST_MIPMAP_NEAREST,
       );
     });
 

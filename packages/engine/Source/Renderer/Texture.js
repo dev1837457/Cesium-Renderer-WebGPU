@@ -10,6 +10,7 @@ import {
 } from "@cesium/core";
 
 const sampleTypes = new WeakMap();
+const attachmentRevisions = new WeakMap();
 
 const integerFormatChannels = {
   [PixelFormat.RED_INTEGER]: "r",
@@ -307,6 +308,10 @@ class Texture {
     return sampleTypes.get(view);
   }
 
+  static getAttachmentRevision(device) {
+    return attachmentRevisions.get(device) ?? 0;
+  }
+
   _allocateTexture(mipLevelCount) {
     this.mipLevelCount = mipLevelCount;
     this.gpuTexture = this._device.createTexture({
@@ -337,6 +342,10 @@ class Texture {
       { texture: baseTexture },
       { texture: this.gpuTexture },
       [this.width, this.height, this.layers],
+    );
+    attachmentRevisions.set(
+      this._device,
+      Texture.getAttachmentRevision(this._device) + 1,
     );
     context.destroyAfterFrame(baseTexture);
   }

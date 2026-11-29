@@ -91,18 +91,20 @@ fn getTileAndUvCoordinate(positionEC: vec3f) -> TileAndUvCoordinate {
   return TileAndUvCoordinate(vec4i(tile, camera.w), uv);
 }
 
-fn getStep(sample: SampleData, local: Ray, bounds: RayShapeIntersection, position: vec3f, time: f32) -> vec4f {
+fn getStep(
+  sample: SampleData, local: Ray, bounds: RayShapeIntersection, position: vec3f,
+  time: f32, dimensions: vec3f, rootVoxelSize: vec3f,
+) -> vec4f {
   let gradientMatrix = convertLocalToShapeSpaceDerivative(position);
   let gradient = local.direction * gradientMatrix;
-  var tileScale = 1.0;
+  var size = rootVoxelSize;
   if (!ROOT_TILE_ONLY) {
-    tileScale = exp2(f32(sample.tileCoordinates.w));
+    size *= exp2(-f32(sample.tileCoordinates.w));
   }
-  let size = scaleShapeUvToShapeSpace(1.0 / (tileScale * vec3f(uniforms.dimensions.xyz)));
   let moving = abs(gradient) > vec3f(0.00000000001);
   let stepAlongRay = select(vec3f(VOXEL_INFINITY), size / abs(gradient), moving);
   let direction = sign(gradient);
-  let samplePosition = sample.tileUv * vec3f(uniforms.dimensions.xyz);
+  let samplePosition = sample.tileUv * dimensions;
   let entry = select(ceil(samplePosition), floor(samplePosition), direction > vec3f(0.0));
   let exit = entry + direction;
   let entryTimes = select(vec3f(-VOXEL_INFINITY), -abs(entry - samplePosition) * stepAlongRay, moving);
@@ -197,6 +199,10 @@ fn raymarch(position: vec4f, pickMode: i32) -> vec4f {
 
   let maximumOpacity = select(0.98, 0.1, pickMode == 2);
   let statistics = getMetadataStatistics();
+  // Each subdivision scales all axes by the same power of two. Compute the
+  // shape-space conversion once per ray, outside the sample loop.
+  let dimensions = vec3f(uniforms.dimensions.xyz);
+  let rootVoxelSize = scaleShapeUvToShapeSpace(1.0 / dimensions);
   var time = interval.entry.w;
   var positionEC = eye.position + time * eye.direction;
   var octreeSample = traverseOctreeFromBeginning(getTileAndUvCoordinate(positionEC));
@@ -204,7 +210,7 @@ fn raymarch(position: vec4f, pickMode: i32) -> vec4f {
   for (var i = 0; i < 1000; i++) {
     let sample = octreeSample.samples[0];
     let positionLocal = local.position + time * local.direction;
-    let step = getStep(sample, local, interval, positionLocal, time);
+    let step = getStep(sample, local, interval, positionLocal, time, dimensions, rootVoxelSize);
     let normal = select(-eye.direction, normalize(step.xyz), dot(step.xyz, step.xyz) > 0.0);
     let metadata = sampleMetadata(octreeSample.samples);
     let voxel = VoxelSample(local.direction, step.w, i, sample.megatextureIndex, getSampleIndex(sample), intersections.distanceToDepthBuffer - time);

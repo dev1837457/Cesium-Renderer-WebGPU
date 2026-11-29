@@ -104,6 +104,7 @@ describe(
 
     it("sets and gets entries in the table with float attributes", function () {
       const context = {
+        maximumTextureSize: 4096,
         floatingPointTexture: true,
       };
       batchTable = new BatchTable(context, floatAttributes, 5);
@@ -130,6 +131,7 @@ describe(
 
     it("sets and gets entries in the table with float attributes and forced packing", function () {
       const context = {
+        maximumTextureSize: 4096,
         floatingPointTexture: false,
       };
       batchTable = new BatchTable(context, floatAttributes, 5);

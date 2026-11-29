@@ -756,14 +756,14 @@ describe("Scene/BillboardCollection", function () {
   it("setImageSubRegion throws without an id", function () {
     const b = billboards.add();
     expect(function () {
-      b.setImage(undefined, {});
+      b.setImageSubRegion(undefined, {});
     }).toThrowDeveloperError();
   });
 
   it("setImageSubRegion throws without a sub-region", function () {
     const b = billboards.add();
     expect(function () {
-      b.setImage("", undefined);
+      b.setImageSubRegion("", undefined);
     }).toThrowDeveloperError();
   });
 

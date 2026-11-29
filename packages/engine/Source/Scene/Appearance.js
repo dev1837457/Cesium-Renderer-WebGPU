@@ -132,6 +132,9 @@ Object.defineProperties(Appearance.prototype, {
  * Procedurally creates the full GLSL fragment shader source for this appearance
  * taking into account {@link Appearance#fragmentShaderSource} and {@link Appearance#material}.
  *
+ * WebGPU rendering uses the appearance and material WGSL callbacks.
+ * This method returns the combined legacy GLSL source for existing callers.
+ *
  * @returns {string} The full GLSL fragment shader source.
  */
 Appearance.prototype.getFragmentShaderSource = function () {

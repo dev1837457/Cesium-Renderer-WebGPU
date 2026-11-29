@@ -5,9 +5,7 @@ import {
   ModelColorPipelineStage,
   Pass,
   RenderState,
-  ShaderBuilder,
 } from "../../../index.js";
-import ShaderBuilderTester from "../../../../../Specs/ShaderBuilderTester.js";
 
 describe(
   "Scene/Model/ModelColorPipelineStage",
@@ -16,7 +14,6 @@ describe(
       const defaultAlphaOptions = new ModelAlphaOptions();
       defaultAlphaOptions.pass = Pass.OPAQUE;
       return {
-        shaderBuilder: new ShaderBuilder(),
         uniformMap: {},
         model: mockModel,
         alphaOptions: defaultAlphaOptions,
@@ -31,17 +28,8 @@ describe(
       };
 
       const renderResources = mockRenderResources(mockModel);
-      const shaderBuilder = renderResources.shaderBuilder;
 
       ModelColorPipelineStage.process(renderResources, mockModel);
-
-      ShaderBuilderTester.expectHasFragmentDefines(shaderBuilder, [
-        "HAS_MODEL_COLOR",
-      ]);
-      ShaderBuilderTester.expectHasFragmentUniforms(shaderBuilder, [
-        "uniform vec4 model_color;",
-        "uniform float model_colorBlend;",
-      ]);
 
       expect(renderResources.alphaOptions.pass).toBe(Pass.OPAQUE);
 
@@ -63,17 +51,8 @@ describe(
       };
 
       const renderResources = mockRenderResources(mockModel);
-      const shaderBuilder = renderResources.shaderBuilder;
 
       ModelColorPipelineStage.process(renderResources, mockModel);
-
-      ShaderBuilderTester.expectHasFragmentDefines(shaderBuilder, [
-        "HAS_MODEL_COLOR",
-      ]);
-      ShaderBuilderTester.expectHasFragmentUniforms(shaderBuilder, [
-        "uniform vec4 model_color;",
-        "uniform float model_colorBlend;",
-      ]);
 
       expect(renderResources.alphaOptions.pass).toBe(Pass.TRANSLUCENT);
 

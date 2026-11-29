@@ -6,11 +6,7 @@ import {
   PixelDatatype,
   PixelFormat,
 } from "@cesium/core";
-import {
-  ContextLimits,
-  PostProcessStage,
-  PostProcessStageSampleMode,
-} from "../../index.js";
+import { PostProcessStage, PostProcessStageSampleMode } from "../../index.js";
 import { createWebGPUScene } from "../../../../Specs/createScene.js";
 import {
   expectWebGPUPixels,
@@ -308,8 +304,9 @@ describe(
     it("clamps the selected id texture to the maximum texture size", function () {
       const stage = scene.postProcessStages.add(createSelectedStage());
 
-      const maximumTextureSize = ContextLimits.maximumTextureSize;
-      ContextLimits._maximumTextureSize = 2;
+      spyOnProperty(scene.context, "maximumTextureSize", "get").and.returnValue(
+        2,
+      );
 
       const pickId = { color: Color.fromBytes(1, 2, 3, 255) };
       stage.selected = [
@@ -323,17 +320,13 @@ describe(
       return pollToPromise(function () {
         scene.renderForSpecs();
         return stage.ready;
-      })
-        .then(function () {
-          expect(stage._selectedIdTexture.width).toEqual(2);
-          expect(PostProcessStage._oneTimeWarning).toHaveBeenCalledWith(
-            "postProcessStageSelectedTextureSize",
-            "The number of selected feature ids (3) exceeds the maximum texture size (2). Features beyond the limit will not have the post-process effect applied.",
-          );
-        })
-        .finally(function () {
-          ContextLimits._maximumTextureSize = maximumTextureSize;
-        });
+      }).then(function () {
+        expect(stage._selectedIdTexture.width).toEqual(2);
+        expect(PostProcessStage._oneTimeWarning).toHaveBeenCalledWith(
+          "postProcessStageSelectedTextureSize",
+          "The number of selected feature ids (3) exceeds the maximum texture size (2). Features beyond the limit will not have the post-process effect applied.",
+        );
+      });
     });
 
     it("destroys", function () {

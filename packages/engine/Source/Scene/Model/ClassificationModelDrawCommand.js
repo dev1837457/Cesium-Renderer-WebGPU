@@ -5,9 +5,11 @@ import {
   Matrix4,
   addAllToArray,
 } from "@cesium/core";
+import VerticalExaggerationPipelineStage from "./VerticalExaggerationPipelineStage.js";
 import DrawCommand from "../../Renderer/DrawCommand.js";
 import Pass from "../../Renderer/Pass.js";
 import RenderState from "../../Renderer/RenderState.js";
+import SceneMode from "../SceneMode.js";
 import BlendingState from "../BlendingState.js";
 import ClassificationType from "../ClassificationType.js";
 import DepthFunction from "../DepthFunction.js";
@@ -482,6 +484,17 @@ ClassificationModelDrawCommand.prototype.pushCommands = function (
   frameState,
   result,
 ) {
+  if (
+    this._model.hasVerticalExaggeration &&
+    frameState.mode === SceneMode.SCENE3D
+  ) {
+    VerticalExaggerationPipelineStage.updateBounds(
+      this._runtimePrimitive.boundingSphere,
+      this._modelMatrix,
+      frameState,
+      this._boundingVolume,
+    );
+  }
   const passes = frameState.passes;
   if (passes.render) {
     if (this._useDebugWireframe) {

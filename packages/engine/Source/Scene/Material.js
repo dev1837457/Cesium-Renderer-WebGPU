@@ -594,8 +594,8 @@ Material.prototype.update = function (context) {
     const uniformDimensionsName = `${uniformId}Dimensions`;
     if (this.uniforms.hasOwnProperty(uniformDimensionsName)) {
       const uniformDimensions = this.uniforms[uniformDimensionsName];
-      uniformDimensions.x = texture._width;
-      uniformDimensions.y = texture._height;
+      uniformDimensions.x = texture.width;
+      uniformDimensions.y = texture.height;
     }
   }
 
@@ -957,8 +957,8 @@ function createTexture2DUpdateFunction(uniformId) {
       uniformDimensionsName = `${uniformId}Dimensions`;
       if (uniforms.hasOwnProperty(uniformDimensionsName)) {
         uniformDimensions = uniforms[uniformDimensionsName];
-        uniformDimensions.x = uniformValue._width;
-        uniformDimensions.y = uniformValue._height;
+        uniformDimensions.x = uniformValue.width;
+        uniformDimensions.y = uniformValue.height;
       }
 
       return;
@@ -981,8 +981,8 @@ function createTexture2DUpdateFunction(uniformId) {
       uniformDimensionsName = `${uniformId}Dimensions`;
       if (uniforms.hasOwnProperty(uniformDimensionsName)) {
         uniformDimensions = uniforms[uniformDimensionsName];
-        uniformDimensions.x = texture._width;
-        uniformDimensions.y = texture._height;
+        uniformDimensions.x = texture.width;
+        uniformDimensions.y = texture.height;
       }
     }
 
@@ -1007,7 +1007,7 @@ function createTexture2DUpdateFunction(uniformId) {
 
     // If we get to this point, the image should be a string URL or Resource.
     // Don't wait on the promise to resolve, just start loading the image and poll status from the update loop.
-    loadTexture2DImageForUniform(material, uniformId);
+    loadTexture2DImageForUniform(material, uniformId, context);
   };
 }
 
@@ -1017,11 +1017,12 @@ function createTexture2DUpdateFunction(uniformId) {
  *
  * @param {Material} material The material to load the texture for.
  * @param {string} uniformId The ID of the uniform of the image.
+ * @param {Context} [context] The destination rendering context, if available.
  * @returns A promise that resolves when the image is loaded, or a resolved promise if image loading is not necessary.
  *
  * @private
  */
-function loadTexture2DImageForUniform(material, uniformId) {
+function loadTexture2DImageForUniform(material, uniformId, context) {
   const uniforms = material.uniforms;
   const uniformValue = uniforms[uniformId];
   if (uniformValue === Material.DefaultImageId) {
@@ -1049,7 +1050,7 @@ function loadTexture2DImageForUniform(material, uniformId) {
 
   let promise;
   if (ktx2Regex.test(resource.url)) {
-    promise = loadKTX2(resource.url);
+    promise = loadKTX2(resource.url, context?.textureCompressionFormats);
   } else {
     promise = resource.fetchImage();
   }

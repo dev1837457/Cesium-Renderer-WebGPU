@@ -132,6 +132,34 @@ async function tiles(C, scene, path, displayGlobe) {
   };
 }
 
+async function voxels(C, scene, orthographic) {
+  const provider = await C.Cesium3DTilesVoxelProvider.fromUrl(
+    `${tilesData}/Voxel/VoxelEllipsoid3DTiles/tileset.json`,
+  );
+  const primitive = scene.primitives.add(new C.VoxelPrimitive({ provider }));
+  const camera = scene.camera;
+  camera.position = new C.Cartesian3(-10, -10, -10);
+  camera.direction = C.Cartesian3.normalize(
+    new C.Cartesian3(1, 1, 1),
+    new C.Cartesian3(),
+  );
+  camera.up = C.Cartesian3.normalize(
+    new C.Cartesian3(-1, -1, 2),
+    new C.Cartesian3(),
+  );
+  if (orthographic) {
+    camera.switchToOrthographicFrustum();
+    camera.frustum.width =
+      2.0 * C.Cartesian3.magnitude(camera.position) * Math.tan(Math.PI / 6);
+  }
+  return {
+    ready: () => primitive.ready && scene.frameState.commandList.length > 0,
+  };
+}
+
+// Leave the rotating set of workloads stable for historical comparisons.
+export const optionalWorkloads = ["streaming-tiles", "voxels-orthographic"];
+
 export const workloads = {
   "moving-points"(C, scene) {
     return points(C, scene, 320, 32, C.BlendOption.OPAQUE);
@@ -302,6 +330,81 @@ export const workloads = {
       }),
     };
   },
+  async "streaming-tiles"(C, scene) {
+    const paths = [
+      "Batched/BatchedTextured",
+      "Instanced/InstancedTextured",
+      "Batched/BatchedWGS84",
+      "Batched/BatchedWithBatchTable",
+    ];
+    const manifests = await Promise.all(
+      paths.map((path) =>
+        C.Cesium3DTileset.fromUrl(`${tilesData}/${path}/tileset.json`, {
+          cacheBytes: 0,
+          cullRequestsWhileMoving: false,
+        }),
+      ),
+    );
+    const origin = C.Cartesian3.clone(manifests[0].boundingSphere.center);
+    const frame = C.FixedFrameTransforms.eastNorthUpToFixedFrame(origin);
+    const radius = Math.max(
+      ...manifests.map((tileset) => tileset.boundingSphere.radius),
+    );
+    const centers = [];
+    let loads = 0;
+    let unloads = 0;
+    const tileLoaded = () => loads++;
+    const tileUnloaded = () => unloads++;
+    let peakContentBytes = 0;
+    for (const [index, tileset] of manifests.entries()) {
+      const local = new C.Cartesian3(radius * 100 * index, 0, 0);
+      const center = C.Matrix4.multiplyByPoint(
+        frame,
+        local,
+        new C.Cartesian3(),
+      );
+      centers.push(center);
+      tileset.modelMatrix = C.Matrix4.fromTranslation(
+        C.Cartesian3.subtract(
+          center,
+          tileset.boundingSphere.center,
+          new C.Cartesian3(),
+        ),
+      );
+      tileset.tileLoad.addEventListener(tileLoaded);
+      tileset.tileUnload.addEventListener(tileUnloaded);
+      scene.primitives.add(tileset);
+    }
+    const offset = new C.HeadingPitchRange(0, -Math.PI / 2, radius * 4);
+    let current = 0;
+    scene.camera.viewBoundingSphere(
+      new C.BoundingSphere(centers[0], radius),
+      offset,
+    );
+    return {
+      ready: () => manifests[0].tilesLoaded && loads > 0,
+      move(frame) {
+        const next = Math.floor(frame / 12) % centers.length;
+        if (current !== next) {
+          current = next;
+          scene.camera.viewBoundingSphere(
+            new C.BoundingSphere(centers[next], radius),
+            offset,
+          );
+        }
+        peakContentBytes = Math.max(
+          peakContentBytes,
+          manifests.reduce(
+            (bytes, tileset) => bytes + tileset.totalMemoryUsageInBytes,
+            0,
+          ),
+        );
+      },
+      streamMetrics() {
+        return { loads, unloads, peakContentBytes, ...tileMemory(manifests) };
+      },
+    };
+  },
   async "shadowed-tiles"(C, scene) {
     scene.shadowMap.enabled = true;
     return tiles(C, scene, "Batched/BatchedTextured", true);
@@ -343,23 +446,11 @@ export const workloads = {
   "gaussian-splats"(C, scene) {
     return tiles(C, scene, "GaussianSplats/sh_unit_cube", false);
   },
-  async voxels(C, scene) {
-    const provider = await C.Cesium3DTilesVoxelProvider.fromUrl(
-      `${tilesData}/Voxel/VoxelEllipsoid3DTiles/tileset.json`,
-    );
-    const primitive = scene.primitives.add(new C.VoxelPrimitive({ provider }));
-    scene.camera.position = new C.Cartesian3(-10, -10, -10);
-    scene.camera.direction = C.Cartesian3.normalize(
-      new C.Cartesian3(1, 1, 1),
-      new C.Cartesian3(),
-    );
-    scene.camera.up = C.Cartesian3.normalize(
-      new C.Cartesian3(-1, -1, 2),
-      new C.Cartesian3(),
-    );
-    return {
-      ready: () => primitive.ready && scene.frameState.commandList.length > 0,
-    };
+  voxels(C, scene) {
+    return voxels(C, scene, false);
+  },
+  "voxels-orthographic"(C, scene) {
+    return voxels(C, scene, true);
   },
   async "animated-model"(C, scene) {
     const start = performance.now();

@@ -10,7 +10,6 @@ import {
   defined,
   destroyObject,
 } from "@cesium/core";
-import ContextLimits from "../Renderer/ContextLimits.js";
 import Sampler from "../Renderer/Sampler.js";
 import Texture from "../Renderer/Texture.js";
 
@@ -96,7 +95,7 @@ function BatchTable(context, attributes, numberOfInstances) {
 
   const stride = getStride(offsets, attributes, packFloats);
   const maxNumberOfInstancesPerRow = Math.floor(
-    ContextLimits.maximumTextureSize / stride,
+    context.maximumTextureSize / stride,
   );
 
   const instancesPerWidth = Math.min(

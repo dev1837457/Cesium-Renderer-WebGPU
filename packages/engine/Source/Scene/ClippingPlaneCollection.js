@@ -16,7 +16,6 @@ import {
   defined,
   destroyObject,
 } from "@cesium/core";
-import ContextLimits from "../Renderer/ContextLimits.js";
 import Sampler from "../Renderer/Sampler.js";
 import Texture from "../Renderer/Texture.js";
 import ClippingPlane from "./ClippingPlane.js";
@@ -451,8 +450,8 @@ function packPlanesAsFloats(clippingPlaneCollection, startIndex, endIndex) {
   }
 }
 
-function computeTextureResolution(pixelsNeeded, result) {
-  const maxSize = ContextLimits.maximumTextureSize;
+function computeTextureResolution(pixelsNeeded, context, result) {
+  const maxSize = context.maximumTextureSize;
   result.x = Math.min(pixelsNeeded, maxSize);
   result.y = Math.ceil(pixelsNeeded / result.x);
   return result;
@@ -503,6 +502,7 @@ ClippingPlaneCollection.prototype.update = function (frameState) {
   if (!defined(clippingPlanesTexture)) {
     const requiredResolution = computeTextureResolution(
       pixelsNeeded,
+      context,
       textureResolutionScratch,
     );
     // Allocate twice as much space as needed to avoid frequent texture reallocation.
@@ -721,7 +721,11 @@ ClippingPlaneCollection.getTextureResolution = function (
   const pixelsNeeded = ClippingPlaneCollection.useFloatTexture(context)
     ? clippingPlaneCollection.length
     : clippingPlaneCollection.length * 2;
-  const requiredResolution = computeTextureResolution(pixelsNeeded, result);
+  const requiredResolution = computeTextureResolution(
+    pixelsNeeded,
+    context,
+    result,
+  );
 
   // Allocate twice as much space as needed to avoid frequent texture reallocation.
   requiredResolution.y *= 2;

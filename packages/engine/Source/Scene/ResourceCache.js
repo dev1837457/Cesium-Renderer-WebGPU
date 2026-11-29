@@ -695,6 +695,8 @@ ResourceCache.getImageLoader = function (options) {
     imageId: imageId,
     gltfResource: gltfResource,
     baseResource: baseResource,
+    isKtx2: options.isKtx2,
+    textureCompressionFormats: options.textureCompressionFormats,
   });
 
   let imageLoader = ResourceCache.get(cacheKey);
@@ -709,6 +711,8 @@ ResourceCache.getImageLoader = function (options) {
     gltfResource: gltfResource,
     baseResource: baseResource,
     cacheKey: cacheKey,
+    isKtx2: options.isKtx2,
+    textureCompressionFormats: options.textureCompressionFormats,
   });
 
   return ResourceCache.add(imageLoader);
@@ -773,6 +777,7 @@ ResourceCache.getTextureLoader = function (options) {
     supportedImageFormats: supportedImageFormats,
     cacheKey: cacheKey,
     asynchronous: asynchronous,
+    textureCompressionFormats: frameState.context.textureCompressionFormats,
   });
 
   return ResourceCache.add(textureLoader);

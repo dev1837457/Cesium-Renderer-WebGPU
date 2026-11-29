@@ -17,7 +17,6 @@ import Texture from "../Renderer/Texture.js";
 import TextureWrap from "../Renderer/TextureWrap.js";
 import TextureMagnificationFilter from "../Renderer/TextureMagnificationFilter.js";
 import TextureMinificationFilter from "../Renderer/TextureMinificationFilter.js";
-import ContextLimits from "../Renderer/ContextLimits.js";
 import MetadataComponentType from "./MetadataComponentType.js";
 import MetadataType from "./MetadataType.js";
 
@@ -176,7 +175,7 @@ function createTextureForPropertyTable(
     return undefined;
   }
 
-  const maxTextureSize = ContextLimits.maximumTextureSize;
+  const maxTextureSize = context.maximumTextureSize;
   const textureWidth = Math.min(numFeatures, maxTextureSize);
   const totalTexels = numGpuCompatibleProperties * numFeatures;
   const textureHeight = Math.ceil(totalTexels / textureWidth);
@@ -184,7 +183,7 @@ function createTextureForPropertyTable(
   if (textureHeight > maxTextureSize) {
     oneTimeWarning(
       "PropertyTableTextureExceedsMaximumSize",
-      `Cannot create a texture for the property table "${propertyTable.name}" because it exceeds the maximum texture size of ${ContextLimits.maximumTextureSize}.`,
+      `Cannot create a texture for the property table "${propertyTable.name}" because it exceeds the maximum texture size of ${maxTextureSize}.`,
     );
     return undefined;
   }

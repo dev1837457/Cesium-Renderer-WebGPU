@@ -28,7 +28,6 @@ import {
 } from "@cesium/core";
 import FeatureDetection from "../Core/FeatureDetection.js";
 import ClearCommand from "../Renderer/ClearCommand.js";
-import ContextLimits from "../Renderer/ContextLimits.js";
 import CubeMap from "../Renderer/CubeMap.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Framebuffer from "../Renderer/Framebuffer.js";
@@ -614,12 +613,11 @@ function resize(shadowMap, size) {
   const passes = shadowMap._passes;
   const numberOfPasses = passes.length;
   const textureSize = shadowMap._textureSize;
+  const { maximumCubeMapSize, maximumTextureSize } =
+    shadowMap._clearPassState.context;
 
   if (shadowMap._isPointLight) {
-    size =
-      ContextLimits.maximumCubeMapSize >= size
-        ? size
-        : ContextLimits.maximumCubeMapSize;
+    size = maximumCubeMapSize >= size ? size : maximumCubeMapSize;
     textureSize.x = size;
     textureSize.y = size;
     const faceViewport = new BoundingRectangle(0, 0, size, size);
@@ -633,10 +631,7 @@ function resize(shadowMap, size) {
     // +----+
     // |  1 |
     // +----+
-    size =
-      ContextLimits.maximumTextureSize >= size
-        ? size
-        : ContextLimits.maximumTextureSize;
+    size = maximumTextureSize >= size ? size : maximumTextureSize;
     textureSize.x = size;
     textureSize.y = size;
     passes[0].passState.viewport = new BoundingRectangle(0, 0, size, size);
@@ -646,10 +641,7 @@ function resize(shadowMap, size) {
     // +----+----+
     // |  1 |  2 |
     // +----+----+
-    size =
-      ContextLimits.maximumTextureSize >= size * 2
-        ? size
-        : ContextLimits.maximumTextureSize / 2;
+    size = maximumTextureSize >= size * 2 ? size : maximumTextureSize / 2;
     textureSize.x = size * 2;
     textureSize.y = size * 2;
     passes[0].passState.viewport = new BoundingRectangle(0, 0, size, size);

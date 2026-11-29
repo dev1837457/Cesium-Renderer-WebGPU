@@ -1,6 +1,34 @@
 import { test, expect } from "./test.js";
 import { compareCanvases, hasUpstream, openUpstream } from "./visualParity.js";
 
+test("visual parity rejects sparse foreground in the wrong region", async ({
+  page,
+}, testInfo) => {
+  const images = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 100;
+    const context = canvas.getContext("2d");
+    return [20, 80].map((x) => {
+      context.fillStyle = "black";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.fillStyle = "rgb(64, 64, 64)";
+      context.fillRect(x, 50, 8, 5);
+      return canvas.toDataURL("image/png").split(",")[1];
+    });
+  });
+  const [actual, reference] = images.map((base64) =>
+    Buffer.from(base64, "base64"),
+  );
+  await expect(
+    compareCanvases(page, actual, reference, testInfo, {
+      changedRatio: 0.009,
+      meanError: 0.65,
+      minimumVisibleRatio: 0.003,
+      minimumForegroundOverlap: 0.5,
+    }),
+  ).rejects.toThrow(/Foreground overlap/);
+});
+
 for (const workload of [
   "textured-tiles",
   "textured-tiles-no-globe",
@@ -37,7 +65,12 @@ for (const workload of [
         webgl.screenshot,
         testInfo,
         workload === "point-cloud"
-          ? { changedRatio: 0.009, meanError: 0.65, minimumVisibleRatio: 0.003 }
+          ? {
+              changedRatio: 0.009,
+              meanError: 0.65,
+              minimumVisibleRatio: 0.003,
+              minimumForegroundOverlap: 0.5,
+            }
           : { changedRatio: 0.12, meanError: 12 },
       );
       if (workload.startsWith("textured-tiles")) {

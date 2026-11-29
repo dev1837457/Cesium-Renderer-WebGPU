@@ -68,7 +68,7 @@ function declareAttributes(
       let value = "vec2f(0.5)";
       if (pointCloudQuads) {
         outputs.push(`@interpolate(linear) pointCoord: vec2f,`);
-        values.push("corners[input.corner] * vec2f(0.5, -0.5) + vec2f(0.5),");
+        values.push("corners[corner] * vec2f(0.5, -0.5) + vec2f(0.5),");
         value = "input.pointCoord";
       }
       fragment.set(name, { type: "vec2f", value });

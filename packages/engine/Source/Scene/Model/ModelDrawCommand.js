@@ -9,6 +9,7 @@ import {
   clone,
   defined,
 } from "@cesium/core";
+import VerticalExaggerationPipelineStage from "./VerticalExaggerationPipelineStage.js";
 import DrawCommand from "../../Renderer/DrawCommand.js";
 import Pass from "../../Renderer/Pass.js";
 import RenderState from "../../Renderer/RenderState.js";
@@ -565,6 +566,17 @@ function updateDebugShowBoundingVolume(drawCommand) {
  * @private
  */
 ModelDrawCommand.prototype.pushCommands = function (frameState, result) {
+  if (
+    this._model.hasVerticalExaggeration &&
+    frameState.mode === SceneMode.SCENE3D
+  ) {
+    VerticalExaggerationPipelineStage.updateBounds(
+      this._runtimePrimitive.boundingSphere,
+      this._modelMatrix,
+      frameState,
+      this._boundingVolume,
+    );
+  }
   const use2D = shouldUse2DCommands(this, frameState);
 
   if (use2D && !this._has2DCommands) {

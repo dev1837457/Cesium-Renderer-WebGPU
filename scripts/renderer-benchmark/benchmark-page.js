@@ -139,7 +139,9 @@ export async function run({
   canvas.width = width;
   canvas.height = height;
   document.body.append(canvas);
+  const adapterStart = performance.now();
   const adapter = webgpu ? await navigator.gpu.requestAdapter() : undefined;
+  const adapterProbeMs = webgpu ? performance.now() - adapterStart : undefined;
   const useTimestamps = adapter?.features.has("timestamp-query");
   const options = {
     canvas,
@@ -199,13 +201,18 @@ export async function run({
   }
   const hasCommands = () => scene.frameState.commandList.length > 0;
   let firstDrawSubmittedMs;
+  let navigationToFirstDrawGpuFinishedMs;
   const deadline = performance.now() + 15000;
   let ready;
   do {
     await nextFrame();
     render(false);
     if (hasCommands()) {
-      firstDrawSubmittedMs ??= performance.now() - benchmarkStart;
+      if (firstDrawSubmittedMs === undefined) {
+        firstDrawSubmittedMs = performance.now() - benchmarkStart;
+        await finish();
+        navigationToFirstDrawGpuFinishedMs = performance.now();
+      }
     }
     ready = hasCommands() && (fixture.ready?.() ?? true);
   } while (!ready && performance.now() < deadline);
@@ -213,8 +220,18 @@ export async function run({
     throw new Error(`Timed out waiting for visible commands in ${workload}.`);
   }
   await finish();
-  const readyMs = performance.now() - benchmarkStart;
+  const navigationToReadyMs = performance.now();
+  const readyMs = navigationToReadyMs - benchmarkStart;
+  const scriptLoadMs = performance.measure(
+    "cesium-script",
+    "cesium-script-start",
+    "cesium-script-loaded",
+  ).duration;
   const loading = {
+    scriptLoadMs,
+    adapterProbeMs,
+    navigationToFirstDrawGpuFinishedMs,
+    navigationToReadyMs,
     sceneInitializationMs,
     setupMs,
     firstDrawSubmittedMs,
@@ -381,6 +398,7 @@ export async function run({
     commands,
     msaaSamples: scene.msaaSamples,
     loading,
+    streaming: fixture.streamMetrics?.(),
     cpuSamplesMs: profile ? cpu.slice() : undefined,
     cpuCommandCounts,
     cpuFrameMs: summarize(cpu),

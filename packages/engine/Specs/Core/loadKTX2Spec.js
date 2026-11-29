@@ -8,6 +8,27 @@ describe("Core/loadKTX2", function () {
     }).toThrowDeveloperError();
   });
 
+  it("preserves the retry signal for a throttled request", function () {
+    const resource = new Resource("texture.ktx2");
+    spyOn(Resource.prototype, "fetchArrayBuffer").and.returnValue(undefined);
+    expect(loadKTX2(resource)).toBeUndefined();
+  });
+
+  it("keeps each pending request's explicit transcoding formats", async function () {
+    const resource = new Resource("texture.ktx2");
+    spyOn(Resource.prototype, "fetchArrayBuffer").and.callFake(() =>
+      Promise.resolve(new ArrayBuffer(16)),
+    );
+    const transcode = spyOn(KTX2Transcoder, "transcode");
+    const bc7 = { bc7: true, rgba: true };
+    const rgba = { rgba: true };
+
+    await Promise.all([loadKTX2(resource, bc7), loadKTX2(resource, rgba)]);
+
+    expect(transcode.calls.argsFor(0)[1]).toBe(bc7);
+    expect(transcode.calls.argsFor(1)[1]).toBe(rgba);
+  });
+
   it("throws with unknown supported formats", function () {
     expect(function () {
       KTX2Transcoder.transcode(new Uint8Array());

@@ -37,6 +37,24 @@ describe(
       }).toThrowDeveloperError();
     });
 
+    it("keeps feature colors set before the device determines the texture layout", function () {
+      spyOnProperty(scene.context, "maximumTextureSize", "get").and.returnValue(
+        2,
+      );
+      const texture = new BatchTexture({ owner: mockOwner, featuresLength: 3 });
+      try {
+        texture.setColor(2, Color.RED);
+        texture.update(mockTileset, scene.frameState);
+
+        expect(texture.textureDimensions.x).toBe(2);
+        expect(texture.textureDimensions.y).toBe(2);
+        expect(texture.getColor(2, result)).toEqual(Color.RED);
+        expect(texture._batchValues.length).toBe(16);
+      } finally {
+        texture.destroy();
+      }
+    });
+
     it("setShow throws with invalid batchId", function () {
       const batchTexture = new BatchTexture({
         owner: mockOwner,

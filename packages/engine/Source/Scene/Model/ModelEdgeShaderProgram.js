@@ -1,11 +1,20 @@
-import { Color, Matrix4 } from "@cesium/core";
+import { Cartesian3, Color, Matrix4 } from "@cesium/core";
 import ShaderProgram from "../../Renderer/ShaderProgram.js";
+import exaggerateModelHeight from "../../Shaders/WebGPU/ExaggerateModelHeight.js";
+import SceneMode from "../SceneMode.js";
 import edgeSource from "../../Shaders/WebGPU/ModelEdge.js";
 
-function createEdgeBindings(pipeline, command, context) {
+const eyeToEnuScratch = new Matrix4();
+
+function createEdgeBindings(
+  pipeline,
+  command,
+  context,
+  hasVerticalExaggeration,
+) {
   const state = context.uniformState;
   const uniforms = command.uniformMap;
-  const parameters = new Float32Array(68);
+  const parameters = new Float32Array(hasVerticalExaggeration ? 104 : 68);
   Matrix4.pack(state.modelViewProjection, parameters, 0);
   Matrix4.pack(state.modelView, parameters, 16);
   const normal = state.normal;
@@ -31,6 +40,25 @@ function createEdgeBindings(pipeline, command, context) {
   parameters[62] = state.oneOverLog2FarDepthFromNearPlusOne;
   parameters[63] = state.frameState.useLogDepth ? 1 : 0;
   parameters[64] = uniforms.u_pixelsPerWorld?.() ?? 1;
+  if (hasVerticalExaggeration) {
+    const exaggeration = uniforms.u_verticalExaggerationAndRelativeHeight();
+    Matrix4.pack(state.projection, parameters, 68);
+    Matrix4.pack(
+      Matrix4.fromRotationTranslation(
+        state.eyeToEnu,
+        Cartesian3.ZERO,
+        eyeToEnuScratch,
+      ),
+      parameters,
+      84,
+    );
+    parameters[100] = state.eyeEllipsoidCurvature.x;
+    parameters[101] = state.eyeEllipsoidCurvature.y;
+    parameters[102] = state.eyeHeight;
+    parameters[103] =
+      state.frameState.mode === SceneMode.SCENE3D ? exaggeration.x : 1.0;
+    parameters[65] = exaggeration.y;
+  }
   const buffer = context.allocateUniformBuffer(parameters);
   return [
     context.device.createBindGroup({
@@ -60,7 +88,35 @@ function createModelEdgeShaderProgram(resources, context, entryPoint) {
       declarations.push(`@location(${index}) ${declaration},`);
     }
   }
-  const source = edgeSource
+  const hasVerticalExaggeration =
+    resources.uniformMap.u_verticalExaggerationAndRelativeHeight !== undefined;
+  const source = (
+    hasVerticalExaggeration
+      ? `${exaggerateModelHeight}\n${edgeSource}`
+      : edgeSource
+  )
+    .replace(
+      "EDGE_EXAGGERATION_UNIFORMS",
+      hasVerticalExaggeration
+        ? "projection: mat4x4f, eyeToEnu: mat4x4f, ellipsoid: vec4f,"
+        : "",
+    )
+    .replace(
+      "EDGE_EXAGGERATION_POSITIONS",
+      hasVerticalExaggeration
+        ? `if uniforms.ellipsoid.w != 1.0 {
+             let exaggeration = vec2f(uniforms.ellipsoid.w, uniforms.line.y);
+             eye = vec4f(exaggerateModelHeight(
+               eye.xyz, uniforms.eyeToEnu, uniforms.ellipsoid.xy, uniforms.ellipsoid.z, exaggeration,
+             ), 1.0);
+             otherEye = vec4f(exaggerateModelHeight(
+               otherEye.xyz, uniforms.eyeToEnu, uniforms.ellipsoid.xy, uniforms.ellipsoid.z, exaggeration,
+             ), 1.0);
+             clip = uniforms.projection * eye;
+             otherClip = uniforms.projection * otherEye;
+           }`
+        : "",
+    )
     .replace("EDGE_ATTRIBUTES", declarations.join("\n    "))
     .replace(
       "EDGE_FEATURE_ID",
@@ -86,7 +142,14 @@ function createModelEdgeShaderProgram(resources, context, entryPoint) {
     fragmentShaderEntryPoint: entryPoint,
     pickFragmentEntryPoint: "pick",
     snapFragmentEntryPoint: "snap",
-    getBindGroups: createEdgeBindings,
+    getBindGroups(pipeline, command, context) {
+      return createEdgeBindings(
+        pipeline,
+        command,
+        context,
+        hasVerticalExaggeration,
+      );
+    },
   });
 }
 

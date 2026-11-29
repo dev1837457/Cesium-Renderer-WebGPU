@@ -15,6 +15,7 @@ import {
   PolylineCollection,
   FeatureDetection,
   Primitive,
+  Texture,
   TextureMagnificationFilter,
   TextureMinificationFilter,
 } from "../../index.js";
@@ -402,6 +403,34 @@ describe(
       await renderMaterial(material);
     });
 
+    it("reports dimensions for the default, loaded, and supplied texture", function () {
+      const context = scene.context;
+      const material = new Material({
+        fabric: {
+          uniforms: { image: Material.DefaultImageId },
+          components: { diffuse: "vec3f(f32(imageDimensions.x))" },
+        },
+      });
+      try {
+        material.update(context);
+        const { imageDimensions } = material.uniforms;
+        expect([imageDimensions.x, imageDimensions.y]).toEqual([1, 1]);
+
+        const canvas = new OffscreenCanvas(3, 2);
+        canvas.getContext("2d").fillRect(0, 0, 3, 2);
+        material.uniforms.image = canvas;
+        material.update(context);
+        material.update(context);
+        expect([imageDimensions.x, imageDimensions.y]).toEqual([3, 2]);
+
+        material.uniforms.image = new Texture({ context, width: 2, height: 5 });
+        material.update(context);
+        expect([imageDimensions.x, imageDimensions.y]).toEqual([2, 5]);
+      } finally {
+        material.destroy();
+      }
+    });
+
     it("creates a material with an KTX2 compressed image uniform", async function () {
       let compressedUrl;
       if (FeatureDetection.supportsBasis(scene)) {
@@ -452,7 +481,7 @@ describe(
       await renderMaterial(material);
     });
 
-    it("does not crash if source uniform is formatted differently", async function () {
+    it("binds a cube texture with multiline WGSL parameter types", async function () {
       const material = new Material({
         strict: true,
         fabric: {
@@ -469,8 +498,10 @@ describe(
           source: `
             fn getMaterial(
               materialInput: FabricMaterialInput,
-              cubeMap: texture_cube<f32>,
-              cubeMapSampler: sampler,
+              cubeMap :
+                texture_cube < f32 >,
+              cubeMapSampler
+                : sampler,
             ) -> FabricMaterialComponents {
               var material = defaultFabricMaterial(materialInput);
               material.diffuse = textureSample(cubeMap, cubeMapSampler, vec3f(1.0)).rgb;

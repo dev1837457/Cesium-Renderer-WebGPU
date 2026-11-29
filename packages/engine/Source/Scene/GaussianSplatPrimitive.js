@@ -34,7 +34,6 @@ import RenderState from "../Renderer/RenderState.js";
 import VertexAttributeSemantic from "./VertexAttributeSemantic.js";
 import Axis from "./Axis.js";
 import SplitDirection from "./SplitDirection.js";
-import ContextLimits from "../Renderer/ContextLimits.js";
 import CustomShader from "./Model/CustomShader.js";
 import CustomShaderTranslucencyMode from "./Model/CustomShaderTranslucencyMode.js";
 const scratchMatrix4A = new Matrix4();
@@ -520,7 +519,7 @@ async function processGeneratedSplatTextureData(
       return;
     }
 
-    const maxTex = ContextLimits.maximumTextureSize;
+    const maxTex = frameState.context.maximumTextureSize;
 
     // Use maximumTextureSize as the texture width; splatsPerRow = maxTex / 2
     // (each splat occupies 2 side-by-side texels). The WASM buffer layout is
@@ -635,7 +634,7 @@ async function processGeneratedSplatTextureData(
 
     if (defined(snapshot.shData) && snapshot.sphericalHarmonicsDegree > 0) {
       const oldTex = snapshot.sphericalHarmonicsTexture;
-      const width = ContextLimits.maximumTextureSize;
+      const width = frameState.context.maximumTextureSize;
       const dims = snapshot.shCoefficientCount / 3;
       const splatsPerRow = Math.floor(width / dims);
       const floatsPerRow = splatsPerRow * (dims * 2);
@@ -860,7 +859,7 @@ function createGaussianSplatTexture(context, splatTextureData) {
  */
 function createFeatureIdTexture(context, allFeatureIds, numSplats) {
   const featureIdCount = allFeatureIds.length;
-  const maxTex = ContextLimits.maximumTextureSize;
+  const maxTex = context.maximumTextureSize;
   // Use maximumTextureSize as width to match the splat attribute texture
   // convention. The VS derives the width from the same row-addressing
   // uniforms (u_splatRowMask + 1) << 1, and reads one texel per splat.

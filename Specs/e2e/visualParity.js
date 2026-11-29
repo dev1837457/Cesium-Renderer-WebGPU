@@ -46,7 +46,7 @@ export async function compareCanvases(
     await testInfo.attach(name, { path, contentType: "image/png" });
   }
   const result = await page.evaluate(
-    async ([actual, reference]) => {
+    async ([actual, reference, radius]) => {
       async function decode(base64) {
         const image = new Image();
         image.src = `data:image/png;base64,${base64}`;
@@ -66,6 +66,10 @@ export async function compareCanvases(
       let error = 0;
       let saturatedGpu = 0;
       let saturatedGl = 0;
+      const referenceMask =
+        radius === undefined ? undefined : new Uint8Array(pixels);
+      const actualMask =
+        radius === undefined ? undefined : new Uint8Array(pixels);
       function isSaturated(data, i) {
         const r = data[i];
         const g = data[i + 1];
@@ -91,11 +95,55 @@ export async function compareCanvases(
           );
         }
         changed += Number(difference > 32);
-        visible += Number(backgroundDifference > 24);
-        visibleGpu += Number(gpuBackgroundDifference > 24);
+        const glForeground = Number(backgroundDifference > 24);
+        const gpuForeground = Number(gpuBackgroundDifference > 24);
+        visible += glForeground;
+        visibleGpu += gpuForeground;
+        if (referenceMask !== undefined) {
+          referenceMask[i / 4] = glForeground;
+          actualMask[i / 4] = gpuForeground;
+        }
         saturatedGpu += Number(isSaturated(gpu.data, i));
         saturatedGl += Number(isSaturated(gl.data, i));
       }
+      function countNearby(source, target) {
+        let matches = 0;
+        for (let i = 0; i < pixels; i++) {
+          if (!source[i]) {
+            continue;
+          }
+          const x = i % gl.width;
+          const y = Math.floor(i / gl.width);
+          let found = false;
+          for (
+            let row = Math.max(0, y - radius);
+            row <= Math.min(gl.height - 1, y + radius) && !found;
+            row++
+          ) {
+            const start = row * gl.width;
+            for (
+              let col = Math.max(0, x - radius);
+              col <= Math.min(gl.width - 1, x + radius);
+              col++
+            ) {
+              if (target[start + col]) {
+                found = true;
+                break;
+              }
+            }
+          }
+          matches += Number(found);
+        }
+        return matches;
+      }
+
+      const foregroundOverlap =
+        referenceMask === undefined
+          ? undefined
+          : Math.min(
+              countNearby(referenceMask, actualMask) / Math.max(1, visible),
+              countNearby(actualMask, referenceMask) / Math.max(1, visibleGpu),
+            );
       return {
         dimensionsMatch: gpu.width === gl.width && gpu.height === gl.height,
         changedRatio: changed / pixels,
@@ -103,22 +151,34 @@ export async function compareCanvases(
         visibleRatio: visible / pixels,
         visibleGpuRatio: visibleGpu / pixels,
         saturatedRatio: Math.min(saturatedGpu, saturatedGl) / pixels,
+        foregroundOverlap,
       };
     },
-    [actual.toString("base64"), reference.toString("base64")],
+    [
+      actual.toString("base64"),
+      reference.toString("base64"),
+      limit.minimumForegroundOverlap === undefined ? undefined : 2,
+    ],
   );
   const diagnostic = JSON.stringify(result);
   expect(result.dimensionsMatch, diagnostic).toBe(true);
-  expect(result.visibleRatio, diagnostic).toBeGreaterThan(
-    limit.minimumVisibleRatio ?? 0.01,
+  const minimumVisibleRatio = limit.minimumVisibleRatio ?? 0.01;
+  expect(result.visibleRatio, diagnostic).toBeGreaterThan(minimumVisibleRatio);
+  expect(result.visibleGpuRatio, diagnostic).toBeGreaterThan(
+    minimumVisibleRatio,
   );
-  if (limit.minimumVisibleRatio !== undefined) {
-    expect(result.visibleGpuRatio, diagnostic).toBeGreaterThan(
-      limit.minimumVisibleRatio,
-    );
-  }
+  expect(
+    result.visibleGpuRatio / result.visibleRatio,
+    diagnostic,
+  ).toBeGreaterThan(limit.minimumRelativeCoverage ?? 0.6);
   expect(result.changedRatio, diagnostic).toBeLessThan(limit.changedRatio);
   expect(result.meanError, diagnostic).toBeLessThan(limit.meanError);
+  if (limit.minimumForegroundOverlap !== undefined) {
+    expect(
+      result.foregroundOverlap,
+      `Foreground overlap. ${diagnostic}`,
+    ).toBeGreaterThan(limit.minimumForegroundOverlap);
+  }
   if (limit.minimumSaturatedRatio !== undefined) {
     expect(result.saturatedRatio, diagnostic).toBeGreaterThan(
       limit.minimumSaturatedRatio,

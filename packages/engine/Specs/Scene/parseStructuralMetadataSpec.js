@@ -6,7 +6,6 @@ import {
   TextureWrap,
   TextureMagnificationFilter,
   TextureMinificationFilter,
-  ContextLimits,
 } from "../../index.js";
 import createContext from "../../../../Specs/createContext.js";
 import MetadataTester from "../../../../Specs/MetadataTester.js";
@@ -381,7 +380,6 @@ describe(
 
       let context;
       let structuralMetadata;
-      const maximumTextureSize = ContextLimits.maximumTextureSize;
 
       beforeEach(function () {
         context = createContext();
@@ -397,7 +395,6 @@ describe(
           context.destroyForSpecs();
         }
         context = undefined;
-        ContextLimits._maximumTextureSize = maximumTextureSize;
       });
 
       it("creates a texture for a well-formed property table", function () {
@@ -594,7 +591,7 @@ describe(
 
       it("warns and returns an undefined texture if the number of properties or features exceeds the maximum texture size", function () {
         spyOn(console, "warn");
-        ContextLimits._maximumTextureSize = 1;
+        spyOnProperty(context, "maximumTextureSize", "get").and.returnValue(1);
 
         const schemaJson = {
           classes: {
@@ -808,7 +805,7 @@ describe(
       it("packs multiple properties linearly across texture rows when numFeatures exceeds maxTextureSize", function () {
         // Cap maxTextureSize to 4: 8 features → textureWidth=4, 2 props → totalTexels=16,
         // textureHeight=ceil(16/4)=4 which equals maxTextureSize so it fits.
-        ContextLimits._maximumTextureSize = 4;
+        spyOnProperty(context, "maximumTextureSize", "get").and.returnValue(4);
 
         const schemaJson = {
           classes: {

@@ -1,5 +1,17 @@
-import { Cartesian2, Cartesian3, Ray } from "@cesium/core";
-import { EdgeDisplayMode, Pass, Snapping } from "../../index.js";
+import {
+  Cartesian2,
+  Cartesian3,
+  FixedFrameTransforms,
+  Matrix4,
+  Ray,
+  VerticalExaggeration,
+} from "@cesium/core";
+import {
+  EdgeDisplayMode,
+  Pass,
+  SceneTransforms,
+  Snapping,
+} from "../../index.js";
 import { createWebGPUScene } from "../../../../Specs/createScene.js";
 import createCanvas from "../../../../Specs/createCanvas.js";
 import { withWebGPUValidation } from "../../../../Specs/webgpu.js";
@@ -300,6 +312,72 @@ describe("Scene/Snapping", function () {
         expect(distance).toBeLessThanOrEqual(
           model.boundingSphere.radius * 1.01,
         );
+      } finally {
+        scene.destroyForSpecs();
+      }
+    });
+
+    it("snaps to the displaced edge of a vertically exaggerated model", async function () {
+      const scene = await createWebGPUScene({ canvas: createCanvas(128, 128) });
+      try {
+        const original = Cartesian3.fromDegrees(0, 0, 100);
+        const model = await loadAndZoomToModelAsync(
+          {
+            url: "./Data/Models/glTF-2.0/EdgeVisibility/glTF-Binary/EdgeVisibility.glb",
+            modelMatrix: FixedFrameTransforms.eastNorthUpToFixedFrame(original),
+            scale: 10,
+          },
+          scene,
+        );
+        model.edgeDisplayMode = EdgeDisplayMode.EDGES_ONLY;
+        scene.camera.lookAtTransform(Matrix4.IDENTITY);
+        scene.camera.setView({
+          destination: new Cartesian3(original.x + 80, -220, 0),
+          orientation: {
+            direction: Cartesian3.normalize(
+              new Cartesian3(-40, 220, 0),
+              new Cartesian3(),
+            ),
+            up: Cartesian3.UNIT_X,
+          },
+        });
+        scene.renderForSpecs();
+        const start = SceneTransforms.worldToWindowCoordinates(scene, original);
+        const before = await withWebGPUValidation(scene.context, () =>
+          scene.snap(start),
+        );
+        expect(before?.isEdge).toBeTrue();
+        expect(before?.object.primitive).toBe(model);
+
+        scene.verticalExaggeration = 2;
+        scene.verticalExaggerationRelativeHeight = 20;
+        scene.renderForSpecs();
+        const end = SceneTransforms.worldToWindowCoordinates(
+          scene,
+          VerticalExaggeration.getPosition(
+            before.position,
+            scene.ellipsoid,
+            2,
+            20,
+          ),
+        );
+        const after = await withWebGPUValidation(scene.context, () =>
+          scene.snap(end),
+        );
+        expect(after?.isEdge).toBeTrue();
+        expect(after?.object.primitive).toBe(model);
+        expect(
+          Cartesian3.distance(after.position, before.position),
+        ).toBeGreaterThan(50);
+        expect(
+          await scene.snap(before.screenPosition, { width: 3 }),
+        ).toBeUndefined();
+
+        model.edgeDisplayMode = EdgeDisplayMode.SURFACES_AND_EDGES;
+        await withWebGPUValidation(scene.context, async () => {
+          scene.renderForSpecs();
+          await scene.context.device.queue.onSubmittedWorkDone();
+        });
       } finally {
         scene.destroyForSpecs();
       }

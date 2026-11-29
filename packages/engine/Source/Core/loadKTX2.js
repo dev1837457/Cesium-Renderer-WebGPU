@@ -3,7 +3,7 @@ import Resource from "./Resource.js";
 import KTX2Transcoder from "./KTX2Transcoder.js";
 
 /**
- * Stores the supported formats that KTX2 can transcode to. Called during context creation.
+ * Sets the fallback formats for callers without a rendering context.
  *
  * @param {boolean} s3tc Whether or not S3TC is supported
  * @param {boolean} pvrtc Whether or not PVRTC is supported
@@ -14,7 +14,7 @@ import KTX2Transcoder from "./KTX2Transcoder.js";
  * @param {boolean} [rgba=false] Whether or not to allow RGBA8 transcoding.
  * @private
  */
-let supportedTranscoderFormats = {};
+let supportedTranscoderFormats = { rgba: true };
 
 loadKTX2.setKTX2SupportedFormats = function (
   s3tc,
@@ -55,6 +55,7 @@ loadKTX2.setKTX2SupportedFormats = function (
  * @function loadKTX2
  *
  * @param {Resource|string|ArrayBuffer} resourceOrUrlOrBuffer The URL of the binary data or an ArrayBuffer.
+ * @param {object} [formats] Supported transcoding targets for the destination device.
  * @returns {Promise<CompressedTextureBuffer>|undefined} A promise that will resolve to the requested data when loaded. Returns undefined if <code>request.throttle</code> is true and the request does not have high enough priority.
  *
  * @exception {RuntimeError} Invalid KTX2 file.
@@ -82,7 +83,7 @@ loadKTX2.setKTX2SupportedFormats = function (
  * @see {@link http://wiki.commonjs.org/wiki/Promises/A|CommonJS Promises/A}
  * @private
  */
-function loadKTX2(resourceOrUrlOrBuffer) {
+function loadKTX2(resourceOrUrlOrBuffer, formats = supportedTranscoderFormats) {
   //>>includeStart('debug', pragmas.debug);
   Check.defined("resourceOrUrlOrBuffer", resourceOrUrlOrBuffer);
   //>>includeEnd('debug');
@@ -99,8 +100,8 @@ function loadKTX2(resourceOrUrlOrBuffer) {
   }
 
   // load module then return
-  return loadPromise.then(function (data) {
-    return KTX2Transcoder.transcode(data, supportedTranscoderFormats);
+  return loadPromise?.then(function (data) {
+    return KTX2Transcoder.transcode(data, formats);
   });
 }
 

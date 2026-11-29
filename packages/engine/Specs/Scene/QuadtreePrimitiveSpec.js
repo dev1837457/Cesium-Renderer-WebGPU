@@ -71,6 +71,7 @@ describe("Scene/QuadtreePrimitive", function () {
           enabled: false,
         },
         context: {
+          device: { limits: { maxSampledTexturesPerShaderStage: 16 } },
           drawingBufferWidth: scene.drawingBufferWidth,
           drawingBufferHeight: scene.drawingBufferHeight,
         },

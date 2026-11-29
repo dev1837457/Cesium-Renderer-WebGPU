@@ -28,6 +28,7 @@ import {
   PerspectiveFrustum,
   PerspectiveOffCenterFrustum,
   Rectangle,
+  RuntimeError,
   createGuid,
   defined,
   destroyObject,
@@ -234,6 +235,7 @@ function Scene(options) {
   });
 
   this._depthOnlyRenderStateCache = {};
+  this._depthPassPlan = {};
 
   this._transitioner = new SceneTransitioner(this);
 
@@ -241,6 +243,12 @@ function Scene(options) {
   this._postUpdate = new Event();
 
   this._renderError = new Event();
+  this._context.deviceLost.addEventListener((info) => {
+    this._renderError.raiseEvent(
+      this,
+      new RuntimeError(`WebGPU device lost (${info.reason}). ${info.message}`),
+    );
+  });
   this._preRender = new Event();
   this._postRender = new Event();
 
@@ -889,7 +897,7 @@ Object.defineProperties(Scene.prototype, {
    */
   maximumCubeMapSize: {
     get: function () {
-      return ContextLimits.maximumCubeMapSize;
+      return this._context.maximumCubeMapSize;
     },
   },
 
@@ -2825,31 +2833,12 @@ function executeCommands(scene, passState) {
   const depthPlane = scene._depthPlane;
 
   const height2D = camera.position.z;
-  const canDeferGlobeDepth =
-    passes.render &&
-    !picking &&
-    useGlobeDepthFramebuffer &&
-    !scene._environmentState.usePostProcess &&
-    !scene._environmentState.useOIT &&
-    !useInvertClassification &&
-    !globeTranslucencyState.translucent &&
-    scene._overlayCommandList.length === 0 &&
-    BoundingRectangle.equals(scene._view.viewport, passState.viewport);
-  const canCopyGlobePickDepthDirectly =
-    canDeferGlobeDepth && scene.mode === SceneMode.SCENE2D;
-  const canDeferPickDepth =
-    canDeferGlobeDepth &&
-    numFrustums === 1 &&
-    scene.msaaSamples === 1 &&
-    scene.mode === SceneMode.SCENE3D &&
-    !scene._environmentState.useWebVR &&
-    !defined(scene._environmentState.originalFramebuffer);
-  const canResolveTileDepthAtPick =
-    canDeferGlobeDepth &&
-    clearGlobeDepth &&
-    scene.msaaSamples === 1 &&
-    context.stencilBuffer &&
-    scene.useDepthPicking;
+  const depthPlan = updateDepthPassPlan(scene, passState, picking, numFrustums);
+  const {
+    canCopyGlobePickDepthDirectly,
+    canDeferPickDepth,
+    canResolveTileDepthAtPick,
+  } = depthPlan;
 
   function performPass(frustumCommands, passId) {
     uniformState.updatePass(passId);
@@ -2875,17 +2864,11 @@ function executeCommands(scene, passState) {
     const index = numFrustums - i - 1;
     const frustumCommands = frustumCommandsList[index];
     const { indices } = frustumCommands;
-    // Without terrain or later consumers of packed depth, a single frustum
-    // can keep the tile depth in the attachment until a position pick.
-    const canUseTileDepthDirectly =
-      canDeferPickDepth &&
-      !defined(scene.globe) &&
-      indices[Pass.GLOBE] === 0 &&
-      indices[Pass.TERRAIN_CLASSIFICATION] === 0 &&
-      indices[Pass.CESIUM_3D_TILE_EDGES] === 0 &&
-      indices[Pass.CESIUM_3D_TILE_PLANAR_FILL_ID] === 0 &&
-      indices[Pass.CESIUM_3D_TILE] > 0 &&
-      !hasCommandsAfterPass(frustumCommands, Pass.CESIUM_3D_TILE);
+    const canUseTileDepthDirectly = canKeepTileAttachment(
+      scene,
+      frustumCommands,
+      canDeferPickDepth,
+    );
 
     if (scene.mode === SceneMode.SCENE2D) {
       // To avoid z-fighting in 2D, move the camera to just before the frustum
@@ -3262,6 +3245,57 @@ function executeCommands(scene, passState) {
 
     passState.framebuffer = originalFramebuffer;
   }
+}
+
+function updateDepthPassPlan(scene, passState, picking, numFrustums) {
+  const context = scene.context;
+  const passes = scene.frameState.passes;
+  const environment = scene._environmentState;
+  const { clearGlobeDepth, useGlobeDepthFramebuffer, useInvertClassification } =
+    environment;
+  const plan = scene._depthPassPlan;
+  const canDeferGlobeDepth =
+    passes.render &&
+    !picking &&
+    useGlobeDepthFramebuffer &&
+    !environment.usePostProcess &&
+    !environment.useOIT &&
+    !useInvertClassification &&
+    !scene._globeTranslucencyState.translucent &&
+    scene._overlayCommandList.length === 0 &&
+    BoundingRectangle.equals(scene._view.viewport, passState.viewport);
+  plan.canCopyGlobePickDepthDirectly =
+    canDeferGlobeDepth && scene.mode === SceneMode.SCENE2D;
+  plan.canDeferPickDepth =
+    canDeferGlobeDepth &&
+    numFrustums === 1 &&
+    scene.msaaSamples === 1 &&
+    scene.mode === SceneMode.SCENE3D &&
+    !environment.useWebVR &&
+    !defined(environment.originalFramebuffer);
+  plan.canResolveTileDepthAtPick =
+    canDeferGlobeDepth &&
+    clearGlobeDepth &&
+    scene.msaaSamples === 1 &&
+    context.stencilBuffer &&
+    scene.useDepthPicking;
+  return plan;
+}
+
+function canKeepTileAttachment(scene, frustumCommands, canDeferPickDepth) {
+  const { indices } = frustumCommands;
+  // Without terrain or later consumers of packed depth, a single frustum
+  // can keep the tile depth in the attachment until a position pick.
+  return (
+    canDeferPickDepth &&
+    !defined(scene.globe) &&
+    indices[Pass.GLOBE] === 0 &&
+    indices[Pass.TERRAIN_CLASSIFICATION] === 0 &&
+    indices[Pass.CESIUM_3D_TILE_EDGES] === 0 &&
+    indices[Pass.CESIUM_3D_TILE_PLANAR_FILL_ID] === 0 &&
+    indices[Pass.CESIUM_3D_TILE] > 0 &&
+    !hasCommandsAfterPass(frustumCommands, Pass.CESIUM_3D_TILE)
+  );
 }
 
 function hasCommandsAfterPass(frustumCommands, previousPass) {
@@ -4870,6 +4904,9 @@ function updateMostDetailedRayPicks(scene) {
  * @param {JulianDate} [time] The simulation time at which to render.
  */
 Scene.prototype.render = function (time) {
+  if (this._context.deviceLostInfo !== undefined) {
+    return;
+  }
   /**
    *
    * Pre passes update. Execute any pass invariant code that should run before the passes here.

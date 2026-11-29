@@ -10,7 +10,6 @@ import {
   defined,
   destroyObject,
 } from "@cesium/core";
-import ContextLimits from "../Renderer/ContextLimits.js";
 import Sampler from "../Renderer/Sampler.js";
 import Texture from "../Renderer/Texture.js";
 
@@ -51,28 +50,10 @@ function BatchTexture(options) {
   this._pickTexture = undefined;
   this._pickIds = [];
 
-  // Dimensions for batch and pick textures
-  let textureDimensions;
-  let textureStep;
-
-  if (featuresLength > 0) {
-    // PERFORMANCE_IDEA: this can waste memory in the last row in the uncommon case
-    // when more than one row is needed (e.g., > 16K features in one tile)
-    const width = Math.min(featuresLength, ContextLimits.maximumTextureSize);
-    const height = Math.ceil(featuresLength / ContextLimits.maximumTextureSize);
-    const stepX = 1.0 / width;
-    const centerX = stepX * 0.5;
-    const stepY = 1.0 / height;
-    const centerY = stepY * 0.5;
-
-    textureDimensions = new Cartesian2(width, height);
-    textureStep = new Cartesian4(stepX, centerX, stepY, centerY);
-  }
-
   this._translucentFeaturesLength = 0;
   this._featuresLength = featuresLength;
-  this._textureDimensions = textureDimensions;
-  this._textureStep = textureStep;
+  this._textureDimensions = undefined;
+  this._textureStep = undefined;
   this._owner = options.owner;
   this._statistics = options.statistics;
   this._colorChangedCallback = options.colorChangedCallback;
@@ -194,7 +175,11 @@ BatchTexture.DEFAULT_SHOW_VALUE = true;
 
 function getByteLength(batchTexture) {
   const dimensions = batchTexture._textureDimensions;
-  return dimensions.x * dimensions.y * 4;
+  const texels =
+    dimensions === undefined
+      ? batchTexture._featuresLength
+      : dimensions.x * dimensions.y;
+  return texels * 4;
 }
 
 function getBatchValues(batchTexture) {
@@ -500,9 +485,33 @@ function updateBatchTexture(batchTexture) {
   });
 }
 
+function setTextureLayout(batchTexture, widthLimit) {
+  const count = batchTexture._featuresLength;
+  const width = Math.min(count, widthLimit);
+  const height = Math.ceil(count / width);
+  batchTexture._textureDimensions = new Cartesian2(width, height);
+  batchTexture._textureStep = new Cartesian4(
+    1 / width,
+    0.5 / width,
+    1 / height,
+    0.5 / height,
+  );
+
+  const values = batchTexture._batchValues;
+  const byteLength = getByteLength(batchTexture);
+  if (values !== undefined && values.length < byteLength) {
+    const padded = new Uint8Array(byteLength).fill(255);
+    padded.set(values);
+    batchTexture._batchValues = padded;
+  }
+}
+
 BatchTexture.prototype.update = function (tileset, frameState) {
   const context = frameState.context;
   this._defaultTexture = context.defaultTexture;
+  if (this._featuresLength > 0 && this._textureDimensions === undefined) {
+    setTextureLayout(this, context.maximumTextureSize);
+  }
 
   const passes = frameState.passes;
   if (passes.pick || passes.postProcess) {

@@ -1,6 +1,9 @@
-import { Cartesian2 } from "@cesium/core";
-import ShaderDestination from "../../Renderer/ShaderDestination.js";
-import VerticalExaggerationStageVS from "../../Shaders/Model/VerticalExaggerationStageVS.js";
+import {
+  BoundingSphere,
+  Cartesian2,
+  Cartesian3,
+  VerticalExaggeration,
+} from "@cesium/core";
 
 /**
  * The vertical exaggeration pipeline stage transforms the vertex
@@ -18,7 +21,7 @@ const VerticalExaggerationPipelineStage = {
 const scratchExaggerationUniform = new Cartesian2();
 
 /**
- * Add defines and uniforms for vertical exaggeration calculations in the vertex shader
+ * Supplies the scale and reference height to the native vertex shader.
  *
  * @param {PrimitiveRenderResources} renderResources The render resources for the primitive
  * @param {ModelComponents.Primitive} primitive The primitive to be rendered
@@ -30,22 +33,7 @@ VerticalExaggerationPipelineStage.process = function (
   primitive,
   frameState,
 ) {
-  const { shaderBuilder, uniformMap } = renderResources;
-
-  shaderBuilder.addVertexLines(VerticalExaggerationStageVS);
-
-  shaderBuilder.addDefine(
-    "HAS_VERTICAL_EXAGGERATION",
-    undefined,
-    ShaderDestination.VERTEX,
-  );
-
-  shaderBuilder.addUniform(
-    "vec2",
-    "u_verticalExaggerationAndRelativeHeight",
-    ShaderDestination.VERTEX,
-  );
-
+  const { uniformMap } = renderResources;
   uniformMap.u_verticalExaggerationAndRelativeHeight = function () {
     return Cartesian2.fromElements(
       frameState.verticalExaggeration,
@@ -53,6 +41,28 @@ VerticalExaggerationPipelineStage.process = function (
       scratchExaggerationUniform,
     );
   };
+};
+
+const exaggeratedCenterScratch = new Cartesian3();
+
+// A tightened depth frustum must still contain the displaced vertices.
+VerticalExaggerationPipelineStage.updateBounds = function (
+  sourceSphere,
+  modelMatrix,
+  frameState,
+  result,
+) {
+  BoundingSphere.transform(sourceSphere, modelMatrix, result);
+  const scale = frameState.verticalExaggeration;
+  const exaggeratedCenter = VerticalExaggeration.getPosition(
+    result.center,
+    frameState.mapProjection.ellipsoid,
+    scale,
+    frameState.verticalExaggerationRelativeHeight,
+    exaggeratedCenterScratch,
+  );
+  const distance = Cartesian3.distance(exaggeratedCenter, result.center);
+  result.radius += distance + 2.0 * Math.abs(scale - 1.0) * result.radius;
 };
 
 export default VerticalExaggerationPipelineStage;

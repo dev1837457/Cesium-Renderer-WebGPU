@@ -63,18 +63,25 @@ jobs:
       - name: release rendering specs
         run: |
           for spec in '/^(?!Scene[/][H-Z]|Widgets[/])/' '/^Scene[/][H-R]/' '/^(Scene[/][S-Z]|Widgets[/])/'; do
-            npm run test-release -- --include WebGL --grep "$spec" --browsers ChromeHeadlessWebGPU --failTaskOnError --suppressPassed || exit 1
+            npm run test-release -- --grep "$spec" --browsers ChromeHeadlessWebGPU --failTaskOnError --suppressPassed || exit 1
           done
-      - name: install Chromium
-        run: npx playwright install --with-deps chromium
-      - name: release browser outcomes
-        run: npm run test-e2e-release -- webgpu.spec.js
       - name: cloc
         run: npm run cloc
-  webkit-release:
-    runs-on: macos-26
+  renderer-release:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: chromium
+            os: ubuntu-latest
+            software_gpu: "1"
+          - browser: webkit
+            os: macos-26
+            software_gpu: "0"
+    runs-on: ${{ matrix.os }}
     env:
       CESIUM_REQUIRE_WEBGPU: "1"
+      CESIUM_SOFTWARE_GPU: ${{ matrix.software_gpu }}
       SANDCASTLE_NO_EMBEDDINGS: "1"
       SANDCASTLE_ORIGIN: http://localhost:8080
     steps:
@@ -82,8 +89,8 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/install-dependencies
-      - name: install WebKit
-        run: npx playwright install webkit
+      - name: install the browser
+        run: npx playwright install --with-deps ${{ matrix.browser }}
       - name: build WebGPU release and gallery
         run: |
           npm run build-release
@@ -95,15 +102,15 @@ jobs:
           npm install --ignore-scripts
           npx gulp prepare
           npm run build-release
-      - name: WebKit release rendering and visual comparisons
+      - name: release rendering and visual comparisons
         run: |
           export CESIUM_WEBGL_BUILD="$RUNNER_TEMP/cesium-webgl/Build/Cesium"
-          npm run test-e2e-release-all -- --project=webkit webgpu.spec.js renderer-parity.spec.js voxel-cameras.spec.js sandcastle-release.spec.js sandcastle-interactions.spec.js
+          npm run test-e2e-release-all -- --project=${{ matrix.browser }} webgpu.spec.js renderer-parity.spec.js voxel-cameras.spec.js sandcastle-release.spec.js sandcastle-interactions.spec.js
       - name: upload screenshots on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: webkit-release-rendering
+          name: ${{ matrix.browser }}-release-rendering
           path: Build/Specs/e2e/artifacts
   node-smoke-test:
     runs-on: ubuntu-latest

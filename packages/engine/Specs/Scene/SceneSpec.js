@@ -668,6 +668,36 @@ describe(
       });
     }
 
+    it("reports a lost shared device once to each scene", async function () {
+      const device = scene.context.device;
+      const shared = await createWebGPUScene({ contextOptions: { device } });
+      const isolated = await createWebGPUScene();
+      try {
+        const listener = jasmine.createSpy("render error");
+        const sharedListener = jasmine.createSpy("shared render error");
+        const isolatedListener = jasmine.createSpy("isolated render error");
+        scene.renderError.addEventListener(listener);
+        shared.renderError.addEventListener(sharedListener);
+        isolated.renderError.addEventListener(isolatedListener);
+
+        device.destroy();
+        await device.lost;
+        scene.renderForSpecs();
+        shared.renderForSpecs();
+        isolated.renderForSpecs();
+
+        const error = jasmine.objectContaining({
+          message: jasmine.stringMatching(/WebGPU device lost/),
+        });
+        expect(listener).toHaveBeenCalledOnceWith(scene, error);
+        expect(sharedListener).toHaveBeenCalledOnceWith(shared, error);
+        expect(isolatedListener).not.toHaveBeenCalled();
+      } finally {
+        shared.destroyForSpecs();
+        isolated.destroyForSpecs();
+      }
+    });
+
     function createRectangle(rectangle, height) {
       return new Primitive({
         geometryInstances: new GeometryInstance({

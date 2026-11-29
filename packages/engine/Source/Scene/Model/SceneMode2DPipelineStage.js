@@ -2,6 +2,7 @@ import {
   BoundingSphere,
   Cartesian3,
   Matrix4,
+  PrimitiveType,
   clone,
   combine,
   defined,
@@ -95,6 +96,7 @@ SceneMode2DPipelineStage.process = function (
       computedModelMatrix,
       boundingSphere2D,
       frameState,
+      primitive.primitiveType === PrimitiveType.POINTS,
     );
 
     // Since this buffer will persist even if the pipeline is re-run,
@@ -271,6 +273,7 @@ function createPositionBufferFor2D(
   modelMatrix,
   boundingSphere2D,
   frameState,
+  keepCpuCopy,
 ) {
   // Force the scene mode to be CV. In 2D, projected positions will have
   // an x-coordinate of 0, which eliminates the height data that is
@@ -293,6 +296,7 @@ function createPositionBufferFor2D(
   const buffer = Buffer.createVertexBuffer({
     context: frameState.context,
     typedArray: projectedPositions,
+    keepCpuCopy,
     usage: BufferUsage.STATIC_DRAW,
   });
   buffer.vertexArrayDestroyable = false;

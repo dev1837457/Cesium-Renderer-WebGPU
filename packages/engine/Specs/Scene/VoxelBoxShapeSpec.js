@@ -116,8 +116,8 @@ describe("Scene/VoxelBoxShape", function () {
     expect(visible).toBeTrue();
   });
 
-  xit("update is visible with zero scale for one component", function () {
-    // Not implemented. See the comment in VoxelBoxShape.prototype.update
+  it("update is invisible with zero scale for one component", function () {
+    // A singular shape transform cannot be inverted to march a box ray.
     const shape = new VoxelBoxShape();
     const minBounds = VoxelBoxShape.DefaultMinBounds;
     const maxBounds = VoxelBoxShape.DefaultMaxBounds;
@@ -136,7 +136,7 @@ describe("Scene/VoxelBoxShape", function () {
       scale,
     );
     visible = shape.update(modelMatrix, minBounds, maxBounds);
-    expect(visible).toBeTrue();
+    expect(visible).toBeFalse();
 
     // 0 scale for Y
     scale = Cartesian3.fromElements(2.0, 0.0, 2.0, scale);
@@ -146,7 +146,7 @@ describe("Scene/VoxelBoxShape", function () {
       scale,
     );
     visible = shape.update(modelMatrix, minBounds, maxBounds);
-    expect(visible).toBeTrue();
+    expect(visible).toBeFalse();
 
     // 0 scale for Z
     scale = Cartesian3.fromElements(2.0, 2.0, 0.0, scale);
@@ -156,7 +156,7 @@ describe("Scene/VoxelBoxShape", function () {
       scale,
     );
     visible = shape.update(modelMatrix, minBounds, maxBounds);
-    expect(visible).toBeTrue();
+    expect(visible).toBeFalse();
   });
 
   it("update is invisible with zero scale for two or more components", function () {

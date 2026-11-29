@@ -14,7 +14,6 @@ import {
   destroyObject,
 } from "@cesium/core";
 import ClippingPlane from "./ClippingPlane.js";
-import ContextLimits from "../Renderer/ContextLimits.js";
 import Sampler from "../Renderer/Sampler.js";
 import Texture from "../Renderer/Texture.js";
 
@@ -348,8 +347,8 @@ function transformPlane(plane, transform, result) {
   return Plane.fromCartesian4(transformedPlane, result);
 }
 
-function computeTextureResolution(pixelsNeeded, result) {
-  result.x = Math.min(pixelsNeeded, ContextLimits.maximumTextureSize);
+function computeTextureResolution(pixelsNeeded, context, result) {
+  result.x = Math.min(pixelsNeeded, context.maximumTextureSize);
   result.y = Math.ceil(pixelsNeeded / result.x);
   return result;
 }
@@ -395,6 +394,7 @@ VoxelBoundsCollection.prototype.update = function (frameState, transform) {
   if (!defined(clippingPlanesTexture)) {
     const requiredResolution = computeTextureResolution(
       pixelsNeeded,
+      frameState.context,
       textureResolutionScratch,
     );
     // Allocate twice as much space as needed to avoid frequent texture reallocation.
@@ -452,7 +452,11 @@ VoxelBoundsCollection.getTextureResolution = function (
   }
 
   const pixelsNeeded = clippingPlaneCollection.length;
-  const requiredResolution = computeTextureResolution(pixelsNeeded, result);
+  const requiredResolution = computeTextureResolution(
+    pixelsNeeded,
+    context,
+    result,
+  );
 
   // Allocate twice as much space as needed to avoid frequent texture reallocation.
   requiredResolution.y *= 2;

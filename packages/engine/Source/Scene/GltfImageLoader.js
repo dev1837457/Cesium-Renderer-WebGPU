@@ -51,6 +51,8 @@ class GltfImageLoader extends ResourceLoader {
     this._gltf = gltf;
     this._bufferViewId = bufferViewId;
     this._uri = uri;
+    this._mimeType = options.isKtx2 ? "image/ktx2" : image.mimeType;
+    this._textureCompressionFormats = options.textureCompressionFormats;
     this._cacheKey = cacheKey;
     this._bufferViewLoader = undefined;
     this._image = undefined;
@@ -169,7 +171,10 @@ async function loadFromBufferView(imageLoader) {
     }
 
     const typedArray = bufferViewLoader.typedArray;
-    const image = await loadImageFromBufferTypedArray(typedArray);
+    const image = await loadImageFromBufferTypedArray(
+      typedArray,
+      imageLoader._textureCompressionFormats,
+    );
     if (imageLoader.isDestroyed()) {
       return;
     }
@@ -202,7 +207,11 @@ async function loadFromUri(imageLoader) {
   });
 
   try {
-    const image = await loadImageFromUri(resource);
+    const image = await loadImageFromUri(
+      resource,
+      imageLoader._mimeType,
+      imageLoader._textureCompressionFormats,
+    );
     if (imageLoader.isDestroyed()) {
       return;
     }
@@ -262,7 +271,7 @@ function getMimeTypeFromTypedArray(typedArray) {
   throw new RuntimeError("Image format is not recognized");
 }
 
-async function loadImageFromBufferTypedArray(typedArray) {
+async function loadImageFromBufferTypedArray(typedArray, formats) {
   const mimeType = getMimeTypeFromTypedArray(typedArray);
   if (mimeType === "image/ktx2") {
     // Need to make a copy of the embedded KTX2 buffer otherwise the underlying
@@ -272,7 +281,7 @@ async function loadImageFromBufferTypedArray(typedArray) {
     const ktxBuffer = new Uint8Array(typedArray);
 
     // Resolves to a CompressedTextureBuffer
-    return loadKTX2(ktxBuffer);
+    return loadKTX2(ktxBuffer, formats);
   }
   // Resolves to an Image or ImageBitmap
   return GltfImageLoader._loadImageFromTypedArray({
@@ -285,11 +294,11 @@ async function loadImageFromBufferTypedArray(typedArray) {
 
 const ktx2Regex = /(^data:image\/ktx2)|(\.ktx2$)/i;
 
-function loadImageFromUri(resource) {
+function loadImageFromUri(resource, mimeType, formats) {
   const uri = resource.getUrlComponent(false, true);
-  if (ktx2Regex.test(uri)) {
+  if (mimeType === "image/ktx2" || ktx2Regex.test(uri)) {
     // Resolves to a CompressedTextureBuffer
-    return loadKTX2(resource);
+    return loadKTX2(resource, formats);
   }
   // Resolves to an ImageBitmap or Image
   return resource.fetchImage({

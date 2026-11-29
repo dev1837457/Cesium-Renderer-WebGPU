@@ -141,7 +141,7 @@ SpecularEnvironmentCubeMap.prototype.update = function (frameState) {
   const cubeMapBuffers = this._cubeMapBuffers;
   if (!defined(cubeMapBuffers) && !this._loading) {
     const that = this;
-    loadKTX2(this._url)
+    loadKTX2(this._url, context.textureCompressionFormats)
       .then(function (buffers) {
         if (that.isDestroyed()) {
           return;

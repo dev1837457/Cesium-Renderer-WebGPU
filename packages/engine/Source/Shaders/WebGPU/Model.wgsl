@@ -93,12 +93,15 @@ fn translateAndScale(translation: vec3f, scale: vec3f) -> mat4x4f {
   );
 }
 
+MODEL_EXAGGERATION_FUNCTION
+
 @vertex fn vertex(input: ModelVertex) -> VertexOutput {
   MODEL_DEFORMATION
   var customPointSize = -1.0;
   MODEL_CUSTOM_VERTEX
   let position = vec4f(positionMC, 1.0);
   MODEL_POSITIONS
+  MODEL_EXAGGERATION
   let normalEC = MODEL_NORMAL;
   POINT_CLOUD_POSITION
   if uniforms.silhouetteOptions.x > 0.0 {

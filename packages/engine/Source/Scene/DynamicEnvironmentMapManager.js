@@ -16,7 +16,6 @@ import {
 } from "@cesium/core";
 import SceneMode from "./SceneMode.js";
 import ComputeCommand from "../Renderer/ComputeCommand.js";
-import ContextLimits from "../Renderer/ContextLimits.js";
 import CubeMap from "../Renderer/CubeMap.js";
 import Framebuffer from "../Renderer/Framebuffer.js";
 import Texture from "../Renderer/Texture.js";
@@ -83,15 +82,9 @@ function DynamicEnvironmentMapManager(options) {
   options = options ?? Frozen.EMPTY_OBJECT;
 
   const mipmapLevels = Math.max(
-    Math.floor(
-      Math.min(
-        options.mipmapLevels ?? 7,
-        Math.log2(ContextLimits.maximumCubeMapSize),
-      ),
-    ),
+    Math.floor(Math.min(options.mipmapLevels ?? 7, 31)),
     0,
   );
-
   this._mipmapLevels = mipmapLevels;
 
   const arrayLength = Math.max(mipmapLevels - 1, 0) * 6;
@@ -295,63 +288,39 @@ Object.defineProperties(DynamicEnvironmentMapManager.prototype, {
   },
 });
 
-// Internally manage a queue of commands across all instances to prevent too many commands from being added in a single frame and using too much memory at once.
-DynamicEnvironmentMapManager._maximumComputeCommandCount = 8; // This value is updated once a context is created.
-DynamicEnvironmentMapManager._activeComputeCommandCount = 0;
-DynamicEnvironmentMapManager._nextFrameCommandQueue = [];
-/**
- * Add a command to the queue. If possible, it will be added to the list of commands for the next frame. Otherwise, it will be added to a backlog
- * and attempted next frame.
- * @private
- * @param {ComputeCommand} command The created command
- * @param {FrameState} frameState The current frame state
- */
+// A queued command can reference a scene's textures, context, and frame state.
+const commandQueues = new WeakMap();
+function getCommandQueue(frameState) {
+  let queue = commandQueues.get(frameState);
+  if (queue === undefined) {
+    queue = { pending: [], active: 0 };
+    commandQueues.set(frameState, queue);
+  }
+  return queue;
+}
+
+/** @private */
 DynamicEnvironmentMapManager._queueCommand = (command, frameState) => {
-  if (
-    DynamicEnvironmentMapManager._activeComputeCommandCount >=
-    DynamicEnvironmentMapManager._maximumComputeCommandCount
-  ) {
-    // Command will instead be scheduled next frame
-    DynamicEnvironmentMapManager._nextFrameCommandQueue.push(command);
+  const queue = getCommandQueue(frameState);
+  const maximum = Math.log2(frameState.context.maximumCubeMapSize);
+  if (queue.active >= maximum) {
+    queue.pending.push(command);
     return;
   }
 
   frameState.commandList.push(command);
-  DynamicEnvironmentMapManager._activeComputeCommandCount++;
+  queue.active++;
 };
-/**
- * If there are any backlogged commands, queue up as many as possible for the next frame.
- * @private
- * @param {FrameState} frameState The current frame state
- */
+
+/** @private */
 DynamicEnvironmentMapManager._updateCommandQueue = (frameState) => {
-  DynamicEnvironmentMapManager._maximumComputeCommandCount = Math.log2(
-    ContextLimits.maximumCubeMapSize,
-  ); // Scale relative to GPU resources available
-
-  if (
-    DynamicEnvironmentMapManager._nextFrameCommandQueue.length > 0 &&
-    DynamicEnvironmentMapManager._activeComputeCommandCount <
-      DynamicEnvironmentMapManager._maximumComputeCommandCount
-  ) {
-    let command = DynamicEnvironmentMapManager._nextFrameCommandQueue.shift();
-    while (
-      defined(command) &&
-      DynamicEnvironmentMapManager._activeComputeCommandCount <
-        DynamicEnvironmentMapManager._maximumComputeCommandCount
-    ) {
-      if (command.owner.isDestroyed() || command.canceled) {
-        command = DynamicEnvironmentMapManager._nextFrameCommandQueue.shift();
-        continue;
-      }
-
+  const queue = getCommandQueue(frameState);
+  const maximum = Math.log2(frameState.context.maximumCubeMapSize);
+  while (queue.pending.length > 0 && queue.active < maximum) {
+    const command = queue.pending.shift();
+    if (!command.owner.isDestroyed() && !command.canceled) {
       frameState.commandList.push(command);
-      DynamicEnvironmentMapManager._activeComputeCommandCount++;
-      command = DynamicEnvironmentMapManager._nextFrameCommandQueue.shift();
-    }
-
-    if (defined(command)) {
-      DynamicEnvironmentMapManager._nextFrameCommandQueue.push(command);
+      queue.active++;
     }
   }
 };
@@ -614,7 +583,7 @@ function updateRadianceMap(manager, frameState) {
       });
       command.postExecute = () => {
         if (manager.isDestroyed() || command.canceled) {
-          DynamicEnvironmentMapManager._activeComputeCommandCount--;
+          getCommandQueue(frameState).active--;
           return;
         }
 
@@ -625,7 +594,7 @@ function updateRadianceMap(manager, frameState) {
         context.destroyAfterFrame(texture);
         manager._radianceMapTextures[index] = undefined;
 
-        DynamicEnvironmentMapManager._activeComputeCommandCount--;
+        getCommandQueue(frameState).active--;
 
         if (!commands.some(defined)) {
           manager._convolutionsCommandsDirty = true;
@@ -677,7 +646,7 @@ function updateSpecularMaps(manager, frameState) {
 
   const getPostExecute = (command, index, texture, face, level) => () => {
     if (manager.isDestroyed() || command.canceled) {
-      DynamicEnvironmentMapManager._activeComputeCommandCount--;
+      getCommandQueue(frameState).active--;
       return;
     }
 
@@ -687,7 +656,7 @@ function updateSpecularMaps(manager, frameState) {
 
     radianceCubeMap.copyFace(frameState, texture, face, level);
     facesCopied++;
-    DynamicEnvironmentMapManager._activeComputeCommandCount--;
+    getCommandQueue(frameState).active--;
 
     context.destroyAfterFrame(texture);
     manager._specularMapTextures[index] = undefined;
@@ -783,14 +752,14 @@ function updateIrradianceResources(manager, frameState) {
 
   command.postExecute = () => {
     if (manager.isDestroyed() || command.canceled) {
-      DynamicEnvironmentMapManager._activeComputeCommandCount--;
+      getCommandQueue(frameState).active--;
       return;
     }
     manager._irradianceTextureDirty = false;
     manager._irradianceComputeCommand = undefined;
     manager._sphericalHarmonicCoefficientsDirty = true;
 
-    DynamicEnvironmentMapManager._activeComputeCommandCount--;
+    getCommandQueue(frameState).active--;
   };
 
   manager._irradianceComputeCommand = command;
@@ -877,6 +846,21 @@ DynamicEnvironmentMapManager.prototype.update = function (frameState) {
   ) {
     this._shouldRegenerateShaders = false;
     return;
+  }
+
+  if (this._radianceCubeMap === undefined) {
+    const maximum = Math.floor(
+      Math.log2(frameState.context.maximumCubeMapSize),
+    );
+    if (this._mipmapLevels > maximum) {
+      this._mipmapLevels = maximum;
+      const width = 2 ** (maximum - 1);
+      this._textureDimensions.x = width;
+      this._textureDimensions.y = width;
+      const faces = (maximum - 1) * 6;
+      this._convolutionComputeCommands.length = faces;
+      this._specularMapTextures.length = faces;
+    }
   }
 
   DynamicEnvironmentMapManager._updateCommandQueue(frameState);

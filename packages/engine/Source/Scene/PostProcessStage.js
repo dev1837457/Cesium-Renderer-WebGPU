@@ -13,7 +13,6 @@ import {
   oneTimeWarning,
 } from "@cesium/core";
 import Resource from "../Core/Resource.js";
-import ContextLimits from "../Renderer/ContextLimits.js";
 import PassState from "../Renderer/PassState.js";
 import RenderState from "../Renderer/RenderState.js";
 import Sampler from "../Renderer/Sampler.js";
@@ -769,7 +768,7 @@ function createSelectedTexture(stage, context) {
   // number of ids cannot exceed the maximum texture width supported by the
   // hardware. Clamp instead of throwing so that a very large selection
   // degrades gracefully (ids beyond the limit are not highlighted).
-  const maximumTextureSize = ContextLimits.maximumTextureSize;
+  const maximumTextureSize = context.maximumTextureSize;
   if (textureLength > maximumTextureSize) {
     PostProcessStage._oneTimeWarning(
       "postProcessStageSelectedTextureSize",

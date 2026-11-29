@@ -110,50 +110,52 @@ describe(
       return buffer;
     }
 
-    it("renders a polyline", function () {
-      const minHeight = 0.0;
-      const maxHeight = 5.0;
-      const cartoPositions = [
-        Cartographic.fromDegrees(0.0, 0.0, 1.0),
-        Cartographic.fromDegrees(1.0, 0.0, 2.0),
-      ];
-      const positions = encodePositions(
-        rectangle,
-        minHeight,
-        maxHeight,
-        cartoPositions,
-      );
-
-      const batchTable = new Cesium3DTileBatchTable(mockTileset, 1);
-      batchTable.update(mockTileset, scene.frameState);
-
-      const center = ellipsoid.cartographicToCartesian(
-        Rectangle.center(rectangle),
-      );
-
-      polylines = scene.primitives.add(
-        new Vector3DTilePolylines({
-          positions: positions,
-          widths: new Uint16Array([10]),
-          counts: new Uint32Array([2]),
-          batchIds: new Uint16Array([0]),
-          rectangle: rectangle,
-          minimumHeight: minHeight,
-          maximumHeight: maxHeight,
-          center: center,
-          boundingVolume: new BoundingSphere(center, 1000000.0),
-          batchTable: batchTable,
-          keepDecodedPositions: false,
-        }),
-      );
-      return loadPolylines(polylines).then(async function () {
-        scene.camera.lookAt(
-          Cartesian3.fromDegrees(0.5, 0.0, 1.5),
-          new Cartesian3(0.0, 0.0, 1.0),
+    [1, 2048].forEach((pointCopies) => {
+      it(`renders a polyline with ${pointCopies} copies of its first point`, function () {
+        const minHeight = 0.0;
+        const maxHeight = 5.0;
+        const cartoPositions = [
+          ...Array(pointCopies).fill(Cartographic.fromDegrees(0.0, 0.0, 1.0)),
+          Cartographic.fromDegrees(1.0, 0.0, 2.0),
+        ];
+        const positions = encodePositions(
+          rectangle,
+          minHeight,
+          maxHeight,
+          cartoPositions,
         );
-        await expectAsync(Promise.resolve(scene)).toRender([
-          255, 255, 255, 255,
-        ]);
+
+        const batchTable = new Cesium3DTileBatchTable(mockTileset, 1);
+        batchTable.update(mockTileset, scene.frameState);
+
+        const center = ellipsoid.cartographicToCartesian(
+          Rectangle.center(rectangle),
+        );
+
+        polylines = scene.primitives.add(
+          new Vector3DTilePolylines({
+            positions: positions,
+            widths: new Uint16Array([10]),
+            counts: new Uint32Array([cartoPositions.length]),
+            batchIds: new Uint16Array([0]),
+            rectangle: rectangle,
+            minimumHeight: minHeight,
+            maximumHeight: maxHeight,
+            center: center,
+            boundingVolume: new BoundingSphere(center, 1000000.0),
+            batchTable: batchTable,
+            keepDecodedPositions: false,
+          }),
+        );
+        return loadPolylines(polylines).then(async function () {
+          scene.camera.lookAt(
+            Cartesian3.fromDegrees(0.5, 0.0, 1.5),
+            new Cartesian3(0.0, 0.0, 1.0),
+          );
+          await expectAsync(Promise.resolve(scene)).toRender([
+            255, 255, 255, 255,
+          ]);
+        });
       });
     });
 

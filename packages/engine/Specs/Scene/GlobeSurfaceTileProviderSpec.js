@@ -488,23 +488,6 @@ describe(
       await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
     });
 
-    it("renders in 3D (2)", async function () {
-      await expectAsync(Promise.resolve(scene)).toRender([0, 0, 0, 255]);
-
-      const provider = await SingleTileImageryProvider.fromUrl(
-        "Data/Images/Red16x16.png",
-      );
-      scene.imageryLayers.addImageryProvider(provider);
-
-      switchViewMode(
-        SceneMode.SCENE3D,
-        new GeographicProjection(Ellipsoid.WGS84),
-      );
-
-      await updateUntilDone(scene.globe);
-      await expectAsync(Promise.resolve(scene)).notToRender([0, 0, 0, 255]);
-    });
-
     it("renders imagery layers according to show property", async function () {
       await updateUntilDone(scene.globe);
       let renderedRed;

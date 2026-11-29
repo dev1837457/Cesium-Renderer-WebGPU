@@ -1,16 +1,19 @@
 import { test, expect } from "./test.js";
+import { expectVoxelCanvas } from "./voxelCanvas.js";
 
 test("Sandcastle picks a fresh voxel sample after switching shapes", async ({
   page,
-}) => {
+}, testInfo) => {
   test.setTimeout(60000);
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/Apps/Sandcastle2/standalone.html?id=voxel-picking");
   const frame = page.frameLocator("iframe").first();
   const menu = frame.locator("#toolbar select");
   const canvas = frame.locator(".cesium-widget canvas");
   const picked = frame.locator("#pickedCoordinate");
   const coordinate = /^Sample center x = -?\d+, y = -?\d+, z = -?\d+$/;
-  await expect(canvas).toBeVisible();
+  await expectVoxelCanvas(page, canvas, testInfo, "voxel-picking");
   await expect(menu.locator("option")).toHaveCount(3);
 
   for (const index of [0, 1, 2]) {
@@ -44,6 +47,7 @@ test("Sandcastle picks a fresh voxel sample after switching shapes", async ({
       await expect(picked).toHaveText(coordinate, { timeout: 650 });
     }, `Can pick a sample from ${shape}`).toPass({ timeout: 18000 });
   }
+  expect(errors).toEqual([]);
 });
 
 test("Sandcastle raises camera change events during user zoom", async ({

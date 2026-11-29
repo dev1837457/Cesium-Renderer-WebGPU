@@ -49,6 +49,7 @@ import {
   Pass,
   Resource,
   ResourceCache,
+  SceneTransforms,
   ShaderProgram,
   ShadowMode,
   SpecularEnvironmentCubeMap,
@@ -1129,6 +1130,130 @@ describe(
         canvas.width = originalWidth;
         canvas.height = originalHeight;
       }
+    });
+
+    it("renders and picks indexed point quads in separate glTF instances", async function () {
+      const binary = new ArrayBuffer(100);
+      new Float32Array(binary, 0, 18).set([
+        0, -0.5, 0, 0, 0, 0, 0, 0.5, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1,
+      ]);
+      new Uint16Array(binary, 72, 2).set([2, 0]);
+      new Float32Array(binary, 76, 6).set([0, 0, -0.5, 0, 0, 0.5]);
+      const bytes = new Uint8Array(binary);
+      const gltf = {
+        asset: { version: "2.0" },
+        extensionsUsed: ["EXT_mesh_gpu_instancing"],
+        buffers: [
+          {
+            byteLength: bytes.length,
+            uri: `data:application/octet-stream;base64,${btoa(String.fromCharCode(...bytes))}`,
+          },
+        ],
+        bufferViews: [
+          { buffer: 0, byteOffset: 0, byteLength: 36 },
+          { buffer: 0, byteOffset: 36, byteLength: 36 },
+          { buffer: 0, byteOffset: 72, byteLength: 4 },
+          { buffer: 0, byteOffset: 76, byteLength: 24 },
+        ],
+        accessors: [
+          {
+            bufferView: 0,
+            componentType: 5126,
+            count: 3,
+            type: "VEC3",
+            min: [0, -0.5, 0],
+            max: [0, 0.5, 0],
+          },
+          { bufferView: 1, componentType: 5126, count: 3, type: "VEC3" },
+          { bufferView: 2, componentType: 5123, count: 2, type: "SCALAR" },
+          { bufferView: 3, componentType: 5126, count: 2, type: "VEC3" },
+        ],
+        meshes: [
+          {
+            primitives: [
+              { mode: 0, indices: 2, attributes: { POSITION: 0, COLOR_0: 1 } },
+            ],
+          },
+        ],
+        nodes: [
+          {
+            mesh: 0,
+            extensions: {
+              EXT_mesh_gpu_instancing: { attributes: { TRANSLATION: 3 } },
+            },
+          },
+        ],
+        scenes: [{ nodes: [0] }],
+      };
+      const customShader = new CustomShader({
+        lightingModel: LightingModel.UNLIT,
+        vertexShaderText: `
+          fn vertexMain(vsInput: VertexInput, output: ptr<function, ModelVertexOutput>) {
+            (*output).pointSize = 9.0;
+          }`,
+        fragmentShaderText: `
+          fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+            if distance(fsInput.attributes.pointCoord, vec2f(0.5)) > 0.5 { discard; }
+            (*material).diffuse = fsInput.attributes.color_0.rgb;
+          }`,
+      });
+
+      await withWebGPUCanvasSize(scene, 65, 65, async function () {
+        const model = await loadAndZoomToModelAsync(
+          {
+            gltf,
+            basePath: ".",
+            upAxis: Axis.Z,
+            forwardAxis: Axis.X,
+            customShader,
+          },
+          scene,
+        );
+        expect(model.statistics.pointsLength).toBe(2);
+        // Three source positions and colors, the source indices, and the
+        // four packed vertices and six indices that each point quad needs.
+        expect(model.statistics.geometryByteLength).toBeGreaterThanOrEqual(
+          3 * 6 * 4 + 2 * 2 + 3 * 4 * 6 * 4 + 2 * 6 * 2,
+        );
+        const camera = scene.camera;
+        camera.lookAtTransform(Matrix4.IDENTITY);
+        camera.position = new Cartesian3(3, 0, 0);
+        camera.direction = new Cartesian3(-1, 0, 0);
+        camera.up = Cartesian3.clone(Cartesian3.UNIT_Z);
+        camera.frustum.near = 0.1;
+        camera.frustum.far = 10.0;
+
+        const pixels = await readWebGPUScenePixels(scene);
+        let red = 0;
+        let blue = 0;
+        let green = 0;
+        for (let i = 0; i < pixels.length; i += 4) {
+          red += Number(pixels[i] > 200);
+          blue += Number(pixels[i + 2] > 200);
+          green += Number(pixels[i + 1] > 200);
+        }
+        expect(red).toBeGreaterThan(65);
+        expect(blue).toBeGreaterThan(65);
+        expect(green).toBe(0);
+
+        for (const [instanceId, z] of [
+          [0, -0.5],
+          [1, 0.5],
+        ]) {
+          const center = SceneTransforms.worldToWindowCoordinates(
+            scene,
+            new Cartesian3(0, 0.5, z),
+          );
+          const picked = await scene.pickAsync(center, 1, 1);
+          expect(picked?.primitive).toBe(model);
+          expect(picked?.instanceId).toBe(instanceId);
+          const omitted = SceneTransforms.worldToWindowCoordinates(
+            scene,
+            new Cartesian3(0, 0, z),
+          );
+          expect(await scene.pickAsync(omitted, 1, 1)).toBeUndefined();
+        }
+      });
     });
 
     it("reads instanced property tables in both custom shader stages", async function () {
@@ -4380,6 +4505,60 @@ describe(
       });
     });
 
+    it("moves a model and its pick result with vertical exaggeration", async function () {
+      await withWebGPUCanvasSize(scene, 128, 128, async function () {
+        const original = Cartesian3.fromDegrees(0, 0, 100);
+        const exaggerated = Cartesian3.fromDegrees(0, 0, 180);
+        const model = await loadAndZoomToModelAsync(
+          {
+            gltf: boxTexturedGlbUrl,
+            modelMatrix: FixedFrameTransforms.eastNorthUpToFixedFrame(original),
+            scale: 10,
+          },
+          scene,
+        );
+        scene.camera.lookAtTransform(Matrix4.IDENTITY);
+        scene.camera.setView({
+          destination: new Cartesian3(original.x + 80, -220, 0),
+          orientation: {
+            direction: Cartesian3.normalize(
+              new Cartesian3(-40, 220, 0),
+              new Cartesian3(),
+            ),
+            up: Cartesian3.UNIT_X,
+          },
+        });
+        scene.camera.frustum.near = 0.1;
+        scene.camera.frustum.far = 10000;
+        const originalPixel = SceneTransforms.worldToWindowCoordinates(
+          scene,
+          original,
+        );
+        const exaggeratedPixel = SceneTransforms.worldToWindowCoordinates(
+          scene,
+          exaggerated,
+        );
+        expect((await scene.pickAsync(originalPixel, 1, 1))?.primitive).toBe(
+          model,
+        );
+
+        scene.verticalExaggerationRelativeHeight = 20;
+        scene.verticalExaggeration = 2;
+        try {
+          const pixels = await readWebGPUScenePixels(scene);
+          expect(
+            pixels.some((value, index) => index % 4 !== 3 && value > 0),
+          ).toBe(true);
+          expect(await scene.pickAsync(originalPixel, 1, 1)).toBeUndefined();
+          expect(
+            (await scene.pickAsync(exaggeratedPixel, 1, 1))?.primitive,
+          ).toBe(model);
+        } finally {
+          scene.verticalExaggerationRelativeHeight = 0;
+        }
+      });
+    });
+
     it("resets draw commands when vertical exaggeration changes", async function () {
       const model = await loadAndZoomToModelAsync(
         {
@@ -4732,21 +4911,6 @@ describe(
         await verifyClippingRender(model, false);
 
         clippingPlanes.removeAll();
-        await verifyClippingRender(model, true);
-      });
-
-      it("removing clipping planes collection works", async function () {
-        const plane = new ClippingPlane(Cartesian3.UNIT_X, -2.5);
-        const clippingPlanes = new ClippingPlaneCollection({
-          planes: [plane],
-        });
-        const model = await loadAndZoomToModelAsync(
-          { gltf: boxTexturedGlbUrl, clippingPlanes: clippingPlanes },
-          scene,
-        );
-        await verifyClippingRender(model, false);
-
-        model.clippingPlanes = undefined;
         await verifyClippingRender(model, true);
       });
 

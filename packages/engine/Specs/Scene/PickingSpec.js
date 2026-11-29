@@ -277,6 +277,40 @@ describe(
         });
       });
 
+      ["pickVoxelCoordinate", "pickMetadata", "pickPosition"].forEach(
+        (pick) => {
+          it(`recovers when ${pick} fails before submitting its frame`, async function () {
+            const rectangle = createLargeRectangle(0.0);
+            const execute = spyOn(scene, "updateAndExecuteCommands").and.stub();
+            const resolve = spyOn(scene, "resolveFramebuffers").and.throwError(
+              "Cannot resolve the pick framebuffer.",
+            );
+            const previousPickTranslucentDepth = scene.pickTranslucentDepth;
+            try {
+              scene.pickTranslucentDepth = true;
+              const result =
+                pick === "pickPosition"
+                  ? scene.pickPosition(Cartesian2.ZERO)
+                  : scene._picking[pick](scene, Cartesian2.ZERO, {});
+              await expectAsync(result).toBeRejectedWithError(
+                "Cannot resolve the pick framebuffer.",
+              );
+              expect(scene.context._encoder).toBeUndefined();
+              expect(scene.frameState.pickingMetadata).toBeFalse();
+              expect(
+                scene._environmentState.renderTranslucentDepthForPick,
+              ).toBeFalse();
+            } finally {
+              scene.pickTranslucentDepth = previousPickTranslucentDepth;
+              execute.and.callThrough();
+              resolve.and.callThrough();
+            }
+            scene.renderForSpecs();
+            expect((await scene.pickForSpecs())?.primitive).toBe(rectangle);
+          });
+        },
+      );
+
       describe("pickVoxelCoordinate", function () {
         it("throws when window position is undefined", async function () {
           await expectAsync(

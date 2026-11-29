@@ -62,6 +62,10 @@ class GltfTextureLoader extends ResourceLoader {
     this._gltf = gltf;
     this._textureInfo = textureInfo;
     this._imageId = imageId;
+    this._isKtx2 =
+      gltf.textures[textureId].extensions?.KHR_texture_basisu?.source ===
+      imageId;
+    this._textureCompressionFormats = options.textureCompressionFormats;
     this._gltfResource = gltfResource;
     this._baseResource = baseResource;
     this._cacheKey = cacheKey;
@@ -273,7 +277,10 @@ function createTexture(
   //   When a texture refers to a sampler with mipmap minification or when the
   //   sampler is undefined, the KTX2 image SHOULD contain a full mip pyramid.
   //
-  const generateMipmap = !defined(internalFormat) && samplerRequiresMipmap;
+  const generateMipmap =
+    !PixelFormat.isCompressedFormat(internalFormat) &&
+    !defined(mipLevels) &&
+    samplerRequiresMipmap;
 
   let texture;
   if (defined(internalFormat)) {
@@ -316,6 +323,8 @@ async function loadResources(loader) {
     const imageLoader = resourceCache.getImageLoader({
       gltf: loader._gltf,
       imageId: loader._imageId,
+      isKtx2: loader._isKtx2,
+      textureCompressionFormats: loader._textureCompressionFormats,
       gltfResource: loader._gltfResource,
       baseResource: loader._baseResource,
     });

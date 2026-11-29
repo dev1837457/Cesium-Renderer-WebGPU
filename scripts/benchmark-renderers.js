@@ -4,7 +4,10 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { once } from "node:events";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { workloads } from "./renderer-benchmark/workloads.js";
+import {
+  optionalWorkloads,
+  workloads,
+} from "./renderer-benchmark/workloads.js";
 
 const checkouts = process.argv.slice(2).map((path) => resolve(path));
 if (checkouts.length === 0) {
@@ -33,8 +36,19 @@ const options = {
 if (options.gpuBatch > 8) {
   throw new Error("BENCH_GPU_BATCH must be at most 8.");
 }
+const build = process.env.BENCH_BUILD ?? "unminified";
+const buildDirectory = { release: "Cesium", unminified: "CesiumUnminified" }[
+  build
+];
+if (typeof buildDirectory !== "string") {
+  throw new Error("BENCH_BUILD must be release or unminified.");
+}
+const softwareGpu = process.env.CESIUM_SOFTWARE_GPU === "1";
 const selected =
-  process.env.BENCH_WORKLOADS?.split(",") ?? Object.keys(workloads);
+  process.env.BENCH_WORKLOADS?.split(",") ??
+  Object.keys(workloads).filter(
+    (workload) => !optionalWorkloads.includes(workload),
+  );
 for (const name of selected) {
   if (!Object.hasOwn(workloads, name)) {
     throw new Error(
@@ -86,7 +100,17 @@ try {
   const launch = () =>
     chromium.launch({
       executablePath: process.env.CHROME_BIN,
-      args: ["--enable-unsafe-webgpu"],
+      args: [
+        "--enable-unsafe-webgpu",
+        ...(softwareGpu
+          ? [
+              "--use-gl=angle",
+              "--use-angle=swiftshader",
+              "--use-webgpu-adapter=swiftshader",
+              "--enable-unsafe-swiftshader",
+            ]
+          : []),
+      ],
     });
   for (let round = 0; round < rounds; round++) {
     for (const [workloadIndex, workload] of selected.entries()) {
@@ -108,13 +132,14 @@ try {
             viewport: { width: options.width, height: options.height },
           });
           const url = `http://127.0.0.1:${port}/checkout/${index}`;
+          const buildUrl = `${url}/Build/${buildDirectory}`;
           await page.goto(`${url}/Specs/e2e/cesium.html`);
           await page.evaluate((base) => {
             globalThis.CESIUM_BASE_URL = `${base}/`;
-          }, `${url}/Build/CesiumUnminified`);
-          await page.addScriptTag({
-            url: `${url}/Build/CesiumUnminified/Cesium.js`,
-          });
+            performance.mark("cesium-script-start");
+          }, buildUrl);
+          await page.addScriptTag({ url: `${buildUrl}/Cesium.js` });
+          await page.evaluate(() => performance.mark("cesium-script-loaded"));
           const results = await runWithTimeout(
             page.evaluate(
               async ({ moduleUrl, benchmark }) => {
@@ -163,6 +188,10 @@ try {
               round: round + 1,
               order: order + 1,
               browser: browser.version(),
+              platform: process.platform,
+              architecture: process.arch,
+              build,
+              softwareGpu,
               options,
               ...results,
               jsHeap: {
