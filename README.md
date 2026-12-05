@@ -1,6 +1,6 @@
 # Cesium-Renderer-WebGPU
 
-An independent, renderer-focused WebGPU port of CesiumJS, based on the CesiumJS 1.147.0 source snapshot. This is a full CesiumJS checkout, not a standalone rendering package or an official Cesium release.
+An independent, renderer-focused WebGPU port of CesiumJS, based on [CesiumJS 1.148.1](https://github.com/CesiumGS/cesium/releases/tag/1.148.1). This is a full CesiumJS checkout, not a standalone rendering package or an official Cesium release.
 
 The port adds a WebGPU backend and WGSL shaders, with changes to the scene and asset paths that feed them. It includes local examples and tests for terrain and imagery, 3D Tiles, models, billboards, voxels, shadows, post-processing, and picking. Tests exercise selected workloads; they do not establish complete WebGL parity or browser support.
 

@@ -103,8 +103,6 @@ jobs:
       SANDCASTLE_ORIGIN: http://localhost:8080
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/install-dependencies
       - name: install the browser
         run: npx playwright install --with-deps ${{ matrix.browser }}
@@ -120,8 +118,9 @@ jobs:
       - name: build the matching upstream WebGL reference
         if: ${{ !matrix.sandcastle_only }}
         run: |
-          git worktree add --detach "$RUNNER_TEMP/cesium-webgl" 01cbaa638ee0243d7a3b03246184374f5d3e4b5e
+          git clone --depth 1 --branch 1.148.1 https://github.com/CesiumGS/cesium.git "$RUNNER_TEMP/cesium-webgl"
           cd "$RUNNER_TEMP/cesium-webgl"
+          test "$(git rev-parse HEAD)" = "04544f78de646f72e4c1420523e7d79d7a8888fa"
           npm install --ignore-scripts
           npx gulp prepare
           npm run build-release

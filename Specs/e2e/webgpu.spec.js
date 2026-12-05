@@ -32,6 +32,139 @@ async function openWebGPUViewer(cesiumPage, page) {
   }
 }
 
+for (const kind of ["vector", "voxel"]) {
+  test(`WebGPU renders and picks a 3D Tiles 2.0 ${kind} tileset fromUrl`, async ({
+    cesiumPage,
+    page,
+  }) => {
+    test.setTimeout(45000);
+    await openWebGPUViewer(cesiumPage, page);
+
+    const result = await page.evaluate(async (kind) => {
+      const viewer = await Cesium.Viewer.create("cesiumContainer", {
+        baseLayer: false,
+        baseLayerPicker: false,
+        geocoder: false,
+        globe: false,
+        msaaSamples: 1,
+        skyAtmosphere: false,
+        skyBox: false,
+        useDefaultRenderLoop: false,
+      });
+      const scene = viewer.scene;
+      const context = scene.context;
+      const { device } = context;
+      scene.backgroundColor = Cesium.Color.BLACK;
+      scene.rethrowRenderErrors = true;
+      device.pushErrorScope("validation");
+
+      try {
+        let primitive;
+        let visible = false;
+        if (kind === "vector") {
+          primitive = await Cesium.Cesium3DTileset.fromUrl(
+            "/Apps/SampleData/vector/sample-cities-spain-2.0.tileset.gltf",
+          );
+          primitive.style = new Cesium.Cesium3DTileStyle({
+            color: "color('red')",
+            pointSize: 16,
+          });
+          primitive.tileVisible.addEventListener(() => {
+            visible = true;
+          });
+          scene.camera.lookAt(
+            Cesium.Cartesian3.fromDegrees(-3.703645, 40.417108),
+            new Cesium.HeadingPitchRange(0, -Math.PI / 2, 200000),
+          );
+        } else {
+          const provider = await Cesium.Cesium3DTilesVoxelProvider.fromUrl(
+            "/Apps/SampleData/Cesium3DTiles/Voxel/VoxelBox3DTiles2/voxels.tileset.gltf",
+          );
+          primitive = new Cesium.VoxelPrimitive({
+            provider,
+            customShader: new Cesium.CustomShader({
+              fragmentShaderText: `fn fragmentMain(fsInput: FragmentInput, material: ptr<function, ModelMaterial>) {
+                (*material).diffuse = vec3f(1.0, 0.0, 0.0);
+                (*material).alpha = fsInput.metadata.a.a;
+              }`,
+            }),
+          });
+          primitive.tileVisible.addEventListener(() => {
+            visible = true;
+          });
+          scene.camera.setView({
+            destination: new Cesium.Cartesian3(32000000, 0, 0),
+            orientation: {
+              direction: Cesium.Cartesian3.negate(
+                Cesium.Cartesian3.UNIT_X,
+                new Cesium.Cartesian3(),
+              ),
+              up: Cesium.Cartesian3.UNIT_Z,
+            },
+          });
+        }
+        scene.primitives.add(primitive);
+
+        const deadline = performance.now() + 20000;
+        while (!visible && performance.now() < deadline) {
+          viewer.render();
+          await new Promise(requestAnimationFrame);
+        }
+
+        const center = new Cesium.Cartesian2(
+          Math.floor(scene.canvas.clientWidth / 2),
+          Math.floor(scene.canvas.clientHeight / 2),
+        );
+        let pixels;
+        const endFrame = context.endFrame;
+        context.endFrame = function () {
+          this.endFrame = endFrame;
+          pixels = this.readPixels({
+            x: Math.floor(this.drawingBufferWidth / 2),
+            y: Math.floor(this.drawingBufferHeight / 2),
+            width: 1,
+            height: 1,
+          });
+        };
+        try {
+          viewer.render();
+        } finally {
+          context.endFrame = endFrame;
+        }
+
+        const rgba = Array.from(await pixels);
+        const picked =
+          kind === "vector"
+            ? (await scene.pick(center, 1, 1))?.tileset === primitive
+            : Array.from(
+                (await scene.pickVoxel(center, 1, 1))?.getProperty("a") ?? [],
+              );
+        const validationError = await device.popErrorScope();
+        return {
+          visible,
+          rgba,
+          picked,
+          validationError: validationError?.message,
+        };
+      } finally {
+        viewer.destroy();
+      }
+    }, kind);
+
+    expect(result.validationError).toBeUndefined();
+    expect(result.visible).toBe(true);
+    expect(result.rgba[0]).toBeGreaterThan(128);
+    expect(result.rgba[1]).toBeLessThan(32);
+    expect(result.rgba[2]).toBeLessThan(32);
+    if (kind === "vector") {
+      expect(result.picked).toBe(true);
+    } else {
+      expect(result.picked).toHaveLength(4);
+      expect(result.picked[3]).toBe(1);
+    }
+  });
+}
+
 for (const useOIT of [false, true]) {
   test(`WebGPU renders and picks 3D Tiles over terrain and imagery with ${useOIT ? "weighted translucency" : "alpha blending"}`, async ({
     cesiumPage,
