@@ -283,7 +283,9 @@ class VertexArray {
   _addAttribute(attribute, usedIndices, context) {
     const index = attribute.index ?? this._attributes.length;
     const constant = attribute.value !== undefined;
-    const hasBuffer = attribute.vertexBuffer !== undefined;
+    const instanceData = attribute.instanceData;
+    const hasBuffer =
+      attribute.vertexBuffer !== undefined || instanceData !== undefined;
     const components = constant
       ? attribute.value.length
       : attribute.componentsPerAttribute;
@@ -306,6 +308,10 @@ class VertexArray {
 
     if (
       constant === hasBuffer ||
+      (instanceData !== undefined &&
+        (instanceDivisor !== 1 ||
+          attribute.vertexBuffer !== undefined ||
+          !(instanceData instanceof Uint8Array))) ||
       ![1, 2, 3, 4].includes(components) ||
       ![0, 1].includes(instanceDivisor) ||
       (constant && instanceDivisor !== 0) ||
@@ -318,6 +324,7 @@ class VertexArray {
     const normalized = {
       index,
       vertexBuffer: attribute.vertexBuffer,
+      instanceData,
       value: constant ? Array.from(attribute.value) : undefined,
       componentsPerAttribute: components,
       componentDatatype,
@@ -361,7 +368,10 @@ class VertexArray {
     }
 
     let buffer = attribute.vertexBuffer;
-    if (constant) {
+    if (instanceData !== undefined) {
+      this._context = context;
+      buffer = instanceData;
+    } else if (constant) {
       buffer = Buffer.createVertexBuffer({
         context,
         typedArray: new Float32Array(normalized.value),
@@ -422,6 +432,7 @@ class VertexArray {
         slot = {
           buffer,
           offset: bufferOffset,
+          streamed: attribute.instanceData !== undefined,
           layout: { arrayStride: stride, stepMode, attributes: [] },
         };
         slots.push(slot);
@@ -587,18 +598,28 @@ class VertexArray {
     const slots = this._slots;
     for (let index = 0; index < slots.length; index++) {
       const slot = slots[index];
-      const buffer = slot.buffer._getBuffer();
+      let offset = slot.offset;
+      let buffer;
+      let size;
+      if (slot.streamed) {
+        const range = this._context.allocateVertexBuffer(slot.buffer);
+        buffer = range.buffer;
+        offset += range.offset;
+        size = range.size - slot.offset;
+      } else {
+        buffer = slot.buffer._getBuffer();
+      }
       if (
         bindings !== undefined &&
         bindings.buffers[index] === buffer &&
-        bindings.offsets[index] === slot.offset
+        bindings.offsets[index] === offset
       ) {
         continue;
       }
-      pass.setVertexBuffer(index, buffer, slot.offset);
+      pass.setVertexBuffer(index, buffer, offset, size);
       if (bindings !== undefined) {
         bindings.buffers[index] = buffer;
-        bindings.offsets[index] = slot.offset;
+        bindings.offsets[index] = offset;
       }
     }
     if (bindIndex && this.indexBuffer !== undefined) {

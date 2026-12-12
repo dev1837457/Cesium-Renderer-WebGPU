@@ -683,6 +683,52 @@ describe(
       ]);
     });
 
+    it("keeps visibility and picking in sync after partial alpha changes", async function () {
+      const point = pointPrimitives.add({
+        position: Cartesian3.ZERO,
+        pixelSize: 8,
+      });
+      for (let i = 0; i < 9; ++i) {
+        pointPrimitives.add({ show: false });
+      }
+      scene.renderForSpecs();
+      point.color = Color.TRANSPARENT;
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
+      expect(await scene.pickForSpecs()).toBeUndefined();
+      point.color = Color.LIME;
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
+      expect((await scene.pickForSpecs())?.primitive).toBe(point);
+      point.color = Color.TRANSPARENT;
+      expect(await scene.pickForSpecs()).toBeUndefined();
+    });
+
+    it("keeps the vertex array for one-off edits and alternating streamed properties", async function () {
+      const point = pointPrimitives.add({
+        position: Cartesian3.ZERO,
+        pixelSize: 8,
+      });
+      scene.renderForSpecs();
+      const initial = pointPrimitives._vaf;
+      point.pixelSize = 9;
+      scene.renderForSpecs();
+      expect(pointPrimitives._vaf).toBe(initial);
+      point.color = Color.RED;
+      scene.renderForSpecs();
+      expect(pointPrimitives._vaf).toBe(initial);
+
+      point.pixelSize = 10;
+      scene.renderForSpecs();
+      point.color = Color.LIME;
+      scene.renderForSpecs();
+      const streamed = pointPrimitives._vaf;
+      point.pixelSize = 11;
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 255, 0, 255]);
+      point.color = Color.BLUE;
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 255, 255]);
+      expect(pointPrimitives._vaf).toBe(streamed);
+      expect((await scene.pickForSpecs())?.primitive).toBe(point);
+    });
+
     it("updates 10% of pointPrimitives", async function () {
       for (let i = 0; i < 10; ++i) {
         pointPrimitives.add({

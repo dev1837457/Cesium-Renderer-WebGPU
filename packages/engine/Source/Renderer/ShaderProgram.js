@@ -1,5 +1,4 @@
 import { DeveloperError, createGuid } from "@cesium/core";
-import BindGroupCache from "./BindGroupCache.js";
 
 /**
  * WGSL stages and resource bindings shared by a family of render pipelines.
@@ -56,9 +55,6 @@ class ShaderProgram {
       getBindGroups === undefined &&
       (textureBindings !== undefined || uniformBinding !== undefined)
     ) {
-      const pipelineBindings = new WeakMap();
-      const uniformBindings =
-        uniformBinding === undefined ? undefined : new BindGroupCache();
       this.getBindGroups = (pipeline, command, context) => {
         const entries = [];
         for (const binding of textureBindings ?? []) {
@@ -79,31 +75,10 @@ class ShaderProgram {
               uniformBinding(command.uniformMap, context),
             ),
           });
-          return [
-            uniformBindings.get(context.device, pipeline, command, entries),
-          ];
         }
-        let cached = pipelineBindings.get(pipeline);
-        if (cached === undefined) {
-          cached = { layout: pipeline.getBindGroupLayout(0) };
-          pipelineBindings.set(pipeline, cached);
-        }
-        if (
-          cached.entries?.length === entries.length &&
-          entries.every(
-            ({ resource }, index) =>
-              resource === cached.entries[index].resource,
-          )
-        ) {
-          return [cached.bindGroup];
-        }
-        const bindGroup = context.device.createBindGroup({
-          layout: cached.layout,
-          entries,
-        });
-        cached.entries = entries;
-        cached.bindGroup = bindGroup;
-        return [bindGroup];
+        // Texture-only commands can share the same resources across draws.
+        const owner = uniformBinding === undefined ? pipeline : command;
+        return [context.getBindGroup(pipeline, owner, entries)];
       };
     }
   }

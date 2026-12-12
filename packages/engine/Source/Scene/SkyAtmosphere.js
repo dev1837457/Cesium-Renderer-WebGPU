@@ -219,13 +219,7 @@ function bindAtmosphere(pipeline, command, context) {
   values[62] = atmosphere.brightnessShift;
   values[63] = atmosphere._frameState.morphTime;
 
-  const buffer = context.allocateUniformBuffer(values);
-  return [
-    context.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: buffer }],
-    }),
-  ];
+  return [context.getUniformBindGroup(pipeline, command, values)];
 }
 
 SkyAtmosphere.prototype.update = function (frameState, globe) {

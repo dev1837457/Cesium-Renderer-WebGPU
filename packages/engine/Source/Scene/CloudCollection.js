@@ -619,14 +619,12 @@ function writeCloud(cloudCollection, frameState, vafWriters, cloud) {
 }
 
 function createNoiseBindings(pipeline, command, context) {
-  const buffer = context.allocateUniformBuffer(
-    command.uniformMap.noiseUniforms(),
-  );
   return [
-    context.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: buffer }],
-    }),
+    context.getUniformBindGroup(
+      pipeline,
+      command,
+      command.uniformMap.noiseUniforms(),
+    ),
   ];
 }
 
@@ -802,13 +800,10 @@ function createCloudBindings(pipeline, command, context) {
   const buffer = context.allocateUniformBuffer(values);
   const noise = collection._noiseTexture ?? context.defaultTexture;
   return [
-    context.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: buffer },
-        { binding: 1, resource: noise.view },
-      ],
-    }),
+    context.getBindGroup(pipeline, command, [
+      { binding: 0, resource: buffer },
+      { binding: 1, resource: noise.view },
+    ]),
   ];
 }
 

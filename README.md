@@ -64,6 +64,25 @@ Set `BENCH_PROFILE_DIR` to save Chromium CPU profiles from a separate warmed
 render phase and include WebGPU pass traces and grouped timings in the JSON.
 Use the ordinary benchmark run to compare timings across builds.
 
+To measure dynamic geometry changes, use the optional workloads
+`alternating-points` (one point alternates size and color changes),
+`shuffled-points` (2,048 scattered edits in a 65,536-point collection), and
+`changing-polylines` (one width change in a 128-line batch). They are
+excluded from the default rotation to preserve historical comparisons.
+
+```powershell
+$env:BENCH_BUILD = "release"
+$env:BENCH_ROUNDS = "3"
+$env:BENCH_WORKLOADS = "moving-points,shuffled-points,alternating-points,billboards,changing-polylines,labels"
+node scripts/benchmark-renderers.js C:\path\to\previous-build .
+```
+
+Build both checkouts with `npm run build-release` for this comparison. Check
+`cpuFrameMs` and `gpuTiming.elapsedMs` alongside `apiCalls.writeBuffer`,
+`writeBufferBytes`, `createBuffer`, and `createBindGroup`. Batching can copy
+unchanged bytes to reduce queue calls. The byte counter covers queue writes
+and excludes buffers mapped at creation.
+
 ### Verify rendering outcomes
 
 Build the port and matching upstream CesiumJS checkout with `npm run build-release`.
@@ -84,6 +103,15 @@ CESIUM_REQUIRE_WEBGPU=1 CESIUM_WEBGL_BUILD=/path/to/upstream/Build/Cesium \
 To run the packaged rendering specs in headless Chrome, use
 `npm run test-release -- --include WebGL --browsers ChromeHeadlessWebGPU --failTaskOnError`.
 The category name comes from the upstream Cesium specs.
+
+On Windows, the Chromium tests can also run in PowerShell. Build Sandcastle
+and set `CESIUM_WEBGL_BUILD` to the matching upstream release first.
+
+```powershell
+$env:CESIUM_REQUIRE_WEBGPU = "1"
+$env:CESIUM_SOFTWARE_GPU = "0"
+npm run test-e2e-release -- webgpu.spec.js renderer-parity.spec.js voxel-cameras.spec.js sandcastle-release.spec.js sandcastle-interactions.spec.js
+```
 
 To audit every local Sandcastle example, start `npm run start -- --production`
 after building Sandcastle and run the following commands. The audit writes one

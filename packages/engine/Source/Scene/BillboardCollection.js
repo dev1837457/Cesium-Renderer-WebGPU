@@ -22,6 +22,7 @@ import shaderMath from "../Shaders/WebGPU/ShaderMath.js";
 import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
 import Buffer from "../Renderer/Buffer.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
+import InstanceBufferUsage from "./InstanceBufferUsage.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
@@ -61,10 +62,21 @@ const SDF_INDEX = Billboard.SDF_INDEX;
 const SPLIT_DIRECTION_INDEX = Billboard.SPLIT_DIRECTION_INDEX;
 const NUMBER_OF_PROPERTIES = Billboard.NUMBER_OF_PROPERTIES;
 
+const packedProperties = {
+  [ROTATION_INDEX]: SCALE_INDEX,
+  [SHOW_INDEX]: PIXEL_OFFSET_INDEX,
+  [HORIZONTAL_ORIGIN_INDEX]: PIXEL_OFFSET_INDEX,
+  [VERTICAL_ORIGIN_INDEX]: PIXEL_OFFSET_INDEX,
+  [IMAGE_INDEX_INDEX]: PIXEL_OFFSET_INDEX,
+  [ALIGNED_AXIS_INDEX]: TRANSLUCENCY_BY_DISTANCE_INDEX,
+  [DISABLE_DEPTH_DISTANCE]: DISTANCE_DISPLAY_CONDITION_INDEX,
+};
+
 const attributeLocations = {
   direction: 0,
-  positionHighAndScale: 1,
-  positionLowAndRotation: 2, // texture offset in w
+  positionHigh: 1,
+  positionLow: 2,
+  scaleAndRotation: 14,
   compressedAttribute0: 3,
   compressedAttribute1: 4,
   compressedAttribute2: 5,
@@ -257,26 +269,10 @@ function BillboardCollection(options) {
 
   this._mode = SceneMode.SCENE3D;
 
-  // The buffer usage for each attribute is determined based on the usage of the attribute over time.
-  this._buffersUsage = [
-    BufferUsage.STATIC_DRAW, // SHOW_INDEX
-    BufferUsage.STATIC_DRAW, // POSITION_INDEX
-    BufferUsage.STATIC_DRAW, // PIXEL_OFFSET_INDEX
-    BufferUsage.STATIC_DRAW, // EYE_OFFSET_INDEX
-    BufferUsage.STATIC_DRAW, // HORIZONTAL_ORIGIN_INDEX
-    BufferUsage.STATIC_DRAW, // VERTICAL_ORIGIN_INDEX
-    BufferUsage.STATIC_DRAW, // SCALE_INDEX
-    BufferUsage.STATIC_DRAW, // IMAGE_INDEX_INDEX
-    BufferUsage.STATIC_DRAW, // COLOR_INDEX
-    BufferUsage.STATIC_DRAW, // ROTATION_INDEX
-    BufferUsage.STATIC_DRAW, // ALIGNED_AXIS_INDEX
-    BufferUsage.STATIC_DRAW, // SCALE_BY_DISTANCE_INDEX
-    BufferUsage.STATIC_DRAW, // TRANSLUCENCY_BY_DISTANCE_INDEX
-    BufferUsage.STATIC_DRAW, // PIXEL_OFFSET_SCALE_BY_DISTANCE_INDEX
-    BufferUsage.STATIC_DRAW, // DISTANCE_DISPLAY_CONDITION_INDEX
-    BufferUsage.STATIC_DRAW, // TEXTURE_COORDINATE_BOUNDS
-    BufferUsage.STATIC_DRAW, // SPLIT_DIRECTION_INDEX
-  ];
+  this._bufferUsage = new InstanceBufferUsage(
+    NUMBER_OF_PROPERTIES,
+    packedProperties,
+  );
 
   this._highlightColor = Color.clone(Color.WHITE); // Only used by Vector3DTilePoints
   this._coarseDepthTestDistance =
@@ -726,39 +722,25 @@ function getVertexBufferInstanced(context) {
   return vertexBuffer;
 }
 
-BillboardCollection.prototype.computeNewBuffersUsage = function () {
-  const buffersUsage = this._buffersUsage;
-  let usageChanged = false;
-
-  const properties = this._propertiesChanged;
-  const packedPositionChanged =
-    properties[ROTATION_INDEX] !== 0 || properties[SCALE_INDEX] !== 0;
-  for (let k = 0; k < NUMBER_OF_PROPERTIES; ++k) {
-    const changed =
-      properties[k] !== 0 || (k === POSITION_INDEX && packedPositionChanged);
-    const newUsage = changed
-      ? BufferUsage.STREAM_DRAW
-      : BufferUsage.STATIC_DRAW;
-    usageChanged = usageChanged || buffersUsage[k] !== newUsage;
-    buffersUsage[k] = newUsage;
-  }
-
-  return usageChanged;
-};
-
 function createVAF(context, numberOfBillboards, buffersUsage, batchTable, sdf) {
   const attributes = [
     {
-      index: attributeLocations.positionHighAndScale,
-      componentsPerAttribute: 4,
+      index: attributeLocations.positionHigh,
+      componentsPerAttribute: 3,
       componentDatatype: ComponentDatatype.FLOAT,
       usage: buffersUsage[POSITION_INDEX],
     },
     {
-      index: attributeLocations.positionLowAndRotation,
-      componentsPerAttribute: 4,
+      index: attributeLocations.positionLow,
+      componentsPerAttribute: 3,
       componentDatatype: ComponentDatatype.FLOAT,
       usage: buffersUsage[POSITION_INDEX],
+    },
+    {
+      index: attributeLocations.scaleAndRotation,
+      componentsPerAttribute: 2,
+      componentDatatype: ComponentDatatype.FLOAT,
+      usage: buffersUsage[SCALE_INDEX],
     },
     {
       index: attributeLocations.compressedAttribute0,
@@ -828,7 +810,7 @@ function createVAF(context, numberOfBillboards, buffersUsage, batchTable, sdf) {
       index: attributeLocations.a_batchId,
       componentsPerAttribute: 1,
       componentDatatype: ComponentDatatype.FLOAT,
-      bufferUsage: BufferUsage.STATIC_DRAW,
+      usage: BufferUsage.STATIC_DRAW,
     });
   }
 
@@ -854,42 +836,35 @@ function createVAF(context, numberOfBillboards, buffersUsage, batchTable, sdf) {
 
 const writePositionScratch = new EncodedCartesian3();
 
-function writePositionScaleAndRotation(
-  billboardCollection,
-  frameState,
-  vafWriters,
-  billboard,
-  positionChanged = true,
-) {
-  const positionHighWriter =
-    vafWriters[attributeLocations.positionHighAndScale];
-  const positionLowWriter =
-    vafWriters[attributeLocations.positionLowAndRotation];
+function writePosition(collection, frameState, writers, billboard) {
   const position = billboard._getActualPosition();
-
-  if (positionChanged && billboardCollection._mode === SceneMode.SCENE3D) {
+  if (collection._mode === SceneMode.SCENE3D) {
     BoundingSphere.expand(
-      billboardCollection._baseVolume,
+      collection._baseVolume,
       position,
-      billboardCollection._baseVolume,
+      collection._baseVolume,
     );
-    billboardCollection._boundingVolumeDirty = true;
+    collection._boundingVolumeDirty = true;
   }
 
-  EncodedCartesian3.fromCartesian(position, writePositionScratch);
-  const scale = billboard.scale;
-  const rotation = billboard.rotation;
-
-  billboardCollection._maxScale = Math.max(
-    billboardCollection._maxScale,
-    scale,
+  const { high, low } = EncodedCartesian3.fromCartesian(
+    position,
+    writePositionScratch,
   );
+  const index = billboard._index;
+  writers[attributeLocations.positionHigh](index, high.x, high.y, high.z);
+  writers[attributeLocations.positionLow](index, low.x, low.y, low.z);
+}
 
-  const high = writePositionScratch.high;
-  const low = writePositionScratch.low;
-
-  positionHighWriter(billboard._index, high.x, high.y, high.z, scale);
-  positionLowWriter(billboard._index, low.x, low.y, low.z, rotation);
+// Keep frequently animated style values independent of the encoded position.
+function writeScaleAndRotation(collection, frameState, writers, billboard) {
+  const { scale, rotation } = billboard;
+  collection._maxScale = Math.max(collection._maxScale, scale);
+  writers[attributeLocations.scaleAndRotation](
+    billboard._index,
+    scale,
+    rotation,
+  );
 }
 
 const scratchCartesian2 = new Cartesian2();
@@ -931,13 +906,7 @@ function writeCompressedAttrib0(
 
   const horizontalOrigin = billboard.horizontalOrigin;
   let verticalOrigin = billboard._verticalOrigin;
-  let show = billboard.show && billboard.clusterShow;
-
-  // If the color alpha is zero, do not show this billboard.  This lets us avoid providing
-  // color during the pick pass and also eliminates a discard in the fragment shader.
-  if (billboard.color.alpha === 0.0) {
-    show = false;
-  }
+  const show = billboard.show && billboard.clusterShow;
 
   // Raw billboards don't distinguish between BASELINE and BOTTOM, only LabelCollection does that.
   if (verticalOrigin === VerticalOrigin.BASELINE) {
@@ -1321,12 +1290,8 @@ function writeBillboard(
   vafWriters,
   billboard,
 ) {
-  writePositionScaleAndRotation(
-    billboardCollection,
-    frameState,
-    vafWriters,
-    billboard,
-  );
+  writePosition(billboardCollection, frameState, vafWriters, billboard);
+  writeScaleAndRotation(billboardCollection, frameState, vafWriters, billboard);
   writeCompressedAttrib0(
     billboardCollection,
     frameState,
@@ -1484,9 +1449,11 @@ function updateBoundingVolume(collection, frameState, boundingVolume) {
   boundingVolume.radius += size + offset;
 }
 
+const billboardUniforms = new Float32Array(76);
+
 function createBillboardBindings(pipeline, command, context) {
   const state = context.uniformState;
-  const values = new Float32Array(76);
+  const values = billboardUniforms;
   Matrix4.pack(state.projection, values, 0);
   Matrix4.pack(state.modelViewRelativeToEye, values, 16);
   Matrix4.pack(state.modelView3D, values, 32);
@@ -1525,12 +1492,7 @@ function createBillboardBindings(pipeline, command, context) {
       command.uniformMap.tile_pickTexture() ?? context.defaultTexture;
     entries.push({ binding: 3, resource: pick.view });
   }
-  return [
-    context.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries,
-    }),
-  ];
+  return [context.getBindGroup(pipeline, command, entries)];
 }
 
 function createBillboardShader(
@@ -1665,13 +1627,18 @@ BillboardCollection.prototype.update = function (frameState) {
   const pass = frameState.passes;
   const picking = pass.pick;
 
-  // PERFORMANCE_IDEA: Round robin multiple buffers.
-  if (createVertexArray || (!picking && this.computeNewBuffersUsage())) {
+  if (createVertexArray) {
+    this._bufferUsage.reset();
+  }
+  if (
+    createVertexArray ||
+    (billboardsToUpdateLength > 0 &&
+      !picking &&
+      this._bufferUsage.update(properties))
+  ) {
     this._createVertexArray = false;
 
-    for (let k = 0; k < NUMBER_OF_PROPERTIES; ++k) {
-      properties[k] = 0;
-    }
+    properties.fill(0);
 
     this._vaf = this._vaf && this._vaf.destroy();
 
@@ -1680,7 +1647,7 @@ BillboardCollection.prototype.update = function (frameState) {
       this._vaf = createVAF(
         context,
         billboardsLength,
-        this._buffersUsage,
+        this._bufferUsage.usage,
         this._batchTable,
         this._sdf,
       );
@@ -1705,12 +1672,12 @@ BillboardCollection.prototype.update = function (frameState) {
     const writers = scratchWriterArray;
     writers.length = 0;
 
-    if (
-      positionChanged ||
-      properties[ROTATION_INDEX] ||
-      properties[SCALE_INDEX]
-    ) {
-      writers.push(writePositionScaleAndRotation);
+    if (positionChanged) {
+      writers.push(writePosition);
+    }
+
+    if (properties[SCALE_INDEX] || properties[ROTATION_INDEX]) {
+      writers.push(writeScaleAndRotation);
     }
 
     if (
@@ -1721,7 +1688,6 @@ BillboardCollection.prototype.update = function (frameState) {
       properties[SHOW_INDEX]
     ) {
       writers.push(writeCompressedAttrib0);
-      writers.push(writeEyeOffset);
     }
 
     if (
@@ -1730,10 +1696,13 @@ BillboardCollection.prototype.update = function (frameState) {
       properties[TRANSLUCENCY_BY_DISTANCE_INDEX]
     ) {
       writers.push(writeCompressedAttrib1);
-      writers.push(writeCompressedAttrib2);
     }
 
-    if (properties[IMAGE_INDEX_INDEX] || properties[COLOR_INDEX]) {
+    if (
+      properties[IMAGE_INDEX_INDEX] ||
+      properties[ALIGNED_AXIS_INDEX] ||
+      properties[COLOR_INDEX]
+    ) {
       writers.push(writeCompressedAttrib2);
     }
 
@@ -1770,39 +1739,26 @@ BillboardCollection.prototype.update = function (frameState) {
       writers.push(writeSplitDirection);
     }
 
-    const numWriters = writers.length;
     vafWriters = this._vaf.writers;
-
-    if (billboardsToUpdateLength / billboardsLength > 0.1) {
-      // If more than 10% of billboard change, rewrite the entire buffer.
-
-      // PERFORMANCE_IDEA:  I totally made up 10% :).
-
-      for (let m = 0; m < billboardsToUpdateLength; ++m) {
-        const b = billboardsToUpdate[m];
-        b._dirty = false;
-        b.textureDirty = false;
-
-        for (let n = 0; n < numWriters; ++n) {
-          writers[n](this, frameState, vafWriters, b, positionChanged);
-        }
+    // Above 10% dirty instances Cesium uploads the entire affected buffer.
+    const partial = billboardsToUpdateLength <= billboardsLength * 0.1;
+    for (let i = 0; i < billboardsToUpdateLength; ++i) {
+      const billboard = billboardsToUpdate[i];
+      billboard._dirty = false;
+      billboard.textureDirty = false;
+      for (let j = 0; j < writers.length; ++j) {
+        writers[j](this, frameState, vafWriters, billboard);
       }
-      this._vaf.commit(getIndexBuffer(context));
-    } else {
-      for (let h = 0; h < billboardsToUpdateLength; ++h) {
-        const bb = billboardsToUpdate[h];
-        bb._dirty = false;
-        bb.textureDirty = false;
-
-        for (let o = 0; o < numWriters; ++o) {
-          writers[o](this, frameState, vafWriters, bb, positionChanged);
-        }
-
-        this._vaf.subCommit(bb._index, 1);
+      if (partial) {
+        this._vaf.subCommit(billboard._index, 1);
       }
-      this._vaf.endSubCommits();
     }
-
+    if (partial) {
+      this._vaf.endSubCommits();
+    } else {
+      this._vaf.commit(getIndexBuffer(context));
+    }
+    properties.fill(0);
     this._billboardsToUpdateIndex = 0;
   }
 
@@ -1942,7 +1898,6 @@ BillboardCollection.prototype.update = function (frameState) {
       const index = opaqueAndTranslucent ? Math.floor(j / 2.0) : j;
       command.boundingVolume = boundingVolume;
       command.modelMatrix = modelMatrix;
-      command.count = va[index].indicesCount;
       command.shaderProgram = opaqueCommand ? this._sp : this._spTranslucent;
       command.uniformMap = uniforms;
       command.vertexArray = va[index].va;

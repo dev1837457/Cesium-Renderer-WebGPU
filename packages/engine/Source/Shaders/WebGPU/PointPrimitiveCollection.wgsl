@@ -9,8 +9,9 @@ struct Uniforms {
 }
 
 struct Point {
-    @location(0) highAndSize: vec4f,
-    @location(1) lowAndOutline: vec4f,
+    @location(0) positionHigh: vec3f,
+    @location(1) positionLow: vec3f,
+    @location(6) sizeAndOutline: vec2f,
     @location(2) colors: vec4f,
     @location(3) translucency: vec4f,
     @location(4) scale: vec4f,
@@ -38,7 +39,7 @@ fn unpackRgb(encoding: f32) -> vec3f {
         vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(1.0, 1.0),
     );
     let corner = corners[vertexIndex];
-    let relative = translateRelativeToEye(point.highAndSize.xyz, point.lowAndOutline.xyz, uniforms.cameraHigh.xyz, uniforms.cameraLow.xyz);
+    let relative = translateRelativeToEye(point.positionHigh, point.positionLow, uniforms.cameraHigh.xyz, uniforms.cameraLow.xyz);
     let eye = uniforms.modelViewRelativeToEye * vec4f(relative, 1.0);
     var eyeDistanceSquared = 0.0;
     if HAS_DISTANCE_OPTIONS || uniforms.depth.x > 0.0 {
@@ -49,7 +50,7 @@ fn unpackRgb(encoding: f32) -> vec3f {
 
     let alphas = unpackRgb(point.colors.w);
     let packedShowAndAlpha = u32(point.translucency.x);
-    let size = point.highAndSize.w + 2.0 * point.lowAndOutline.w;
+    let size = point.sizeAndOutline.x + 2.0 * point.sizeAndOutline.y;
     var opacity = 1.0;
     var scaledSize = size * uniforms.viewport.z;
     var disableDepth = uniforms.depth.x;
@@ -67,7 +68,7 @@ fn unpackRgb(encoding: f32) -> vec3f {
         splitDirection = point.distancesAndSplit.w;
     }
     let paddedSize = max(1.0, scaledSize + 3.0);
-    let inner = point.highAndSize.w / max(size, 0.000001);
+    let inner = point.sizeAndOutline.x / max(size, 0.000001);
 
     var clip = uniforms.projection * eye;
     let clipInDepth = clip.w > 0.0 && clip.z >= -clip.w && clip.z <= clip.w;
@@ -92,7 +93,8 @@ fn unpackRgb(encoding: f32) -> vec3f {
         nativeZ,
         clip.w,
     );
-    if !validDepth || (packedShowAndAlpha >> 8u) == 0u || scaledSize <= 0.0 || opacity < 0.004 ||
+    if !validDepth || (packedShowAndAlpha >> 8u) == 0u || (alphas.x == 0.0 && alphas.y == 0.0) ||
+       scaledSize <= 0.0 || opacity < 0.004 ||
         hiddenByDistance {
         clip = vec4f(2.0, 2.0, 0.0, 1.0);
     }

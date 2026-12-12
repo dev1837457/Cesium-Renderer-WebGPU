@@ -114,7 +114,7 @@ class Buffer {
     }
     const length = arrayView.byteLength;
     this._checkRange(offsetInBytes, length);
-    let bytes = asBytes(arrayView);
+    let data = arrayView;
     if (length % 4 !== 0) {
       if (offsetInBytes + length !== this.sizeInBytes) {
         throw new DeveloperError(
@@ -122,11 +122,11 @@ class Buffer {
         );
       }
       const padded = new Uint8Array(alignedSize(length));
-      padded.set(bytes);
-      bytes = padded;
+      padded.set(asBytes(arrayView));
+      data = padded;
     }
-    this._device.queue.writeBuffer(this._buffer, offsetInBytes, bytes);
-    this._cpuCopy?.set(bytes.subarray(0, length), offsetInBytes);
+    this._device.queue.writeBuffer(this._buffer, offsetInBytes, data);
+    this._cpuCopy?.set(asBytes(arrayView), offsetInBytes);
   }
 
   copyFromBuffer(source, readOffset, writeOffset, size) {

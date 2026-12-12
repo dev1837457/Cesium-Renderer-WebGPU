@@ -1,5 +1,4 @@
 import { Cartesian3, Matrix4 } from "@cesium/core";
-import BindGroupCache from "../Renderer/BindGroupCache.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
 import gaussianSplat from "../Shaders/WebGPU/GaussianSplat.js";
 import gaussianSplatCustomShader from "../Shaders/WebGPU/GaussianSplatCustomShader.js";
@@ -80,7 +79,6 @@ function createGaussianSplatShaderProgram(primitive, frameState) {
     );
   const values = new Float32Array(100);
   const unsignedValues = new Uint32Array(values.buffer);
-  const bindGroups = new BindGroupCache();
   return new ShaderProgram({
     context: frameState.context,
     vertexShaderSource: source,
@@ -137,7 +135,7 @@ function createGaussianSplatShaderProgram(primitive, frameState) {
         });
       }
       custom.customUniforms?.bind(context, entries);
-      return [bindGroups.get(context.device, pipeline, command, entries)];
+      return [context.getBindGroup(pipeline, command, entries)];
     },
   });
 }

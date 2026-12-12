@@ -59,13 +59,7 @@ function createEdgeBindings(
       state.frameState.mode === SceneMode.SCENE3D ? exaggeration.x : 1.0;
     parameters[65] = exaggeration.y;
   }
-  const buffer = context.allocateUniformBuffer(parameters);
-  return [
-    context.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: buffer }],
-    }),
-  ];
+  return [context.getUniformBindGroup(pipeline, command, parameters)];
 }
 
 /** @private */

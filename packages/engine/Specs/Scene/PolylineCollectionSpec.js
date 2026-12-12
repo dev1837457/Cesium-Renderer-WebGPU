@@ -1808,6 +1808,42 @@ describe(
       expect(scene.frameState.commandList[0].boundingVolume).toEqual(expected);
     });
 
+    it("updates only the changed span in a polyline batch and replaces it on resize", async function () {
+      const positions = [new Cartesian3(0, -1, 0), new Cartesian3(0, 1, 0)];
+      for (let i = 0; i < 5; ++i) {
+        polylines.add({ positions, width: i + 1 });
+      }
+      scene.primitives.add(polylines);
+      scene.renderForSpecs();
+      const buffer = polylines._gpuBatchBuffer;
+      const upload = spyOn(buffer, "copyFromArrayView").and.callThrough();
+      polylines.get(3).width = 8;
+      polylines.get(1).width = 6;
+      scene.renderForSpecs();
+      expect(polylines._gpuBatchBuffer).toBe(buffer);
+      expect(upload.calls.count()).toBe(1);
+      const [data, offset] = upload.calls.first().args;
+      expect(offset).toBe(64);
+      expect(data.byteLength).toBe(3 * 64);
+      const values = new Float32Array(5 * 16);
+      await buffer.getBufferData(values);
+      expect([
+        values[0],
+        values[16],
+        values[32],
+        values[48],
+        values[64],
+      ]).toEqual([1, 6, 3, 8, 5]);
+      polylines.get(2).show = false;
+      scene.renderForSpecs();
+      expect(upload.calls.mostRecent().args[1]).toBe(128);
+      expect(upload.calls.mostRecent().args[0].byteLength).toBe(64);
+      polylines.add({ positions });
+      scene.renderForSpecs();
+      expect(buffer.isDestroyed()).toBeTrue();
+      expect(polylines._gpuBatchBuffer.sizeInBytes).toBe(6 * 64);
+    });
+
     it("updates distance display condition centers when the model matrix changes in 3D", function () {
       const line = polylines.add({
         positions: [

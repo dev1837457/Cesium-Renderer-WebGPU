@@ -13,8 +13,9 @@ struct Uniforms {
 
 struct Billboard {
     @location(0) corner: vec2f,
-    @location(1) highAndScale: vec4f,
-    @location(2) lowAndRotation: vec4f,
+    @location(1) positionHigh: vec3f,
+    @location(2) positionLow: vec3f,
+    @location(14) scaleAndRotation: vec2f,
     @location(3) compressed0: vec4f,
     @location(4) compressed1: vec4f,
     @location(5) compressed2: vec4f,
@@ -57,14 +58,14 @@ fn unpackRgb(encoding: f32) -> vec3f {
     let style = vec3u(vec3f(input.compressed1.xy, input.compressed2.w));
     let flags = u32(input.compressed2.z);
     let origin = vec2f(f32((offsets.x >> 5u) & 3u), f32((offsets.x >> 3u) & 3u)) - 1.0;
-    let visible = ((offsets.x >> 2u) & 1u) != 0u;
+    let visible = ((offsets.x >> 2u) & 1u) != 0u && (flags >> 16u) != 0u;
     let pixelOffset = vec2f(f32(offsets.x >> 7u) - 32768.0, 32768.0 - f32(offsets.y >> 8u));
     let translation = vec2f(
         f32(offsets.z >> 8u) - 32768.0,
         f32(((offsets.y & 255u) << 8u) | (offsets.z & 255u)) - 32768.0,
     ) * 0.25;
 
-    let relative = translateRelativeToEye(input.highAndScale.xyz, input.lowAndRotation.xyz, uniforms.cameraHigh.xyz, uniforms.cameraLow.xyz);
+    let relative = translateRelativeToEye(input.positionHigh, input.positionLow, uniforms.cameraHigh.xyz, uniforms.cameraLow.xyz);
     var eye = uniforms.modelViewRelativeToEye * vec4f(relative, 1.0);
     var eyePosition = eye.xyz + vec3f(input.eyeOffset.xy, 0.0);
     if input.eyeOffset.z != 0.0 {
@@ -80,9 +81,9 @@ fn unpackRgb(encoding: f32) -> vec3f {
     );
 
     let imageSize = vec2f(f32(style.x >> 8u), f32(style.z >> 2u));
-    let halfSize = imageSize * input.highAndScale.w * scale * 0.5;
+    let halfSize = imageSize * input.scaleAndRotation.x * scale * 0.5;
     let local = halfSize * (input.corner * 2.0 - 1.0);
-    var angle = input.lowAndRotation.w;
+    var angle = input.scaleAndRotation.y;
     if (flags & 1u) != 0u {
         let axis = octDecodePacked(style.y >> 8u);
         let projected = (uniforms.modelView3D * vec4f(axis, 0.0)).xy;

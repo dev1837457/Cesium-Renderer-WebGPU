@@ -44,7 +44,7 @@ function gridPosition(C, n, columns, spacing, height = 0) {
   );
 }
 
-function points(C, scene, collections, count, blendOption) {
+function points(C, scene, collections, count, blendOption, shuffle = false) {
   cameraOverGlobe(C, scene);
   const moving = [];
   const columns = Math.ceil(Math.sqrt(collections * count));
@@ -63,6 +63,13 @@ function points(C, scene, collections, count, blendOption) {
       if (j % 32 === 0) {
         moving.push(point);
       }
+    }
+  }
+  if (shuffle) {
+    // Visit each of the 2048 edits once, in a reproducible non-spatial order.
+    const ordered = moving.slice();
+    for (let i = 0; i < moving.length; i++) {
+      moving[i] = ordered[(i * 997) % moving.length];
     }
   }
   return {
@@ -355,6 +362,9 @@ function multilevelVoxels(
 
 // Leave the rotating set of workloads stable for historical comparisons.
 export const optionalWorkloads = [
+  "alternating-points",
+  "shuffled-points",
+  "changing-polylines",
   "streaming-tiles",
   "voxels-orthographic",
   "voxels-multilevel",
@@ -363,6 +373,31 @@ export const optionalWorkloads = [
 export const workloads = {
   "moving-points"(C, scene) {
     return points(C, scene, 320, 32, C.BlendOption.OPAQUE);
+  },
+  "alternating-points"(C, scene) {
+    cameraOverGlobe(C, scene);
+    const collection = scene.primitives.add(
+      new C.PointPrimitiveCollection({ blendOption: C.BlendOption.OPAQUE }),
+    );
+    for (let i = 0; i < 16384; i++) {
+      collection.add({
+        position: gridPosition(C, i, 128, 1.8 / 128),
+        pixelSize: 3,
+      });
+    }
+    const point = collection.get(8192);
+    return {
+      update(i) {
+        if (i % 2 === 0) {
+          point.pixelSize = i % 4 === 0 ? 5 : 3;
+        } else {
+          point.color = i % 4 === 1 ? C.Color.CYAN : C.Color.WHITE;
+        }
+      },
+    };
+  },
+  "shuffled-points"(C, scene) {
+    return points(C, scene, 1, 65_536, C.BlendOption.OPAQUE, true);
   },
   "dense-points"(C, scene) {
     points(C, scene, 1, 65_536, C.BlendOption.OPAQUE);
@@ -418,6 +453,14 @@ export const workloads = {
     }
     return { ready: () => collection.ready };
   },
+  "changing-polylines"(C, scene) {
+    const { collection } = workloads.polylines(C, scene);
+    return {
+      update(i) {
+        collection.get(64).width = 2 + (i % 2);
+      },
+    };
+  },
   polylines(C, scene) {
     cameraOverGlobe(C, scene);
     const collection = scene.primitives.add(new C.PolylineCollection());
@@ -433,7 +476,7 @@ export const workloads = {
       }
       collection.add({ positions, width: 2 });
     }
-    return {};
+    return { collection };
   },
   "globe-imagery"(C, scene) {
     return addGlobe(C, scene);

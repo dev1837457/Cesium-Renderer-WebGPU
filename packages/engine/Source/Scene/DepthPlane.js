@@ -12,7 +12,6 @@ import {
   defined,
 } from "@cesium/core";
 import FeatureDetection from "../Core/FeatureDetection.js";
-import BindGroupCache from "../Renderer/BindGroupCache.js";
 import BufferUsage from "../Renderer/BufferUsage.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
@@ -121,7 +120,6 @@ function computeDepthQuad(ellipsoid, reference, up) {
 }
 
 const depthPlaneUniforms = new Float32Array(64);
-const depthPlaneBindings = new BindGroupCache();
 
 function bindDepthPlane(pipeline, command, context) {
   const { uniformState } = context;
@@ -139,12 +137,7 @@ function bindDepthPlane(pipeline, command, context) {
   values[62] = uniformState.oneOverLog2FarDepthFromNearPlusOne;
   values[63] = command.owner._useLogDepth ? 1 : 0;
 
-  const buffer = context.allocateUniformBuffer(values);
-  return [
-    depthPlaneBindings.get(context.device, pipeline, command, [
-      { binding: 0, resource: buffer },
-    ]),
-  ];
+  return [context.getUniformBindGroup(pipeline, command, values)];
 }
 
 DepthPlane.prototype.update = function (frameState) {

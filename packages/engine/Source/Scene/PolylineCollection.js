@@ -181,6 +181,8 @@ function PolylineCollection(options) {
   this._texCoordExpandAndBatchIndexBuffer = undefined;
 
   this._batchTable = undefined;
+  this._gpuBatchBuffer = undefined;
+  this._batchBufferFrame = undefined;
   this._createBatchTable = false;
 
   // Only used by Vector3DTilePoints
@@ -369,6 +371,10 @@ PolylineCollection.prototype.get = function (index) {
 function createBatchTable(collection, context) {
   if (defined(collection._batchTable)) {
     collection._batchTable.destroy();
+    if (defined(collection._gpuBatchBuffer)) {
+      context.destroyAfterFrame(collection._gpuBatchBuffer);
+      collection._gpuBatchBuffer = undefined;
+    }
   }
 
   const attributes = [
@@ -413,46 +419,66 @@ const batchHigh = new Cartesian3();
 const batchLow = new Cartesian4();
 const batchDistances = new Cartesian2();
 
-function updatePolylineBatch(collection, context) {
+const floatsPerPolyline = 16;
+
+function updatePolylineBatch(collection, frameState) {
+  const { context, frameNumber } = frameState;
+  const buffer = collection._gpuBatchBuffer;
+  // Queue writes precede submission. Preserve an earlier draw's data if the
+  // same collection changes again before the frame has been submitted.
+  const reuse = defined(buffer) && collection._batchBufferFrame !== frameNumber;
+  collection._batchBufferFrame = frameNumber;
   const table = collection._batchTable;
-  if (collection._gpuBatchBuffer !== undefined && !table._batchValuesDirty) {
+  if (defined(buffer) && !table._batchValuesDirty) {
     return;
   }
 
-  const values = new Float32Array(collection._polylines.length * 16);
-  for (const polyline of collection._polylines) {
-    const index = polyline._index;
-    const offset = index * 16;
+  const first = reuse ? table._firstDirtyInstance : 0;
+  const end = reuse
+    ? table._lastDirtyInstance + 1
+    : collection._polylines.length;
+  const values = new Float32Array((end - first) * floatsPerPolyline);
+  for (let index = first; index < end; ++index) {
+    const offset = (index - first) * floatsPerPolyline;
     table.getBatchedAttribute(index, 0, batchWidth);
     table.getBatchedAttribute(index, 1, batchPick);
     table.getBatchedAttribute(index, 2, batchHigh);
     table.getBatchedAttribute(index, 3, batchLow);
     table.getBatchedAttribute(index, 4, batchDistances);
-    values.set(
-      [batchWidth.x, batchWidth.y, batchDistances.x, batchDistances.y],
-      offset,
-    );
+    Cartesian2.pack(batchWidth, values, offset);
+    Cartesian2.pack(batchDistances, values, offset + 2);
     Cartesian4.divideByScalar(batchPick, 255.0, batchPick);
     Cartesian4.pack(batchPick, values, offset + 4);
     Cartesian3.pack(batchHigh, values, offset + 8);
     Cartesian4.pack(batchLow, values, offset + 12);
   }
 
-  if (collection._gpuBatchBuffer !== undefined) {
-    context.destroyAfterFrame(collection._gpuBatchBuffer);
+  if (reuse) {
+    buffer.copyFromArrayView(
+      values,
+      first * floatsPerPolyline * Float32Array.BYTES_PER_ELEMENT,
+    );
+  } else {
+    if (defined(buffer)) {
+      context.destroyAfterFrame(buffer);
+    }
+    collection._gpuBatchBuffer = Buffer.createStorageBuffer({
+      context,
+      typedArray: values,
+    });
   }
-  collection._gpuBatchBuffer = Buffer.createStorageBuffer({
-    context,
-    typedArray: values,
-  });
   table._batchValuesDirty = false;
 }
+
+const polylineUniforms = new Float32Array(64);
 
 function createPolylineBindings(pipeline, command, context, surfaceMaterial) {
   const state = context.uniformState;
   const collection = command.owner;
   const material = command.uniformMap.material;
-  const values = new Float32Array(64);
+  const values = polylineUniforms;
+  // Material types pack different subsets of their optional parameters.
+  values.fill(0, 49, 60);
   Matrix4.pack(state.modelViewRelativeToEye, values, 0);
   Matrix4.pack(state.projection, values, 16);
   Cartesian3.pack(state.encodedCameraPositionMCHigh, values, 32);
@@ -480,12 +506,7 @@ function createPolylineBindings(pipeline, command, context, surfaceMaterial) {
     },
   ];
   surfaceMaterial?.bind(context, material, entries);
-  return [
-    context.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries,
-    }),
-  ];
+  return [context.getBindGroup(pipeline, command, entries)];
 }
 
 const scratchUpdatePolylineEncodedCartesian = new EncodedCartesian3();
@@ -580,7 +601,11 @@ PolylineCollection.prototype.update = function (frameState) {
           this._batchTable.setBatchedAttribute(
             polyline._index,
             0,
-            new Cartesian2(polyline._width, polyline._show),
+            Cartesian2.fromElements(
+              polyline._width,
+              polyline._show,
+              batchWidth,
+            ),
           );
         }
 
@@ -673,7 +698,7 @@ PolylineCollection.prototype.update = function (frameState) {
     });
   }
 
-  updatePolylineBatch(this, context);
+  updatePolylineBatch(this, frameState);
 
   if (pass.render || pass.pick) {
     const colorList = this._colorCommands;
@@ -684,6 +709,38 @@ PolylineCollection.prototype.update = function (frameState) {
 const boundingSphereScratch = new BoundingSphere();
 const boundingSphereScratch2 = new BoundingSphere();
 
+function updatePolylineCommand(
+  command,
+  modelMatrix,
+  vertexArray,
+  shaderProgram,
+  material,
+  count,
+  offset,
+) {
+  const collection = command.owner;
+  const translucent = material.isTranslucent();
+  command.boundingVolume = BoundingSphere.clone(
+    boundingSphereScratch,
+    command.boundingVolume,
+  );
+  command.modelMatrix = modelMatrix;
+  command.shaderProgram = shaderProgram;
+  command.vertexArray = vertexArray;
+  command.renderState = translucent
+    ? collection._translucentRS
+    : collection._opaqueRS;
+  command.pass = translucent ? Pass.TRANSLUCENT : Pass.OPAQUE;
+  command.debugShowBoundingVolume = collection.debugShowBoundingVolume;
+  command.pickId = "pick";
+  if (command.uniformMap?.material !== material) {
+    command.uniformMap = { material };
+  }
+  command.count = count;
+  command.offset = offset;
+  return command;
+}
+
 function createCommandLists(
   polylineCollection,
   frameState,
@@ -693,12 +750,10 @@ function createCommandLists(
   const context = frameState.context;
   const commandList = frameState.commandList;
 
-  const commandsLength = commands.length;
   let commandIndex = 0;
   let cloneBoundingSphere = true;
 
   const vertexArrays = polylineCollection._vertexArrays;
-  const debugShowBoundingVolume = polylineCollection.debugShowBoundingVolume;
 
   const length = vertexArrays.length;
   for (let m = 0; m < length; ++m) {
@@ -718,8 +773,6 @@ function createCommandLists(
       let currentColor;
       let currentMaterial;
       let count = 0;
-      let command;
-      let uniformMap;
 
       for (let s = 0; s < polylineLength; ++s) {
         const polyline = polylines[s];
@@ -736,44 +789,24 @@ function createCommandLists(
           : materialId === currentId;
         if (!sameMaterial) {
           if (defined(currentMaterial) && count > 0) {
-            const translucent = currentMaterial.isTranslucent();
-
-            if (commandIndex >= commandsLength) {
-              command = new DrawCommand({
-                owner: polylineCollection,
-              });
-              commands.push(command);
-            } else {
-              command = commands[commandIndex];
-            }
-
-            ++commandIndex;
-
-            uniformMap = { material: currentMaterial };
-
-            command.boundingVolume = BoundingSphere.clone(
-              boundingSphereScratch,
-              command.boundingVolume,
+            const command = (commands[commandIndex++] ??= new DrawCommand({
+              owner: polylineCollection,
+            }));
+            commandList.push(
+              updatePolylineCommand(
+                command,
+                modelMatrix,
+                va.va,
+                sp,
+                currentMaterial,
+                count,
+                offset,
+              ),
             );
-            command.modelMatrix = modelMatrix;
-            command.shaderProgram = sp;
-            command.vertexArray = va.va;
-            command.renderState = translucent
-              ? polylineCollection._translucentRS
-              : polylineCollection._opaqueRS;
-            command.pass = translucent ? Pass.TRANSLUCENT : Pass.OPAQUE;
-            command.debugShowBoundingVolume = debugShowBoundingVolume;
-            command.pickId = "pick";
-
-            command.uniformMap = uniformMap;
-            command.count = count;
-            command.offset = offset;
 
             offset += count;
             count = 0;
             cloneBoundingSphere = true;
-
-            commandList.push(command);
           }
 
           currentMaterial = material;
@@ -828,42 +861,21 @@ function createCommandLists(
       }
 
       if (defined(currentMaterial) && count > 0) {
-        if (commandIndex >= commandsLength) {
-          command = new DrawCommand({
-            owner: polylineCollection,
-          });
-          commands.push(command);
-        } else {
-          command = commands[commandIndex];
-        }
-
-        ++commandIndex;
-
-        uniformMap = { material: currentMaterial };
-
-        command.boundingVolume = BoundingSphere.clone(
-          boundingSphereScratch,
-          command.boundingVolume,
+        const command = (commands[commandIndex++] ??= new DrawCommand({
+          owner: polylineCollection,
+        }));
+        commandList.push(
+          updatePolylineCommand(
+            command,
+            modelMatrix,
+            va.va,
+            sp,
+            currentMaterial,
+            count,
+            offset,
+          ),
         );
-        command.modelMatrix = modelMatrix;
-        command.shaderProgram = sp;
-        command.vertexArray = va.va;
-        command.renderState = currentMaterial.isTranslucent()
-          ? polylineCollection._translucentRS
-          : polylineCollection._opaqueRS;
-        command.pass = currentMaterial.isTranslucent()
-          ? Pass.TRANSLUCENT
-          : Pass.OPAQUE;
-        command.debugShowBoundingVolume = debugShowBoundingVolume;
-        command.pickId = "pick";
-
-        command.uniformMap = uniformMap;
-        command.count = count;
-        command.offset = offset;
-
         cloneBoundingSphere = true;
-
-        commandList.push(command);
       }
     }
   }

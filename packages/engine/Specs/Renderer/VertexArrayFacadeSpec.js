@@ -1,5 +1,5 @@
-import { ComponentDatatype } from "@cesium/core";
-import { BufferUsage, VertexArrayFacade } from "../../index.js";
+import { ComponentDatatype, IndexDatatype } from "@cesium/core";
+import { Buffer, BufferUsage, VertexArrayFacade } from "../../index.js";
 import { createWebGPUContext } from "../../../../Specs/createContext.js";
 
 describe(
@@ -243,6 +243,189 @@ describe(
         const vertices = new Float32Array(5);
         await vaf.va[0].va.getAttribute(0).vertexBuffer.getBufferData(vertices);
         expect(Array.from(vertices)).toEqual([0, 10, 2, 20, 4]);
+      } finally {
+        vaf.destroy();
+      }
+    });
+
+    it("merges scattered edits in byte order without uploading distant gaps", async function () {
+      const vaf = new VertexArrayFacade(
+        context,
+        [{ componentsPerAttribute: 1 }],
+        1024,
+      );
+      try {
+        const write = vaf.writers[0];
+        write(400, 42);
+        vaf.commit();
+        const buffer = vaf.va[0].va.getAttribute(0).vertexBuffer;
+        const upload = spyOn(buffer, "copyFromArrayView").and.callThrough();
+        for (const index of [801, 1, 800, 3, 801]) {
+          write(index, index + 1);
+          vaf.subCommit(index, 1);
+        }
+        vaf.endSubCommits();
+        expect(
+          upload.calls
+            .allArgs()
+            .map(([data, offset]) => [offset, data.byteLength]),
+        ).toEqual([
+          [4, 12],
+          [3200, 8],
+        ]);
+        const values = new Float32Array(1024);
+        await buffer.getBufferData(values);
+        expect([
+          values[1],
+          values[3],
+          values[400],
+          values[800],
+          values[801],
+        ]).toEqual([2, 4, 42, 801, 802]);
+      } finally {
+        vaf.destroy();
+      }
+    });
+
+    it("aligns byte attributes and preserves the prefix when resizing without a write", async function () {
+      const vaf = new VertexArrayFacade(
+        context,
+        [
+          {
+            componentsPerAttribute: 2,
+            componentDatatype: ComponentDatatype.UNSIGNED_BYTE,
+          },
+        ],
+        2,
+      );
+      try {
+        vaf.writers[0](0, 10, 20);
+        vaf.commit();
+        vaf.writers[0](1, 30, 40);
+        vaf.subCommit(1, 1);
+        vaf.endSubCommits();
+        vaf.resize(3);
+        vaf.commit();
+        const attribute = vaf.va[0].va.getAttribute(0);
+        expect(attribute.strideInBytes).toBe(4);
+        const bytes = new Uint8Array(12);
+        await attribute.vertexBuffer.getBufferData(bytes);
+        expect(Array.from(bytes)).toEqual([
+          10, 20, 0, 0, 30, 40, 0, 0, 0, 0, 0, 0,
+        ]);
+        vaf.resize(1);
+        vaf.commit();
+        await vaf.va[0].va
+          .getAttribute(0)
+          .vertexBuffer.getBufferData(bytes.subarray(0, 4));
+        expect(Array.from(bytes.subarray(0, 4))).toEqual([10, 20, 0, 0]);
+      } finally {
+        vaf.destroy();
+      }
+    });
+
+    it("batches small instance streams with distinct offsets and resets them on abort", function () {
+      const vaf = new VertexArrayFacade(
+        context,
+        [
+          {
+            componentsPerAttribute: 2,
+            usage: BufferUsage.STREAM_DRAW,
+          },
+        ],
+        1,
+        true,
+      );
+      const pass = { setVertexBuffer: jasmine.createSpy("setVertexBuffer") };
+      const bindings = { buffers: [], offsets: [] };
+      try {
+        vaf.writers[0](0, 1, 2);
+        vaf.commit();
+        const va = vaf.va[0].va;
+        context.beginFrame();
+        va.bind(pass, false, bindings);
+        context.abortFrame();
+        const write = spyOn(
+          context.device.queue,
+          "writeBuffer",
+        ).and.callThrough();
+        context.beginFrame();
+        va.bind(pass, false);
+        vaf.writers[0](0, 3, 4);
+        vaf.subCommit(0, 1);
+        vaf.endSubCommits();
+        va.bind(pass, false, bindings);
+        context.endFrame();
+        expect(
+          pass.setVertexBuffer.calls.allArgs().map((args) => args[2]),
+        ).toEqual([0, 0, 8]);
+        expect(write.calls.count()).toBe(1);
+        const [buffer, , bytes, , length] = write.calls.first().args;
+        expect(buffer).toBe(bindings.buffers[0]);
+        expect(length).toBe(16);
+        expect(Array.from(new Float32Array(bytes.buffer, 0, 4))).toEqual([
+          1, 2, 3, 4,
+        ]);
+      } finally {
+        context.abortFrame();
+        vaf.destroy();
+      }
+    });
+
+    it("preserves the last full quad chunk at the index limit", function () {
+      const count = 65532;
+      const vaf = new VertexArrayFacade(
+        context,
+        [{ componentsPerAttribute: 1 }],
+        count,
+      );
+      const indices = Buffer.createIndexBuffer({
+        context,
+        indexDatatype: IndexDatatype.UNSIGNED_SHORT,
+        sizeInBytes: count * 3,
+      });
+      try {
+        vaf.writers[0](0, 1);
+        vaf.commit(indices);
+        expect(vaf.va.length).toBe(1);
+        expect(vaf.va[0].indicesCount).toBe(indices.numberOfIndices);
+      } finally {
+        vaf.destroy();
+        if (!indices.isDestroyed()) {
+          indices.destroy();
+        }
+      }
+    });
+
+    it("handles empty and resized streams on both sides of the pooling threshold", async function () {
+      const vaf = new VertexArrayFacade(
+        context,
+        [
+          {
+            componentsPerAttribute: 2,
+            usage: BufferUsage.STREAM_DRAW,
+          },
+        ],
+        0,
+        true,
+      );
+      try {
+        vaf.commit();
+        expect(vaf.va.length).toBe(0);
+        vaf.resize(32);
+        vaf.writers[0](0, 5, 6);
+        vaf.commit();
+        expect(vaf.va[0].va.getAttribute(0).instanceData.byteLength).toBe(256);
+        vaf.resize(33);
+        vaf.commit();
+        const buffer = vaf.va[0].va.getAttribute(0).vertexBuffer;
+        const data = new Float32Array(2);
+        await buffer.getBufferData(data);
+        expect(Array.from(data)).toEqual([5, 6]);
+        vaf.resize(1);
+        vaf.commit();
+        expect(buffer.isDestroyed()).toBeTrue();
+        expect(vaf.va[0].va.getAttribute(0).instanceData.byteLength).toBe(8);
       } finally {
         vaf.destroy();
       }

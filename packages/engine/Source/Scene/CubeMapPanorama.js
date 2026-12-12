@@ -166,14 +166,11 @@ function bindPanorama(pipeline, command, context) {
 
   const values = context.allocateUniformBuffer(panoramaUniforms);
   return [
-    context.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: values },
-        { binding: 1, resource: owner._cubeMap.view },
-        { binding: 2, resource: owner._cubeMap.gpuSampler },
-      ],
-    }),
+    context.getBindGroup(pipeline, command, [
+      { binding: 0, resource: values },
+      { binding: 1, resource: owner._cubeMap.view },
+      { binding: 2, resource: owner._cubeMap.gpuSampler },
+    ]),
   ];
 }
 

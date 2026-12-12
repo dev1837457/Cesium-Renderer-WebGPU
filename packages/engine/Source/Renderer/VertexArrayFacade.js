@@ -10,6 +10,9 @@ import Buffer from "./Buffer.js";
 import BufferUsage from "./BufferUsage.js";
 import VertexArray from "./VertexArray.js";
 
+const maxStreamBytes = 256;
+const maxGapBytes = 1024;
+
 /**
  * @private
  */
@@ -25,8 +28,6 @@ function VertexArrayFacade(context, attributes, sizeInVertices, instanced) {
   sizeInVertices = sizeInVertices ?? 0;
   const precreatedAttributes = [];
   const attributesByUsage = {};
-  let attributesForUsage;
-  let usage;
 
   // Bucket the attributes by usage.
   const length = attrs.length;
@@ -40,13 +41,7 @@ function VertexArrayFacade(context, attributes, sizeInVertices, instanced) {
       continue;
     }
 
-    usage = attribute.usage;
-    attributesForUsage = attributesByUsage[usage];
-    if (!defined(attributesForUsage)) {
-      attributesForUsage = attributesByUsage[usage] = [];
-    }
-
-    attributesForUsage.push(attribute);
+    (attributesByUsage[attribute.usage] ??= []).push(attribute);
   }
 
   // A function to sort attributes by the size of their components.  From left to right, a vertex
@@ -60,31 +55,19 @@ function VertexArrayFacade(context, attributes, sizeInVertices, instanced) {
 
   this._allBuffers = [];
 
-  for (usage in attributesByUsage) {
-    if (attributesByUsage.hasOwnProperty(usage)) {
-      attributesForUsage = attributesByUsage[usage];
-
-      attributesForUsage.sort(compare);
-      const vertexSizeInBytes =
-        VertexArrayFacade._vertexSizeInBytes(attributesForUsage);
-
-      const bufferUsage = attributesForUsage[0].usage;
-
-      const buffer = {
-        vertexSizeInBytes: vertexSizeInBytes,
-        vertexBuffer: undefined,
-        usage: bufferUsage,
-        needsCommit: false,
-        pendingRanges: [],
-        arrayBuffer: undefined,
-        arrayViews: VertexArrayFacade._createArrayViews(
-          attributesForUsage,
-          vertexSizeInBytes,
-        ),
-      };
-
-      this._allBuffers.push(buffer);
-    }
+  for (const group of Object.values(attributesByUsage)) {
+    group.sort(compare);
+    const vertexSizeInBytes = VertexArrayFacade._vertexSizeInBytes(group);
+    this._allBuffers.push({
+      vertexSizeInBytes,
+      vertexBuffer: undefined,
+      instanceData: undefined,
+      usage: group[0].usage,
+      needsCommit: false,
+      pendingRanges: [],
+      arrayBuffer: undefined,
+      arrayViews: VertexArrayFacade._createArrayViews(group, vertexSizeInBytes),
+    });
   }
 
   this._size = 0;
@@ -173,16 +156,8 @@ VertexArrayFacade._vertexSizeInBytes = function (attributes) {
       ComponentDatatype.getSizeInBytes(attribute.componentDatatype);
   }
 
-  const maxComponentSizeInBytes =
-    length > 0
-      ? ComponentDatatype.getSizeInBytes(attributes[0].componentDatatype)
-      : 0; // Sorted by size
-  const remainder =
-    maxComponentSizeInBytes > 0 ? sizeInBytes % maxComponentSizeInBytes : 0;
-  const padding = remainder === 0 ? 0 : maxComponentSizeInBytes - remainder;
-  sizeInBytes += padding;
-
-  return sizeInBytes;
+  // WebGPU vertex strides and queue.writeBuffer offsets are multiples of four.
+  return Math.ceil(sizeInBytes / 4) * 4;
 };
 
 VertexArrayFacade._createArrayViews = function (attributes, vertexSizeInBytes) {
@@ -230,7 +205,20 @@ VertexArrayFacade.prototype.resize = function (sizeInVertices) {
 
     VertexArrayFacade._resize(buffer, this._size);
 
-    // Reserving invalidates the writers, so if client's cache them, they need to invalidate their cache.
+    // A small, frequently changing instance stream costs less to pack with
+    // other visible draws than to upload with its own queue write. Larger
+    // streams retain their GPU buffers for sparse sub-commits.
+    const stream =
+      this._instanced &&
+      buffer.usage === BufferUsage.STREAM_DRAW &&
+      buffer.arrayBuffer.byteLength <= maxStreamBytes;
+    buffer.instanceData = stream
+      ? new Uint8Array(buffer.arrayBuffer)
+      : undefined;
+    if (stream && defined(buffer.vertexBuffer)) {
+      buffer.vertexBuffer = buffer.vertexBuffer.destroy();
+    }
+
     VertexArrayFacade._appendWriters(this.writers, buffer);
   }
 
@@ -243,14 +231,18 @@ VertexArrayFacade._resize = function (buffer, size) {
     // Create larger array buffer
     const arrayBuffer = new ArrayBuffer(size * buffer.vertexSizeInBytes);
 
-    // Copy contents from previous array buffer
+    // A resize supersedes outstanding sub-commits. Preserve the shared prefix
+    // and ensure commit allocates a larger GPU buffer even without new writes.
+    buffer.pendingRanges.length = 0;
     if (defined(buffer.arrayBuffer)) {
-      const destView = new Uint8Array(arrayBuffer);
-      const sourceView = new Uint8Array(buffer.arrayBuffer);
-      const sourceLength = sourceView.length;
-      for (let j = 0; j < sourceLength; ++j) {
-        destView[j] = sourceView[j];
-      }
+      const length = Math.min(
+        arrayBuffer.byteLength,
+        buffer.arrayBuffer.byteLength,
+      );
+      new Uint8Array(arrayBuffer).set(
+        new Uint8Array(buffer.arrayBuffer, 0, length),
+      );
+      buffer.needsCommit = size > 0;
     }
 
     // Create typed views into the new array buffer
@@ -261,7 +253,7 @@ VertexArrayFacade._resize = function (buffer, size) {
       view.view = ComponentDatatype.createArrayBufferView(
         view.componentDatatype,
         arrayBuffer,
-        view.offsetInBytes,
+        size === 0 ? 0 : view.offsetInBytes,
       );
     }
 
@@ -324,19 +316,16 @@ VertexArrayFacade._appendWriters = function (writers, buffer) {
 };
 
 VertexArrayFacade.prototype.commit = function (indexBuffer) {
+  if (this._size === 0) {
+    this.va = [];
+    return;
+  }
   let recreateVA = false;
 
   const allBuffers = this._allBuffers;
-  let buffer;
-  let i;
-  let length;
-
-  for (i = 0, length = allBuffers.length; i < length; ++i) {
-    buffer = allBuffers[i];
+  for (const buffer of allBuffers) {
     recreateVA = commit(this, buffer) || recreateVA;
   }
-
-  ///////////////////////////////////////////////////////////////////////
 
   if (recreateVA || !defined(this.va)) {
     destroyVA(this);
@@ -349,8 +338,7 @@ VertexArrayFacade.prototype.commit = function (indexBuffer) {
         : 1;
     for (let k = 0; k < numberOfVertexArrays; ++k) {
       let attributes = [];
-      for (i = 0, length = allBuffers.length; i < length; ++i) {
-        buffer = allBuffers[i];
+      for (const buffer of allBuffers) {
         const offset = k * (buffer.vertexSizeInBytes * chunkSize);
         VertexArrayFacade._appendAttributes(
           attributes,
@@ -368,9 +356,7 @@ VertexArrayFacade.prototype.commit = function (indexBuffer) {
           attributes: attributes,
           indexBuffer: indexBuffer,
         }),
-        indicesCount:
-          1.5 *
-          (k !== numberOfVertexArrays - 1 ? chunkSize : this._size % chunkSize),
+        indicesCount: 1.5 * Math.min(chunkSize, this._size - k * chunkSize),
         // TODO: not hardcode 1.5, this assumes 6 indices per 4 vertices (as for Billboard quads).
       });
     }
@@ -378,8 +364,12 @@ VertexArrayFacade.prototype.commit = function (indexBuffer) {
 };
 
 function commit(vertexArrayFacade, buffer) {
+  buffer.pendingRanges.length = 0;
   if (buffer.needsCommit && buffer.vertexSizeInBytes > 0) {
     buffer.needsCommit = false;
+    if (defined(buffer.instanceData)) {
+      return false;
+    }
 
     const vertexBuffer = buffer.vertexBuffer;
     const vertexBufferSizeInBytes =
@@ -426,6 +416,7 @@ VertexArrayFacade._appendAttributes = function (
       componentDatatype: view.componentDatatype,
       normalize: view.normalize,
       vertexBuffer: buffer.vertexBuffer,
+      instanceData: buffer.instanceData,
       offsetInBytes: vertexBufferOffset + view.offsetInBytes,
       strideInBytes: buffer.vertexSizeInBytes,
       instanceDivisor: instanced ? 1 : 0,
@@ -438,14 +429,22 @@ VertexArrayFacade.prototype.subCommit = function (
   lengthInVertices,
 ) {
   //>>includeStart('debug', pragmas.debug);
-  if (offsetInVertices < 0 || offsetInVertices >= this._size) {
+  if (
+    !Number.isSafeInteger(offsetInVertices) ||
+    offsetInVertices < 0 ||
+    offsetInVertices >= this._size
+  ) {
     throw new DeveloperError(
       "offsetInVertices must be greater than or equal to zero and less than the vertex array size.",
     );
   }
-  if (offsetInVertices + lengthInVertices > this._size) {
+  if (
+    !Number.isSafeInteger(lengthInVertices) ||
+    lengthInVertices < 0 ||
+    offsetInVertices + lengthInVertices > this._size
+  ) {
     throw new DeveloperError(
-      "offsetInVertices + lengthInVertices cannot exceed the vertex array size.",
+      "lengthInVertices must be a nonnegative integer within the vertex array.",
     );
   }
   //>>includeEnd('debug');
@@ -459,6 +458,7 @@ VertexArrayFacade.prototype.subCommit = function (
 function subCommit(buffer, offsetInVertices, lengthInVertices) {
   if (
     !buffer.needsCommit ||
+    defined(buffer.instanceData) ||
     buffer.vertexSizeInBytes === 0 ||
     lengthInVertices === 0
   ) {
@@ -469,9 +469,7 @@ function subCommit(buffer, offsetInVertices, lengthInVertices) {
   const end = start + buffer.vertexSizeInBytes * lengthInVertices;
   const ranges = buffer.pendingRanges;
   const previous = ranges[ranges.length - 1];
-  // Upload intervening bytes from the CPU mirror when the gap is small.
-  // Keep distant edits separate so sparse updates do not stream whole buffers.
-  const maxGapBytes = 1024;
+  // The CPU mirror also holds unchanged vertices between nearby edits.
   if (
     previous !== undefined &&
     start <= previous.end + maxGapBytes &&
@@ -484,15 +482,38 @@ function subCommit(buffer, offsetInVertices, lengthInVertices) {
   }
 }
 
+function uploadRange(buffer, start, end) {
+  buffer.vertexBuffer.copyFromArrayView(
+    new Uint8Array(buffer.arrayBuffer, start, end - start),
+    start,
+  );
+}
+
+function compareRanges(left, right) {
+  return left.start - right.start;
+}
+
 VertexArrayFacade.prototype.endSubCommits = function () {
   for (const buffer of this._allBuffers) {
     const ranges = buffer.pendingRanges;
-    for (const { start, end } of ranges) {
-      buffer.vertexBuffer.copyFromArrayView(
-        new Uint8Array(buffer.arrayBuffer, start, end - start),
-        start,
-      );
+    if (ranges.length === 0) {
+      buffer.needsCommit = false;
+      continue;
     }
+    // Edits can arrive in any order. The single-range path needs no sorting.
+    if (ranges.length > 1) {
+      ranges.sort(compareRanges);
+    }
+    let { start, end } = ranges[0];
+    for (let i = 1; i < ranges.length; ++i) {
+      const range = ranges[i];
+      if (range.start > end + maxGapBytes) {
+        uploadRange(buffer, start, end);
+        start = range.start;
+      }
+      end = Math.max(end, range.end);
+    }
+    uploadRange(buffer, start, end);
     ranges.length = 0;
     buffer.needsCommit = false;
   }

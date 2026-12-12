@@ -544,7 +544,7 @@ class Context {
     this._ownsDevice = options.ownsDevice ?? false;
     this._onDestroy = options.onDestroy;
     this._pipelineCache = new PipelineCache(this.device);
-    this._uniformBindGroups = new BindGroupCache();
+    this._bindGroups = new BindGroupCache();
     this._uniformBufferPool = new BufferUploadPool(
       this.device,
       GPUBufferUsage.UNIFORM,
@@ -852,15 +852,15 @@ class Context {
       return;
     }
     this._endPass();
-    const commands = this._encoder.finish();
-    this._encoder = undefined;
-    this._surface = undefined;
-    this._sharedUniformBindGroups = undefined;
-    this._uniformBufferPool.upload();
-    this._storageBufferPool?.upload();
-    this.device.queue.submit([commands]);
-    this._destroyFrameResources();
-    this.shaderCache.destroyReleasedShaderPrograms();
+    try {
+      const commands = this._encoder.finish();
+      this._uniformBufferPool.upload();
+      this._storageBufferPool?.upload();
+      this._vertexBufferPool?.upload();
+      this.device.queue.submit([commands]);
+    } finally {
+      this._resetFrame();
+    }
   }
 
   executeOffscreen(command) {
@@ -884,24 +884,35 @@ class Context {
     }
     this._pendingClear = undefined;
     this._endPass();
+    this._resetFrame();
+  }
+
+  _resetFrame() {
     this._encoder = undefined;
     this._surface = undefined;
+    this._frame = undefined;
     this._sharedUniformBindGroups = undefined;
     this._uniformBufferPool.reset();
     this._storageBufferPool?.reset();
-    this._destroyFrameResources();
-    this.shaderCache.destroyReleasedShaderPrograms();
-  }
-
-  _destroyFrameResources() {
+    this._vertexBufferPool?.reset();
     for (const resource of this._resourcesToDestroy) {
       resource.destroy();
     }
     this._resourcesToDestroy.length = 0;
+    this.shaderCache.destroyReleasedShaderPrograms();
   }
 
   allocateUniformBuffer(data) {
     return this._uniformBufferPool.allocate(data);
+  }
+
+  allocateVertexBuffer(data) {
+    this._vertexBufferPool ??= new BufferUploadPool(
+      this.device,
+      GPUBufferUsage.VERTEX,
+      4,
+    );
+    return this._vertexBufferPool.allocate(data);
   }
 
   allocateStorageBuffer(data) {
@@ -913,8 +924,14 @@ class Context {
     return this._storageBufferPool.allocate(data);
   }
 
-  _getUniformBindGroup(pipeline, values) {
-    return this._uniformBindGroups.get(this.device, pipeline, pipeline, [
+  // Group zero is owned by the draw. Only reuse it when all resources,
+  // including offsets and sizes within the upload pools, still match.
+  getBindGroup(pipeline, owner, entries) {
+    return this._bindGroups.get(this.device, pipeline, owner, entries);
+  }
+
+  getUniformBindGroup(pipeline, owner, values) {
+    return this.getBindGroup(pipeline, owner, [
       { binding: 0, resource: this.allocateUniformBuffer(values) },
     ]);
   }
@@ -927,17 +944,19 @@ class Context {
     const previous = cache.get(pipeline);
     if (
       previous !== undefined &&
+      previous.pack === pack &&
       previous.revision === revision &&
       previous.variant === variant
     ) {
       return previous.bindGroup;
     }
 
-    const bindGroup = this._getUniformBindGroup(
+    const bindGroup = this.getUniformBindGroup(
+      pipeline,
       pipeline,
       pack(this.uniformState),
     );
-    cache.set(pipeline, { revision, variant, bindGroup });
+    cache.set(pipeline, { pack, revision, variant, bindGroup });
     return bindGroup;
   }
 
@@ -946,12 +965,15 @@ class Context {
     this._sharedUniformBindGroups ??= new WeakMap();
     const cache = this._sharedUniformBindGroups;
     const previous = cache.get(pipeline);
-    if (previous !== undefined && sameUniformValues(values, previous.values)) {
+    if (
+      previous?.values !== undefined &&
+      sameUniformValues(values, previous.values)
+    ) {
       return previous.bindGroup;
     }
 
-    const bindGroup = this._getUniformBindGroup(pipeline, values);
-    if (previous !== undefined && previous.values.length === values.length) {
+    const bindGroup = this.getUniformBindGroup(pipeline, pipeline, values);
+    if (previous?.values?.length === values.length) {
       previous.values.set(values);
       previous.bindGroup = bindGroup;
     } else {
@@ -1475,23 +1497,22 @@ class Context {
     }
     const bindGroups =
       prepared === undefined
-        ? (program.getBindGroups?.(pipeline, command, this) ?? [])
-        : [
-            this.device.createBindGroup({
-              layout: pipeline.getBindGroupLayout(0),
-              entries: prepared.entries,
-            }),
-          ];
+        ? program.getBindGroups?.(pipeline, command, this)
+        : [this.getBindGroup(pipeline, command, prepared.entries)];
     const additionalBindGroups = program.getAdditionalBindGroups?.(
       pipeline,
       command,
       this,
     );
-    if (additionalBindGroups !== undefined) {
-      bindGroups.push(...additionalBindGroups);
-    }
-    for (let index = 0; index < bindGroups.length; index++) {
-      const bindGroup = bindGroups[index];
+    // A derived program can add shadow bindings. Keep the base program's
+    // array reusable across draws without allocating a concatenated array.
+    const baseCount = bindGroups?.length ?? 0;
+    const groupCount = baseCount + (additionalBindGroups?.length ?? 0);
+    for (let index = 0; index < groupCount; index++) {
+      const bindGroup =
+        index < baseCount
+          ? bindGroups[index]
+          : additionalBindGroups[index - baseCount];
       if (
         bindGroup !== undefined &&
         bindGroup !== this._passBindGroups[index]
@@ -1662,6 +1683,7 @@ class Context {
     this.abortFrame();
     this._uniformBufferPool.destroy();
     this._storageBufferPool?.destroy();
+    this._vertexBufferPool?.destroy();
     this._smallReadbackBuffer?.destroy();
     this._smallReadbackBuffer = undefined;
     this.shaderCache.destroy();

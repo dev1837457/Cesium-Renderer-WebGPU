@@ -16,7 +16,7 @@ import {
 } from "@cesium/core";
 import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
 import shaderMath from "../Shaders/WebGPU/ShaderMath.js";
-import BufferUsage from "../Renderer/BufferUsage.js";
+import InstanceBufferUsage from "./InstanceBufferUsage.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
@@ -44,9 +44,18 @@ const DISABLE_DEPTH_DISTANCE_INDEX =
 const SPLIT_DIRECTION_INDEX = PointPrimitive.SPLIT_DIRECTION_INDEX;
 const NUMBER_OF_PROPERTIES = PointPrimitive.NUMBER_OF_PROPERTIES;
 
+const packedProperties = {
+  [OUTLINE_WIDTH_INDEX]: PIXEL_SIZE_INDEX,
+  [OUTLINE_COLOR_INDEX]: COLOR_INDEX,
+  [SHOW_INDEX]: TRANSLUCENCY_BY_DISTANCE_INDEX,
+  [DISABLE_DEPTH_DISTANCE_INDEX]: DISTANCE_DISPLAY_CONDITION_INDEX,
+  [SPLIT_DIRECTION_INDEX]: DISTANCE_DISPLAY_CONDITION_INDEX,
+};
+
 const attributeLocations = {
-  positionHighAndSize: 0,
-  positionLowAndOutline: 1,
+  positionHigh: 0,
+  positionLow: 1,
+  sizeAndOutline: 6,
   compressedAttribute0: 2, // color, outlineColor, pick color
   compressedAttribute1: 3, // show, translucency by distance, some free space
   scaleByDistance: 4,
@@ -191,18 +200,10 @@ function PointPrimitiveCollection(options) {
   this._mode = SceneMode.SCENE3D;
   this._maxTotalPointSize = 1;
 
-  // The buffer usage for each attribute is determined based on the usage of the attribute over time.
-  this._buffersUsage = [
-    BufferUsage.STATIC_DRAW, // SHOW_INDEX
-    BufferUsage.STATIC_DRAW, // POSITION_INDEX
-    BufferUsage.STATIC_DRAW, // COLOR_INDEX
-    BufferUsage.STATIC_DRAW, // OUTLINE_COLOR_INDEX
-    BufferUsage.STATIC_DRAW, // OUTLINE_WIDTH_INDEX
-    BufferUsage.STATIC_DRAW, // PIXEL_SIZE_INDEX
-    BufferUsage.STATIC_DRAW, // SCALE_BY_DISTANCE_INDEX
-    BufferUsage.STATIC_DRAW, // TRANSLUCENCY_BY_DISTANCE_INDEX
-    BufferUsage.STATIC_DRAW, // DISTANCE_DISPLAY_CONDITION_INDEX
-  ];
+  this._bufferUsage = new InstanceBufferUsage(
+    NUMBER_OF_PROPERTIES,
+    packedProperties,
+  );
 }
 
 Object.defineProperties(PointPrimitiveCollection.prototype, {
@@ -420,26 +421,6 @@ PointPrimitiveCollection.prototype.get = function (index) {
   return this._pointPrimitives[index];
 };
 
-PointPrimitiveCollection.prototype.computeNewBuffersUsage = function () {
-  const buffersUsage = this._buffersUsage;
-  let usageChanged = false;
-
-  const properties = this._propertiesChanged;
-  const packedPositionChanged =
-    properties[OUTLINE_WIDTH_INDEX] !== 0 || properties[PIXEL_SIZE_INDEX] !== 0;
-  for (let k = 0; k < NUMBER_OF_PROPERTIES; ++k) {
-    const changed =
-      properties[k] !== 0 || (k === POSITION_INDEX && packedPositionChanged);
-    const newUsage = changed
-      ? BufferUsage.STREAM_DRAW
-      : BufferUsage.STATIC_DRAW;
-    usageChanged = usageChanged || buffersUsage[k] !== newUsage;
-    buffersUsage[k] = newUsage;
-  }
-
-  return usageChanged;
-};
-
 const pointUniformsScratch = new Float32Array(52);
 
 function packPointUniforms(state) {
@@ -500,16 +481,22 @@ function createVAF(context, numberOfPointPrimitives, buffersUsage) {
     context,
     [
       {
-        index: attributeLocations.positionHighAndSize,
-        componentsPerAttribute: 4,
+        index: attributeLocations.positionHigh,
+        componentsPerAttribute: 3,
         componentDatatype: ComponentDatatype.FLOAT,
         usage: buffersUsage[POSITION_INDEX],
       },
       {
-        index: attributeLocations.positionLowAndOutline,
-        componentsPerAttribute: 4,
+        index: attributeLocations.positionLow,
+        componentsPerAttribute: 3,
         componentDatatype: ComponentDatatype.FLOAT,
         usage: buffersUsage[POSITION_INDEX],
+      },
+      {
+        index: attributeLocations.sizeAndOutline,
+        componentsPerAttribute: 2,
+        componentDatatype: ComponentDatatype.FLOAT,
+        usage: buffersUsage[PIXEL_SIZE_INDEX],
       },
       {
         index: attributeLocations.compressedAttribute0,
@@ -550,42 +537,38 @@ function createVAF(context, numberOfPointPrimitives, buffersUsage) {
 const writePositionScratch = new EncodedCartesian3();
 const writeColorScratch = new Color();
 
-function writePositionSizeAndOutline(
-  pointPrimitiveCollection,
-  context,
-  vafWriters,
-  pointPrimitive,
-  positionChanged = true,
-) {
-  const i = pointPrimitive._index;
+function writePosition(collection, context, writers, pointPrimitive) {
   const position = pointPrimitive._getActualPosition();
-
-  if (positionChanged && pointPrimitiveCollection._mode === SceneMode.SCENE3D) {
+  if (collection._mode === SceneMode.SCENE3D) {
     BoundingSphere.expand(
-      pointPrimitiveCollection._baseVolume,
+      collection._baseVolume,
       position,
-      pointPrimitiveCollection._baseVolume,
+      collection._baseVolume,
     );
-    pointPrimitiveCollection._boundingVolumeDirty = true;
+    collection._boundingVolumeDirty = true;
   }
 
-  EncodedCartesian3.fromCartesian(position, writePositionScratch);
-  const pixelSize = pointPrimitive.pixelSize;
-  const outlineWidth = pointPrimitive.outlineWidth;
+  const { high, low } = EncodedCartesian3.fromCartesian(
+    position,
+    writePositionScratch,
+  );
+  const index = pointPrimitive._index;
+  writers[attributeLocations.positionHigh](index, high.x, high.y, high.z);
+  writers[attributeLocations.positionLow](index, low.x, low.y, low.z);
+}
 
-  pointPrimitiveCollection._maxPixelSize = Math.max(
-    pointPrimitiveCollection._maxPixelSize,
+// Keep frequently animated style values independent of the encoded position.
+function writeSizeAndOutline(collection, context, writers, pointPrimitive) {
+  const { pixelSize, outlineWidth } = pointPrimitive;
+  collection._maxPixelSize = Math.max(
+    collection._maxPixelSize,
     pixelSize + outlineWidth,
   );
-
-  const positionHighWriter = vafWriters[attributeLocations.positionHighAndSize];
-  const high = writePositionScratch.high;
-  positionHighWriter(i, high.x, high.y, high.z, pixelSize);
-
-  const positionLowWriter =
-    vafWriters[attributeLocations.positionLowAndOutline];
-  const low = writePositionScratch.low;
-  positionLowWriter(i, low.x, low.y, low.z, outlineWidth);
+  writers[attributeLocations.sizeAndOutline](
+    pointPrimitive._index,
+    pixelSize,
+    outlineWidth,
+  );
 }
 
 const LEFT_SHIFT8 = 256.0; // 2^8
@@ -639,16 +622,7 @@ function writeCompressedAttrib1(
     farValue = translucency.farValue;
   }
 
-  let show = pointPrimitive.show && pointPrimitive.clusterShow;
-
-  // If the color alphas are zero, do not show this pointPrimitive.  This lets us avoid providing
-  // color during the pick pass and also eliminates a discard in the fragment shader.
-  if (
-    pointPrimitive.color.alpha === 0.0 &&
-    pointPrimitive.outlineColor.alpha === 0.0
-  ) {
-    show = false;
-  }
+  const show = pointPrimitive.show && pointPrimitive.clusterShow;
 
   nearValue = CesiumMath.clamp(nearValue, 0.0, 1.0);
   nearValue = nearValue === 1.0 ? 255.0 : (nearValue * 255.0) | 0;
@@ -738,7 +712,8 @@ function writePointPrimitive(
   vafWriters,
   pointPrimitive,
 ) {
-  writePositionSizeAndOutline(
+  writePosition(pointPrimitiveCollection, context, vafWriters, pointPrimitive);
+  writeSizeAndOutline(
     pointPrimitiveCollection,
     context,
     vafWriters,
@@ -902,13 +877,18 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
   const pass = frameState.passes;
   const picking = pass.pick;
 
-  // PERFORMANCE_IDEA: Round robin multiple buffers.
-  if (createVertexArray || (!picking && this.computeNewBuffersUsage())) {
+  if (createVertexArray) {
+    this._bufferUsage.reset();
+  }
+  if (
+    createVertexArray ||
+    (pointPrimitivesToUpdateLength > 0 &&
+      !picking &&
+      this._bufferUsage.update(properties))
+  ) {
     this._createVertexArray = false;
 
-    for (let k = 0; k < NUMBER_OF_PROPERTIES; ++k) {
-      properties[k] = 0;
-    }
+    properties.fill(0);
 
     this._vaf = this._vaf && this._vaf.destroy();
     // Full rewrites let the collection drop features that no point uses.
@@ -916,7 +896,11 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
 
     if (pointPrimitivesLength > 0) {
       // PERFORMANCE_IDEA:  Instead of creating a new one, resize like std::vector.
-      this._vaf = createVAF(context, pointPrimitivesLength, this._buffersUsage);
+      this._vaf = createVAF(
+        context,
+        pointPrimitivesLength,
+        this._bufferUsage.usage,
+      );
       vafWriters = this._vaf.writers;
 
       // Rewrite entire buffer if pointPrimitives were added or removed.
@@ -936,12 +920,12 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
     const writers = scratchWriterArray;
     writers.length = 0;
 
-    if (
-      positionChanged ||
-      properties[OUTLINE_WIDTH_INDEX] ||
-      properties[PIXEL_SIZE_INDEX]
-    ) {
-      writers.push(writePositionSizeAndOutline);
+    if (positionChanged) {
+      writers.push(writePosition);
+    }
+
+    if (properties[PIXEL_SIZE_INDEX] || properties[OUTLINE_WIDTH_INDEX]) {
+      writers.push(writeSizeAndOutline);
     }
 
     if (properties[COLOR_INDEX] || properties[OUTLINE_COLOR_INDEX]) {
@@ -966,37 +950,26 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
       );
     }
 
-    const numWriters = writers.length;
-
     vafWriters = this._vaf.writers;
-
-    if (pointPrimitivesToUpdateLength / pointPrimitivesLength > 0.1) {
-      // If more than 10% of pointPrimitive change, rewrite the entire buffer.
-
-      // PERFORMANCE_IDEA:  I totally made up 10% :).
-
-      for (let m = 0; m < pointPrimitivesToUpdateLength; ++m) {
-        const b = pointPrimitivesToUpdate[m];
-        b._dirty = false;
-
-        for (let n = 0; n < numWriters; ++n) {
-          writers[n](this, context, vafWriters, b, positionChanged);
-        }
+    // Above 10% dirty instances Cesium uploads the entire affected buffer.
+    const partial =
+      pointPrimitivesToUpdateLength <= pointPrimitivesLength * 0.1;
+    for (let i = 0; i < pointPrimitivesToUpdateLength; ++i) {
+      const pointPrimitive = pointPrimitivesToUpdate[i];
+      pointPrimitive._dirty = false;
+      for (let j = 0; j < writers.length; ++j) {
+        writers[j](this, context, vafWriters, pointPrimitive);
       }
-      this._vaf.commit();
-    } else {
-      for (let h = 0; h < pointPrimitivesToUpdateLength; ++h) {
-        const bb = pointPrimitivesToUpdate[h];
-        bb._dirty = false;
-
-        for (let o = 0; o < numWriters; ++o) {
-          writers[o](this, context, vafWriters, bb, positionChanged);
-        }
-        this._vaf.subCommit(bb._index, 1);
+      if (partial) {
+        this._vaf.subCommit(pointPrimitive._index, 1);
       }
-      this._vaf.endSubCommits();
     }
-
+    if (partial) {
+      this._vaf.endSubCommits();
+    } else {
+      this._vaf.commit();
+    }
+    properties.fill(0);
     this._pointPrimitivesToUpdateIndex = 0;
   }
 

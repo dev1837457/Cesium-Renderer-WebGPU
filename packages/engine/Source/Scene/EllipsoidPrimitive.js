@@ -262,12 +262,7 @@ function bindEllipsoid(pipeline, command, context, surfaceMaterial) {
   } else {
     surfaceMaterial.bind(context, ellipsoid.material, entries);
   }
-  return [
-    context.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries,
-    }),
-  ];
+  return [context.getBindGroup(pipeline, command, entries)];
 }
 
 function createEllipsoidShaderProgram(ellipsoid, context) {

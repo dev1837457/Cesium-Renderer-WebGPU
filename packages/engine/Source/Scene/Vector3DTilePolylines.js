@@ -460,12 +460,7 @@ function bindPolyline(pipeline, command, context) {
     const pick = uniforms.tile_pickTexture?.() ?? context.defaultTexture;
     entries.push({ binding: 2, resource: pick.view });
   }
-  return [
-    context.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries,
-    }),
-  ];
+  return [context.getBindGroup(pipeline, command, entries)];
 }
 
 function createShaders(primitive, context) {

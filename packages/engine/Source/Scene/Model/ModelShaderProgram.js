@@ -14,7 +14,6 @@ import exaggerateModelHeight from "../../Shaders/WebGPU/ExaggerateModelHeight.js
 import eyeToGeodeticDelta from "../../Shaders/WebGPU/EyeToGeodeticDelta.js";
 import imageryLayer from "../../Shaders/WebGPU/ImageryLayer.js";
 import weightedTranslucency from "../../Shaders/WebGPU/WeightedTranslucency.js";
-import BindGroupCache from "../../Renderer/BindGroupCache.js";
 import Pass from "../../Renderer/Pass.js";
 import ShaderProgram from "../../Renderer/ShaderProgram.js";
 import Texture from "../../Renderer/Texture.js";
@@ -1776,7 +1775,6 @@ function createModelShaderProgram(resources, frameState) {
   const options = shaderForModel(resources, frameState.context.device.limits);
   const source = `${options.source}\n${weightedTranslucency}`;
   const bind = createBindings(options, frameState);
-  const bindGroups = new BindGroupCache();
   const needsExplicitFloatLayouts =
     !frameState.context.textureFloatLinear &&
     options.custom?.hasSampledTextures === true;
@@ -1821,8 +1819,7 @@ function createModelShaderProgram(resources, frameState) {
     },
     getBindGroups(pipeline, command, context) {
       return [
-        bindGroups.get(
-          context.device,
+        context.getBindGroup(
           pipeline,
           command.uniformMap,
           bind(command, context),

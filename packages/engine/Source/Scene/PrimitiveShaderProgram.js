@@ -8,7 +8,6 @@ import {
   Matrix4,
   dequantizeComponent,
 } from "@cesium/core";
-import BindGroupCache from "../Renderer/BindGroupCache.js";
 import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
 import shaderMath from "../Shaders/WebGPU/ShaderMath.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
@@ -372,7 +371,6 @@ function createBindings(
   const instances = new Float32Array(
     primitive._pickIds.length * instanceFloats,
   );
-  const bindGroups = new BindGroupCache();
   const batchTable = primitive._batchTable;
   const attributeIndices = primitive._batchTableAttributeIndices;
   const rangeIndex = attributeIndices.distanceDisplayCondition;
@@ -500,7 +498,7 @@ function createBindings(
       classification !== undefined || appearance.flat,
     );
     appearanceShader?.bind(context, entries);
-    return [bindGroups.get(context.device, pipeline, command, entries)];
+    return [context.getBindGroup(pipeline, command, entries)];
   };
 }
 

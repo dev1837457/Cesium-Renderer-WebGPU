@@ -517,16 +517,13 @@ function bindPointCloud(pipeline, command, context) {
 
   const buffer = context.allocateUniformBuffer(values);
   return [
-    context.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: buffer },
-        {
-          binding: 1,
-          resource: (clipping?.texture ?? context.defaultTexture).view,
-        },
-      ],
-    }),
+    context.getBindGroup(pipeline, command, [
+      { binding: 0, resource: buffer },
+      {
+        binding: 1,
+        resource: (clipping?.texture ?? context.defaultTexture).view,
+      },
+    ]),
   ];
 }
 

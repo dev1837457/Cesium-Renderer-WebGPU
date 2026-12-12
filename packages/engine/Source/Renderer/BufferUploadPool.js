@@ -57,9 +57,12 @@ class BufferUploadPool {
       // Same-type copies preserve the full bit pattern of each uniform.
       page.float32.set(data, offset / 4);
     } else {
-      const bytes = ArrayBuffer.isView(data)
-        ? new Uint8Array(data.buffer, data.byteOffset, byteLength)
-        : new Uint8Array(data);
+      const bytes =
+        data instanceof Uint8Array
+          ? data
+          : ArrayBuffer.isView(data)
+            ? new Uint8Array(data.buffer, data.byteOffset, byteLength)
+            : new Uint8Array(data);
       page.bytes.set(bytes, offset);
       if (size !== byteLength) {
         page.bytes.fill(0, offset + byteLength, offset + size);

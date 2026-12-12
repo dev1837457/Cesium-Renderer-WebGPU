@@ -209,6 +209,94 @@ describe(
       }
     });
 
+    it("reuses alternating texture bindings without sampling a stale view", async function () {
+      let texture = context.defaultTexture;
+      const command = context.createViewportQuadCommand(
+        `
+        @group(0) @binding(0) var image: texture_2d<f32>;
+        @fragment fn main() -> @location(0) vec4f {
+          return textureLoad(image, vec2i(0), 0);
+        }
+        `,
+        {
+          textureBindings: ["image"],
+          uniformMap: { image: () => texture },
+        },
+      );
+      const create = spyOn(context.device, "createBindGroup").and.callThrough();
+      try {
+        const draw = () => command.execute(context);
+        expectWebGPUPixels(
+          await readWebGPUPixels(context, draw),
+          [255, 255, 255, 255],
+        );
+        texture = context.defaultEmissiveTexture;
+        expectWebGPUPixels(
+          await readWebGPUPixels(context, draw),
+          [0, 0, 0, 255],
+        );
+        texture = context.defaultTexture;
+        expectWebGPUPixels(
+          await readWebGPUPixels(context, draw),
+          [255, 255, 255, 255],
+        );
+        expect(create).toHaveBeenCalledTimes(2);
+      } finally {
+        command.shaderProgram.destroy();
+      }
+    });
+
+    it("releases temporary resources and resets uploads after a failed queue write", function () {
+      const failure = new Error("test upload failure");
+      const write = spyOn(context.device.queue, "writeBuffer").and.throwError(
+        failure,
+      );
+      const temporary = jasmine.createSpyObj("temporary", ["destroy"]);
+      context.beginFrame();
+      context.destroyAfterFrame(temporary);
+      const data = new Float32Array([1, 2, 3, 4]);
+      context.allocateUniformBuffer(data);
+      context.allocateStorageBuffer(data);
+      context.allocateVertexBuffer(data);
+      expect(() => context.endFrame()).toThrow(failure);
+      expect(temporary.destroy).toHaveBeenCalledTimes(1);
+      write.and.callThrough();
+      context.beginFrame();
+      try {
+        expect(context.allocateUniformBuffer(data).offset).toBe(0);
+        expect(context.allocateStorageBuffer(data).offset).toBe(0);
+        expect(context.allocateVertexBuffer(data).offset).toBe(0);
+      } finally {
+        context.abortFrame();
+      }
+      expect(temporary.destroy).toHaveBeenCalledTimes(1);
+    });
+
+    it("invalidates uniform reuse when the same pipeline switches packing functions", function () {
+      const pipeline = { getBindGroupLayout: () => ({}) };
+      const packRed = () => new Float32Array([1, 0, 0, 1]);
+      const packGreen = () => new Float32Array([0, 1, 0, 1]);
+      spyOn(context.device, "createBindGroup").and.callFake(() => ({}));
+      context.beginFrame();
+      try {
+        const red = context.getDrawStateUniformBindGroup(pipeline, packRed);
+        expect(context.getDrawStateUniformBindGroup(pipeline, packRed)).toBe(
+          red,
+        );
+        const green = context.getDrawStateUniformBindGroup(pipeline, packGreen);
+        expect(green).not.toBe(red);
+        const shared = context.getSharedUniformBindGroup(pipeline, packGreen());
+        expect(context.getSharedUniformBindGroup(pipeline, packGreen())).toBe(
+          shared,
+        );
+        expect(
+          context.getDrawStateUniformBindGroup(pipeline, packRed),
+        ).not.toBe(shared);
+      } finally {
+        context.abortFrame();
+      }
+    });
+
     it("reuses the scissored clear pipeline across frames", async function () {
       const target = await createWebGPUContext(
         { alphaMode: "premultiplied" },

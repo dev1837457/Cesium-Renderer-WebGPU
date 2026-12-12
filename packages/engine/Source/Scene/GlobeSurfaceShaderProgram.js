@@ -1,4 +1,3 @@
-import BindGroupCache from "../Renderer/BindGroupCache.js";
 import {
   Cartesian2,
   Cartesian3,
@@ -353,7 +352,6 @@ function createBindings(
   const values = new Float32Array(
     baseUniformFloats + Math.max(1, count) * layerUniformFloats,
   );
-  const pipelineBindings = new BindGroupCache();
   const usesQuantizedTerrain =
     encoding.quantization === TerrainQuantization.BITS12;
   const usesAtmosphere = enableFog || showGroundAtmosphere;
@@ -557,9 +555,7 @@ function createBindings(
         entries.push({ binding, resource: uniformMap[uniform]().view });
       }
     }
-    return [
-      pipelineBindings.get(context.device, pipeline, uniformMap, entries),
-    ];
+    return [context.getBindGroup(pipeline, uniformMap, entries)];
   };
 }
 

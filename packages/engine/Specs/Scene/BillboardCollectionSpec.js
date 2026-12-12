@@ -1874,6 +1874,28 @@ describe("Scene/BillboardCollection", function () {
         );
       });
 
+      it("restores rendering and picking when a transparent billboard becomes opaque", async function () {
+        const b = billboards.add({
+          position: Cartesian3.ZERO,
+          image: whiteImage,
+        });
+        await pollToPromise(() => {
+          scene.renderForSpecs();
+          return b.ready;
+        });
+        b.color = Color.TRANSPARENT;
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [0, 0, 0, 255]);
+        expect(await scene.pickForSpecs()).toBeUndefined();
+        b.color = Color.LIME;
+        expectWebGPUPixels(
+          await readWebGPUScenePixels(scene),
+          [0, 255, 0, 255],
+        );
+        expect((await scene.pickForSpecs())?.primitive).toBe(b);
+        b.color = Color.TRANSPARENT;
+        expect(await scene.pickForSpecs()).toBeUndefined();
+      });
+
       it("renders using billboard rotation property", async function () {
         const b = billboards.add({
           position: Cartesian3.ZERO,

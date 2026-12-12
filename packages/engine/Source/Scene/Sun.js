@@ -100,13 +100,7 @@ function bindSun(pipeline, command, context) {
   sunUniforms[6] = owner._radiusTS;
   sunUniforms[7] = owner._useHdr ? uniformState.gamma : 1;
 
-  const values = context.allocateUniformBuffer(sunUniforms);
-  return [
-    context.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: values }],
-    }),
-  ];
+  return [context.getUniformBindGroup(pipeline, command, sunUniforms)];
 }
 
 /**

@@ -126,6 +126,8 @@ function BatchTable(context, attributes, numberOfInstances) {
       ? new Float32Array(batchLength)
       : new Uint8Array(batchLength);
   this._batchValuesDirty = false;
+  this._firstDirtyInstance = 0;
+  this._lastDirtyInstance = 0;
 }
 
 Object.defineProperties(BatchTable.prototype, {
@@ -377,6 +379,16 @@ BatchTable.prototype.setBatchedAttribute = function (
     Cartesian4.pack(attributeValue, this._batchValues, index);
   }
 
+  // These bounds are inclusive. Start a new span after each upload.
+  if (this._batchValuesDirty) {
+    this._firstDirtyInstance = Math.min(
+      this._firstDirtyInstance,
+      instanceIndex,
+    );
+    this._lastDirtyInstance = Math.max(this._lastDirtyInstance, instanceIndex);
+  } else {
+    this._firstDirtyInstance = this._lastDirtyInstance = instanceIndex;
+  }
   this._batchValuesDirty = true;
 };
 

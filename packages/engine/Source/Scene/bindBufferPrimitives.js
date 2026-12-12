@@ -33,13 +33,7 @@ function bindBufferPrimitives(pipeline, command, context) {
   values[57] = outlineWidth;
   values[58] = color === undefined ? 0 : 1;
   values[59] = state.frameState.highDynamicRange ? state.gamma : 1.0;
-  const buffer = context.allocateUniformBuffer(values);
-  return [
-    context.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
-      entries: [{ binding: 0, resource: buffer }],
-    }),
-  ];
+  return [context.getUniformBindGroup(pipeline, command, values)];
 }
 
 export default bindBufferPrimitives;

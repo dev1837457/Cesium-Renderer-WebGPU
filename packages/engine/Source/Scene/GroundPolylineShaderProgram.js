@@ -1,6 +1,5 @@
 import { Cartesian3, Cartesian4, Color, Matrix4 } from "@cesium/core";
 import ApproximateTerrainHeights from "../Core/ApproximateTerrainHeights.js";
-import Buffer from "../Renderer/Buffer.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
 import shaderMath from "../Shaders/WebGPU/ShaderMath.js";
 import groundPolyline from "../Shaders/WebGPU/GroundPolyline.js";
@@ -75,11 +74,11 @@ function createBindings(groundPrimitive, primitive) {
   const range = indices.distanceDisplayCondition;
   const bounds = primitive._batchTableBoundingSphereAttributeIndices;
   const instanceData = new Float32Array(12 * primitive._pickIds.length);
+  const values = new Float32Array(84);
 
   return (pipeline, command, context) => {
     const state = context.uniformState;
     const frame = state.frameState;
-    const values = new Float32Array(84);
     const material = groundPrimitive.appearance.material;
     const uniforms = material?.uniforms;
     const viewport = state.viewportCartesian4;
@@ -136,10 +135,8 @@ function createBindings(groundPrimitive, primitive) {
           indices.color,
           scratchColor,
         );
-        instanceData.set(
-          [color.x / 255.0, color.y / 255.0, color.z / 255.0, color.w / 255.0],
-          offset,
-        );
+        Cartesian4.divideByScalar(color, 255.0, color);
+        Cartesian4.pack(color, instanceData, offset);
       }
       Color.pack(pickId.color, instanceData, offset + 4);
       instanceData[offset + 8] = batch.getBatchedAttribute(
@@ -155,25 +152,15 @@ function createBindings(groundPrimitive, primitive) {
           inDisplayRange(batch, index, range, bounds, frame, state));
     }
 
-    const buffer = context.allocateUniformBuffer(values);
-    const instances = Buffer.createStorageBuffer({
-      context,
-      typedArray: instanceData,
-    });
-    context.destroyAfterFrame(instances);
-
     return [
-      context.device.createBindGroup({
-        layout: pipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: buffer },
-          { binding: 1, resource: { buffer: instances._getBuffer() } },
-          {
-            binding: 2,
-            resource: (state.globeDepthTexture ?? context.defaultTexture).view,
-          },
-        ],
-      }),
+      context.getBindGroup(pipeline, command, [
+        { binding: 0, resource: context.allocateUniformBuffer(values) },
+        { binding: 1, resource: context.allocateStorageBuffer(instanceData) },
+        {
+          binding: 2,
+          resource: (state.globeDepthTexture ?? context.defaultTexture).view,
+        },
+      ]),
     ];
   };
 }
