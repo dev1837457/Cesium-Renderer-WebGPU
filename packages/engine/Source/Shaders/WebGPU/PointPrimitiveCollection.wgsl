@@ -150,6 +150,23 @@ fn translucentColor(input: VertexOutput) -> vec4f {
     return color;
 }
 
+// Match the color passes for coplanar primitives. Replaying the entire
+// sprite in both passes lets the last point overwrite an overlapping rim.
+@fragment fn pickOpaque(input: VertexOutput) -> @location(0) vec4f {
+    if pointColor(input).a < 0.995 {
+        discard;
+    }
+    return input.pickColor;
+}
+
+@fragment fn pickTranslucent(input: VertexOutput) -> @location(0) vec4f {
+    let alpha = pointColor(input).a;
+    if alpha <= 0.0 || alpha >= 0.995 {
+        discard;
+    }
+    return input.pickColor;
+}
+
 @fragment fn pick(input: VertexOutput) -> @location(0) vec4f {
     if pointColor(input).a < 0.005 {
         discard;

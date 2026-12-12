@@ -160,6 +160,12 @@ function createSource(
     options.applySplit ||
     options.hasImageryLayerCutout ||
     options.colorToAlpha;
+  // As in GlobeFS, the center of a partially covered MSAA pixel can lie
+  // outside a tile. Clamp the interpolated coordinates before layer tests,
+  // while keeping the individual layer and cutout rectangles unchanged.
+  if (count > 0) {
+    layers.push("let tileUV = saturate(input.uv);");
+  }
   const sampleLayer = adjustsImagery
     ? "sampleImageryLayer"
     : "sampleUnadjustedImageryLayer";
@@ -174,7 +180,7 @@ function createSource(
     const dayNight = `uniforms.layers[${i}].dayNightAlpha`;
     layers.push(
       `color = ${sampleLayer}(
-         color, image${i}, sampler${i}, uniforms.layers[${i}], input.uv,
+         color, image${i}, sampler${i}, uniforms.layers[${i}], tileUV,
          ${splitArguments}
          select(1.0, mix(${dayNight}.x, ${dayNight}.y, nightBlend), usesDayNightLighting),
        );`,

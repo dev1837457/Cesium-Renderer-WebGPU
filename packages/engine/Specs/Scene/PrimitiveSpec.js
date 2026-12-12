@@ -1300,6 +1300,76 @@ describe(
       }).toThrowDeveloperError();
     });
 
+    it("draws and picks point sprites with the same WGSL visibility and coverage", async function () {
+      const x = ellipsoid.maximumRadius;
+      const positions = new Float64Array([x, 20, 0, x, 0, 0]);
+      const instance = new GeometryInstance({
+        id: "sprites",
+        geometry: new Geometry({
+          primitiveType: PrimitiveType.POINTS,
+          attributes: {
+            position: new GeometryAttribute({
+              componentDatatype: ComponentDatatype.DOUBLE,
+              componentsPerAttribute: 3,
+              values: positions,
+            }),
+          },
+          boundingSphere: BoundingSphere.fromVertices(positions),
+        }),
+        attributes: { color: ColorGeometryInstanceAttribute.fromColor(Color.LIME) },
+      });
+      const appearance = new PerInstanceColorAppearance({
+        flat: true,
+        translucent: false,
+        uniforms: { enabled: 1, radius: 0.25 },
+        vertexShaderSource: `
+          fn vertexMain(input: PrimitiveVertexInput) -> vec3f { return input.position; }
+          fn pointVisible(input: PrimitiveVertexInput) -> bool {
+            return appearanceUniforms.enabled > 0.0;
+          }
+        `,
+        fragmentShaderSource: `
+          fn fragmentMain(input: PrimitiveFragmentInput) -> vec4f {
+            if (distance(input.pointCoord, vec2f(0.5)) > appearanceUniforms.radius) { discard; }
+            return input.color;
+          }
+        `,
+      });
+      primitive = scene.primitives.add(new Primitive({
+        geometryInstances: instance,
+        appearance,
+        pointSize: 12,
+        asynchronous: false,
+        interleave: true,
+      }));
+      const camera = scene.camera;
+      camera.position = new Cartesian3(x + 10, 0, 0);
+      camera.direction = Cartesian3.negate(Cartesian3.UNIT_X, new Cartesian3());
+      camera.up = Cartesian3.clone(Cartesian3.UNIT_Z);
+      expect(primitive.pointSize).toBe(12);
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), Color.LIME.toBytes());
+      expect((await scene.pickAsync(Cartesian2.ZERO))?.id).toBe("sprites");
+      appearance.uniforms.enabled = 0;
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), Color.BLACK.toBytes());
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
+      appearance.uniforms.enabled = 1;
+      appearance.uniforms.radius = -1;
+      expect(await scene.pickAsync(Cartesian2.ZERO)).toBeUndefined();
+    });
+
+    it("rejects invalid sprite diameters and incompatible geometry", function () {
+      for (const pointSize of [0, -1, NaN, Infinity]) {
+        expect(() => new Primitive({ pointSize })).toThrowDeveloperError();
+      }
+      primitive = new Primitive({
+        geometryInstances: rectangleInstance1,
+        appearance: new PerInstanceColorAppearance(),
+        asynchronous: false,
+        pointSize: 2,
+      });
+      expect(() => primitive.update(frameState)).toThrowDeveloperError();
+    });
+
     it("uses WGSL appearance overrides in color and picking passes", async function () {
       const appearance = new PerInstanceColorAppearance({
         flat: true,

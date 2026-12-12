@@ -504,7 +504,7 @@ class VertexArray {
           vertexFormatComponents,
           componentsPerAttribute: attribute.componentsPerAttribute,
           normalize: attribute.normalize,
-          instanceDivisor: attribute.instanceDivisor,
+          instanceDivisor: options.instanceDivisor ?? attribute.instanceDivisor,
         });
       }
 

@@ -16,6 +16,7 @@ import {
   Intersect,
   Matrix4,
   Plane,
+  PrimitiveType,
   RuntimeError,
   clone,
   combine,
@@ -73,6 +74,7 @@ import ShadowMode from "./ShadowMode.js";
  * @param {boolean} [options.show=true] Determines if this primitive will be shown.
  * @param {Matrix4} [options.modelMatrix=Matrix4.IDENTITY] The 4x4 transformation matrix that transforms the primitive (all geometry instances) from model to world coordinates.
  * @param {boolean} [options.vertexCacheOptimize=false] When <code>true</code>, geometry vertices are optimized for the pre and post-vertex-shader caches.
+ * @param {number} [options.pointSize] Draw non-indexed POINTS as instanced sprites of this diameter in CSS pixels. The WGSL fragment callback receives pointCoord in the unit square.
  * @param {boolean} [options.interleave=false] When <code>true</code>, geometry vertex attributes are interleaved, which can slightly improve rendering performance but increases load time.
  * @param {boolean} [options.compressVertices=true] When <code>true</code>, the geometry vertices are compressed, which will save memory.
  * @param {boolean} [options.releaseGeometryInstances=true] When <code>true</code>, the primitive does not keep a reference to the input <code>geometryInstances</code> to save memory.
@@ -242,6 +244,13 @@ function Primitive(options) {
 
   this._vertexCacheOptimize = options.vertexCacheOptimize ?? false;
   this._interleave = options.interleave ?? false;
+  this._pointSize = options.pointSize;
+  if (
+    this._pointSize !== undefined &&
+    (!Number.isFinite(this._pointSize) || this._pointSize <= 0)
+  ) {
+    throw new DeveloperError("pointSize must be finite and positive.");
+  }
   this._releaseGeometryInstances = options.releaseGeometryInstances ?? true;
   this._allowPicking = options.allowPicking ?? true;
   this._asynchronous = options.asynchronous ?? true;
@@ -358,6 +367,18 @@ function Primitive(options) {
 }
 
 Object.defineProperties(Primitive.prototype, {
+  /**
+   * The sprite diameter in CSS pixels, or undefined for native geometry.
+   * @memberof Primitive.prototype
+   * @type {number|undefined}
+   * @readonly
+   */
+  pointSize: {
+    get: function () {
+      return this._pointSize;
+    },
+  },
+
   /**
    * When <code>true</code>, geometry vertices are optimized for the pre and post-vertex-shader caches.
    *
@@ -1488,6 +1509,17 @@ function createVertexArray(primitive, frameState) {
 
   const va = [];
   const length = geometries.length;
+  const sprites = primitive._pointSize !== undefined;
+  if (sprites) {
+    // WebGPU native points are one pixel. Use one instance per original
+    // vertex, including the batch ID used by picking and per-instance data.
+    primitive._pointCounts = geometries.map((geometry) => {
+      if (geometry.primitiveType !== PrimitiveType.POINTS || defined(geometry.indices)) {
+        throw new DeveloperError("pointSize requires non-indexed POINTS geometry.");
+      }
+      return Geometry.computeNumberOfVertices(geometry);
+    });
+  }
   for (let i = 0; i < length; ++i) {
     const geometry = geometries[i];
 
@@ -1498,6 +1530,7 @@ function createVertexArray(primitive, frameState) {
         attributeLocations: attributeLocations,
         bufferUsage: BufferUsage.STATIC_DRAW,
         interleave: primitive._interleave,
+        instanceDivisor: sprites ? 1 : undefined,
       }),
     );
 
@@ -1528,7 +1561,7 @@ function createVertexArray(primitive, frameState) {
   }
 
   primitive._va = va;
-  primitive._primitiveType = geometries[0].primitiveType;
+  primitive._primitiveType = sprites ? PrimitiveType.TRIANGLE_STRIP : geometries[0].primitiveType;
 
   if (primitive.releaseGeometryInstances) {
     primitive.geometryInstances = undefined;
@@ -1754,6 +1787,12 @@ function createCommands(
       colorCommand.pass = pass;
     }
 
+    if (primitive._pointCounts !== undefined) {
+      for (let j = i - multiplier + 1; j <= i; ++j) {
+        colorCommands[j].count = 4;
+        colorCommands[j].instanceCount = primitive._pointCounts[vaIndex];
+      }
+    }
     ++vaIndex;
   }
 }

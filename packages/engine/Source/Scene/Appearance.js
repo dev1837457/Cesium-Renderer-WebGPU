@@ -15,8 +15,11 @@ import CullFace from "./CullFace.js";
  * @param {boolean} [options.closed=false] When <code>true</code>, the geometry is expected to be closed so {@link Appearance#renderState} has backface culling enabled.
  * @param {Material} [options.material=Material.ColorType] The material used to determine the fragment color.
  * @param {string} [options.vertexShaderSource] Optional WGSL source defining <code>fn vertexMain(input: PrimitiveVertexInput) -> vec3f</code>.
+ *   With {@link Primitive#pointSize}, an optional <code>fn pointVisible(input: PrimitiveVertexInput) -> bool</code>
+ *   can reject a sprite before rasterization in both color and picking passes.
  * @param {object} [options.uniforms] Values used by the WGSL overrides. Read numeric values from <code>appearanceUniforms</code>.
  * @param {string} [options.fragmentShaderSource] Optional WGSL source defining <code>fn fragmentMain(input: PrimitiveFragmentInput) -> vec4f</code>.
+ *   Sprite fragments expose <code>input.pointCoord</code> from (0, 0) at the top left to (1, 1) at the bottom right.
  * @param {object} [options.renderState] Optional render state to override the default render state.
  *
  * @see MaterialAppearance

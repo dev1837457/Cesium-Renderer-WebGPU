@@ -51,6 +51,24 @@ describe(
       scene?.primitives.removeAll();
     });
 
+    it("picks overlapping points in the same two passes used for drawing", async function () {
+      pointPrimitives.blendOption = BlendOption.OPAQUE_AND_TRANSLUCENT;
+      const front = pointPrimitives.add({
+        color: Color.RED.withAlpha(0.5),
+        position: Cartesian3.ZERO,
+        pixelSize: 12,
+      });
+      const back = pointPrimitives.add({
+        color: Color.BLUE,
+        position: Cartesian3.ZERO,
+        pixelSize: 12,
+      });
+      await readWebGPUScenePixels(scene);
+      expect((await scene.pickForSpecs())?.primitive).toBe(front);
+      front.color = Color.TRANSPARENT;
+      expect((await scene.pickForSpecs())?.primitive).toBe(back);
+    });
+
     it("compacts offscreen points into an indirect draw and preserves picking", async function () {
       pointPrimitives.blendOption = BlendOption.OPAQUE;
       pointPrimitives.gpuCulling = true;

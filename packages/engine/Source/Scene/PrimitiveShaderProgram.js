@@ -245,6 +245,7 @@ function createSource(
     attributes.push(`@location(${locations.color}) color: vec4f,`);
     color += " * input.color";
   }
+  const sprites = primitive._pointSize !== undefined;
   let projectPosition = `
     let positionEC = (uniforms.modelViewRelativeToEye * vec4f(extrudedPosition, 1.0)).xyz;
     var clip = uniforms.viewProjection * vec4f(extrudedPosition, 1.0);
@@ -286,6 +287,21 @@ function createSource(
       let angle = floor(heading / 0.7853981634 + 0.5) * 0.7853981634;
     `;
   }
+  if (sprites) {
+    const show = appearanceShader?.hasPointVisibility
+      ? `pointVisible(PrimitiveVertexInput(position, ${textureCoordinate}, ${color}, instanceIndex))`
+      : "true";
+    projectPosition = `
+      let positionEC = (uniforms.modelViewRelativeToEye * vec4f(extrudedPosition, 1.0)).xyz;
+      var clip = uniforms.viewProjection * vec4f(extrudedPosition, 1.0);
+      let visible = ${show} && clip.w > 0.0 &&
+        all(abs(clip.xy) <= vec2f(clip.w));
+      let corner = vec2f(f32(input.corner & 1u), f32(input.corner >> 1u));
+      let delta = (2.0 * corner - 1.0) * uniforms.viewport.w / uniforms.viewport.xy;
+      clip = vec4f(clip.xy + delta * clip.w, clip.zw);
+    `;
+    attributes.push("@builtin(vertex_index) corner: u32,");
+  }
   const stockColor = `samplePolylineMaterial(
     input.position.xy, vec2f(input.uv.x, input.polyline.z),
     input.polyline.x, input.polyline.y, uniforms.viewport.xyz,
@@ -299,7 +315,7 @@ function createSource(
     ? `${stockColor} * input.color`
     : materialColor;
   const shade = appearanceShader?.hasFragment
-    ? `fragmentMain(PrimitiveFragmentInput(${baseColor}, input.uv, input.positionEC, input.appearancePosition, input.instanceIndex))`
+    ? `fragmentMain(PrimitiveFragmentInput(${baseColor}, input.uv, input.positionEC, input.appearancePosition, input.instanceIndex, ${sprites ? "input.pointCoord" : "vec2f(0.0)"}))`
     : baseColor;
   return `${shaderMath}\n${primitiveSource}`
     .replace("GEOMETRY_ATTRIBUTES", attributes.join("\n  "))
@@ -321,12 +337,14 @@ function createSource(
     .replace(
       "APPEARANCE_VARYING",
       appearanceShader?.hasFragment
-        ? "@location(8) appearancePosition: vec3f,"
+        ? `@location(8) appearancePosition: vec3f,${sprites ? " @location(9) pointCoord: vec2f," : ""}`
         : "",
     )
     .replace(
       "APPEARANCE_VALUE",
-      appearanceShader?.hasFragment ? ", position" : "",
+      appearanceShader?.hasFragment
+        ? sprites ? ", position, vec2f(corner.x, 1.0 - corner.y)" : ", position"
+        : "",
     )
     .replace("INSTANCE_COLOR", color)
     .replace(
@@ -427,6 +445,11 @@ function createBindings(
       values[55] = classification.ignoreShow ? 1.0 : 0.0;
     }
 
+    if (primitive._pointSize !== undefined) {
+      values[72] = state.viewport.width;
+      values[73] = state.viewport.height;
+      values[75] = primitive._pointSize * state.pixelRatio;
+    }
     if (polyline) {
       Matrix4.pack(state.projection, values, 56);
       values[72] = state.viewport.width;

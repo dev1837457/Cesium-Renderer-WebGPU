@@ -50,12 +50,14 @@ function createPrimitiveAppearanceShader(appearance, firstBinding) {
         positionEC: vec3f,
         positionRelativeToEye: vec3f,
         instanceIndex: u32,
+        pointCoord: vec2f,
       }
       ${bindings.source}
       ${vertex ?? ""}
       ${fragment ?? ""}
     `,
     hasVertex: vertex !== undefined,
+    hasPointVisibility: /\bfn\s+pointVisible\s*\(/.test(vertex ?? ""),
     hasFragment: fragment !== undefined,
     bind: bindings.bind,
   };

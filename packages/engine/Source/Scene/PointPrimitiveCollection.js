@@ -479,7 +479,12 @@ ${weightedTranslucency}`;
     fragmentShaderSource: source,
     vertexShaderEntryPoint: "vertex",
     fragmentShaderEntryPoint,
-    pickFragmentEntryPoint: "pick",
+    pickFragmentEntryPoint:
+      fragmentShaderEntryPoint === "opaque"
+        ? "pickOpaque"
+        : fragmentShaderEntryPoint === "translucent"
+          ? "pickTranslucent"
+          : "pick",
     oitFragmentEntryPoint:
       fragmentShaderEntryPoint === "translucent" ? "oitTranslucent" : "oit",
     bindingKey: "pointPrimitiveCollection",
