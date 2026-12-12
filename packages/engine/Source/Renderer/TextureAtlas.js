@@ -17,7 +17,7 @@ import Texture from "./Texture.js";
 const defaultInitialDimensions = 16;
 
 /**
- * A TextureAtlas stores multiple images in one∂ texture and keeps
+ * A TextureAtlas stores multiple images in one texture and keeps
  * track of the texture coordinates for each image. A TextureAtlas is dynamic,
  * meaning new images can be added at any point in time.
  * Texture coordinates are subject to change if the texture atlas resizes, so it's
@@ -604,6 +604,27 @@ TextureAtlas.prototype.update = function (context) {
   return this._processImageQueue(context);
 };
 
+// copyExternalImageToTexture uses intrinsic pixels. Setting an image's
+// display width does not resample them, and resizing a canvas clears it.
+// Keep packing and upload dimensions identical without mutating the source.
+function atlasSource(image, width, height) {
+  const w = Math.max(1, Math.trunc(width ?? image.width));
+  const h = Math.max(1, Math.trunc(height ?? image.height));
+  if (
+    w === image.width &&
+    h === image.height &&
+    w === (image.naturalWidth ?? image.width) &&
+    h === (image.naturalHeight ?? image.height)
+  ) {
+    return image;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = w;
+  canvas.height = h;
+  canvas.getContext("2d").drawImage(image, 0, 0, w, h);
+  return canvas;
+}
+
 async function resolveImage(image, id) {
   if (typeof image === "function") {
     image = image(id);
@@ -660,14 +681,8 @@ TextureAtlas.prototype.addImage = function (id, image, width, height) {
       return -1;
     }
 
-    if (defined(width)) {
-      resolvedImage.width = width;
-    }
-    if (defined(height)) {
-      resolvedImage.height = height;
-    }
-
-    const imageIndex = await this._addImage(index, resolvedImage);
+    const source = atlasSource(resolvedImage, width, height);
+    const imageIndex = await this._addImage(index, source);
     this._indexPromiseById.delete(id);
     return imageIndex;
   };

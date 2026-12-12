@@ -451,6 +451,46 @@ describe("Scene/TextureAtlas", function () {
         expect(coords.height).toEqual(2.0 / atlasHeight);
       });
 
+      it("resamples an SVG into a smaller slot without changing its intrinsic size", async function () {
+        atlas = new TextureAtlas();
+        const image = new Image();
+        image.src = `data:image/svg+xml,${encodeURIComponent(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><rect width="24" height="24" fill="red"/></svg>',
+        )}`;
+        await image.decode();
+        const promise = atlas.addImage("svg", image, 13.2, 13.2);
+        await pollWhilePromise(promise, () => atlas.update(scene.context));
+        const index = await promise;
+        expect(image.width).toBe(24);
+        expect(image.height).toBe(24);
+        expect(atlas.rectangles[index].width).toBe(13);
+        expect(atlas.rectangles[index].height).toBe(13);
+        await expectAtlasColor(
+          atlas.texture,
+          atlas.computeTextureCoordinates(index),
+          [255, 0, 0, 255],
+        );
+      });
+
+      it("preserves canvas pixels when requesting a different atlas size", async function () {
+        atlas = new TextureAtlas();
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 4;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "blue";
+        ctx.fillRect(0, 0, 4, 4);
+        const promise = atlas.addImage("canvas", canvas, 8, 4);
+        await pollWhilePromise(promise, () => atlas.update(scene.context));
+        expect(canvas.width).toBe(4);
+        const index = await promise;
+        expect(atlas.rectangles[index].width).toBe(8);
+        await expectAtlasColor(
+          atlas.texture,
+          atlas.computeTextureCoordinates(index),
+          [0, 0, 255, 255],
+        );
+      });
+
       it("renders a single image atlas", async function () {
         atlas = new TextureAtlas({
           borderWidthInPixels: 0,

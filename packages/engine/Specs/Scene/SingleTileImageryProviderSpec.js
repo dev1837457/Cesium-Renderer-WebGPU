@@ -1,5 +1,6 @@
 import { Ellipsoid, Rectangle, RuntimeError } from "@cesium/core";
 import {
+  getImagePixels,
   GeographicTilingScheme,
   Request,
   Resource,
@@ -15,6 +16,22 @@ describe("Scene/SingleTileImageryProvider", function () {
   afterEach(function () {
     Resource._Implementations.createImage =
       Resource._DefaultImplementations.createImage;
+  });
+
+  it("keeps the north row first for ordinary images and discard-policy blobs", async function () {
+    for (const provider of [undefined, { tileDiscardPolicy: {} }]) {
+      const image = await ImageryProvider.loadImage(
+        provider,
+        "Data/Images/BlueOverRed.png",
+      );
+      try {
+        const pixels = getImagePixels(image);
+        expect(Array.from(pixels.slice(0, 4))).toEqual([0, 0, 255, 255]);
+        expect(Array.from(pixels.slice(-4))).toEqual([255, 0, 0, 255]);
+      } finally {
+        image.close?.();
+      }
+    }
   });
 
   it("conforms to ImageryProvider interface", function () {

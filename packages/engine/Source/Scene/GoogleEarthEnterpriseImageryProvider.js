@@ -414,7 +414,6 @@ GoogleEarthEnterpriseImageryProvider.prototype.requestImage = function (
     return loadImageFromTypedArray({
       uint8Array: a,
       format: type,
-      flipY: true,
     });
   });
 };

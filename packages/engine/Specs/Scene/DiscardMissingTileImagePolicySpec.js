@@ -100,6 +100,24 @@ describe("Scene/DiscardMissingTileImagePolicy", function () {
   });
 
   describe("shouldDiscardImage", function () {
+    it("compares the requested RGBA row when testing transparency and color", async function () {
+      const tile = document.createElement("canvas");
+      tile.width = tile.height = 4;
+      const context = tile.getContext("2d");
+      context.fillStyle = "red";
+      context.fillRect(0, 3, 1, 1);
+      const policy = new DiscardMissingTileImagePolicy({
+        missingImageUrl: tile.toDataURL(),
+        pixelsToCheck: [new Cartesian2(0, 3)],
+        disableCheckIfAllPixelsAreTransparent: true,
+      });
+      await pollToPromise(() => policy.isReady());
+      expect(policy.shouldDiscardImage(tile)).toBe(true);
+      context.fillStyle = "blue";
+      context.fillRect(0, 3, 1, 1);
+      expect(policy.shouldDiscardImage(tile)).toBe(false);
+    });
+
     it("discards an image that is identical to the missing image", function () {
       const promises = [];
 
@@ -118,7 +136,7 @@ describe("Scene/DiscardMissingTileImagePolicy", function () {
         }),
       );
 
-      return Promise.all(promises, function (results) {
+      return Promise.all(promises).then(function (results) {
         const redImage = results[0];
         const greenImage = results[1];
 
@@ -144,7 +162,7 @@ describe("Scene/DiscardMissingTileImagePolicy", function () {
         }),
       );
 
-      return Promise.all(promises, function (results) {
+      return Promise.all(promises).then(function (results) {
         const transparentImage = results[0];
         expect(policy.shouldDiscardImage(transparentImage)).toEqual(true);
       });
@@ -168,7 +186,7 @@ describe("Scene/DiscardMissingTileImagePolicy", function () {
         }),
       );
 
-      return Promise.all(promises, function (results) {
+      return Promise.all(promises).then(function (results) {
         const transparentImage = results[0];
         expect(policy.shouldDiscardImage(transparentImage)).toEqual(false);
       });

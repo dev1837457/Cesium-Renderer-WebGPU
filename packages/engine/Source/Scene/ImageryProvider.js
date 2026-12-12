@@ -245,21 +245,14 @@ ImageryProvider.loadImage = function (imageryProvider, url) {
   if (ktx2Regex.test(resource.url)) {
     // Resolves with `CompressedTextureBuffer`
     return loadKTX2(resource);
-  } else if (
-    defined(imageryProvider) &&
-    defined(imageryProvider.tileDiscardPolicy)
-  ) {
-    // Resolves with `HTMLImageElement` or `ImageBitmap`
-    return resource.fetchImage({
-      preferBlob: true,
-      preferImageBitmap: true,
-      flipY: true,
-    });
   }
 
+  // WebGPU samples imagery from the top left. Decode ImageBitmap in the
+  // same row order as HTMLImageElement, including discard-policy blobs.
   return resource.fetchImage({
+    preferBlob:
+      defined(imageryProvider) && defined(imageryProvider.tileDiscardPolicy),
     preferImageBitmap: true,
-    flipY: true,
   });
 };
 export default ImageryProvider;

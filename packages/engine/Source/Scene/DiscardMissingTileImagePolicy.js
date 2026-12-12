@@ -44,6 +44,8 @@ function DiscardMissingTileImagePolicy(options) {
       that._missingImageByteLength = image.blob.size;
     }
 
+    that._missingImageWidth = image.width;
+    that._missingImageHeight = image.height;
     let pixels = getImagePixels(image);
 
     if (options.disableCheckIfAllPixelsAreTransparent) {
@@ -57,7 +59,7 @@ function DiscardMissingTileImagePolicy(options) {
         ++i
       ) {
         const pos = pixelsToCheck[i];
-        const index = pos.x * 4 + pos.y * width;
+        const index = (pos.x + pos.y * width) * 4;
         const alpha = pixels[index + 3];
 
         if (alpha > 0) {
@@ -85,7 +87,6 @@ function DiscardMissingTileImagePolicy(options) {
     .fetchImage({
       preferBlob: true,
       preferImageBitmap: true,
-      flipY: true,
     })
     .then(success)
     .catch(failure);
@@ -120,7 +121,11 @@ DiscardMissingTileImagePolicy.prototype.shouldDiscardImage = function (image) {
   const missingImagePixels = this._missingImagePixels;
 
   // If missingImagePixels is undefined, it indicates that the discard check has been disabled.
-  if (!defined(missingImagePixels)) {
+  if (
+    !defined(missingImagePixels) ||
+    image.width !== this._missingImageWidth ||
+    image.height !== this._missingImageHeight
+  ) {
     return false;
   }
 
@@ -133,7 +138,7 @@ DiscardMissingTileImagePolicy.prototype.shouldDiscardImage = function (image) {
 
   for (let i = 0, len = pixelsToCheck.length; i < len; ++i) {
     const pos = pixelsToCheck[i];
-    const index = pos.x * 4 + pos.y * width;
+    const index = (pos.x + pos.y * width) * 4;
     for (let offset = 0; offset < 4; ++offset) {
       const pixel = index + offset;
       if (pixels[pixel] !== missingImagePixels[pixel]) {
