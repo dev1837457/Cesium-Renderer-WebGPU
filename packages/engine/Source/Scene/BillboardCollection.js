@@ -1532,6 +1532,7 @@ function createBillboardShader(
     oitFragmentEntryPoint:
       fragmentShaderEntryPoint === "translucent" ? "oitTranslucent" : "oit",
     bindingKey: "billboardCollection",
+    precompilePick: true,
     getBindGroups: createBillboardBindings,
   });
 }

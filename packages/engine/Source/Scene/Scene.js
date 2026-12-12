@@ -1336,6 +1336,20 @@ Object.defineProperties(Scene.prototype, {
   },
 
   /**
+   * Raised once with the GPUDeviceLostInfo when the rendering device is lost.
+   * Recreate the viewer and its GPU resources from application state. This
+   * event accompanies {@link Scene#renderError} for a device loss.
+   * @memberof Scene.prototype
+   * @type {Event}
+   * @readonly
+   */
+  deviceLost: {
+    get: function () {
+      return this._context.deviceLost;
+    },
+  },
+
+  /**
    * Gets the event that will be raised after the scene is updated and immediately before the scene is rendered.
    * Subscribers to the event receive the Scene instance as the first parameter and the current time as the second
    * parameter.

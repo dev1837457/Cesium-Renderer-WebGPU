@@ -8,15 +8,23 @@ import {
 } from "@cesium/core";
 import Buffer from "./Buffer.js";
 import BufferUsage from "./BufferUsage.js";
+import scatterVertices from "./scatterVertices.js";
 import VertexArray from "./VertexArray.js";
 
 const maxStreamBytes = 256;
 const maxGapBytes = 1024;
+const minScatterBytes = 64 * 1024;
 
 /**
  * @private
  */
-function VertexArrayFacade(context, attributes, sizeInVertices, instanced) {
+function VertexArrayFacade(
+  context,
+  attributes,
+  sizeInVertices,
+  instanced,
+  storage = false,
+) {
   //>>includeStart('debug', pragmas.debug);
   Check.defined("context", context);
   if (!attributes || attributes.length === 0) {
@@ -72,6 +80,7 @@ function VertexArrayFacade(context, attributes, sizeInVertices, instanced) {
 
   this._size = 0;
   this._instanced = instanced ?? false;
+  this._storage = storage || context.gpuSparseUpdates;
 
   this._precreated = precreatedAttributes;
   this._context = context;
@@ -385,6 +394,12 @@ function commit(vertexArrayFacade, buffer) {
       buffer.vertexBuffer = Buffer.createVertexBuffer({
         context: vertexArrayFacade._context,
         typedArray: buffer.arrayBuffer,
+        storage:
+          vertexArrayFacade._storage &&
+          vertexBufferSizeInBytes >= minScatterBytes &&
+          vertexBufferSizeInBytes <=
+            vertexArrayFacade._context.device.limits
+              .maxStorageBufferBindingSize,
         usage: buffer.usage,
       });
       buffer.vertexBuffer.vertexArrayDestroyable = false;
@@ -451,11 +466,16 @@ VertexArrayFacade.prototype.subCommit = function (
 
   const allBuffers = this._allBuffers;
   for (let i = 0, len = allBuffers.length; i < len; ++i) {
-    subCommit(allBuffers[i], offsetInVertices, lengthInVertices);
+    subCommit(
+      allBuffers[i],
+      offsetInVertices,
+      lengthInVertices,
+      this._context.gpuSparseUpdates,
+    );
   }
 };
 
-function subCommit(buffer, offsetInVertices, lengthInVertices) {
+function subCommit(buffer, offsetInVertices, lengthInVertices, scatter) {
   if (
     !buffer.needsCommit ||
     defined(buffer.instanceData) ||
@@ -469,11 +489,15 @@ function subCommit(buffer, offsetInVertices, lengthInVertices) {
   const end = start + buffer.vertexSizeInBytes * lengthInVertices;
   const ranges = buffer.pendingRanges;
   const previous = ranges[ranges.length - 1];
-  // The CPU mirror also holds unchanged vertices between nearby edits.
+  // Avoid storing every nearby edit on the direct path. Small batches can
+  // afford separate writes instead of copying a kilobyte per changed word.
+  const gap = scatter
+    ? 0
+    : Math.min(maxGapBytes, buffer.vertexSizeInBytes * 32);
   if (
     previous !== undefined &&
-    start <= previous.end + maxGapBytes &&
-    end >= previous.start - maxGapBytes
+    start <= previous.end + gap &&
+    end >= previous.start - gap
   ) {
     previous.start = Math.min(previous.start, start);
     previous.end = Math.max(previous.end, end);
@@ -493,6 +517,45 @@ function compareRanges(left, right) {
   return left.start - right.start;
 }
 
+// Collapse overlaps before computing cost or dispatching parallel writes.
+// Estimate only bytes that direct merging would actually transfer.
+function tryScatter(context, buffer) {
+  const ranges = buffer.pendingRanges;
+  if (ranges.length < 128 || buffer.arrayBuffer.byteLength < minScatterBytes) {
+    return false;
+  }
+  let last = ranges[0];
+  let used = 1;
+  let changed = last.end - last.start;
+  let gaps = 0;
+  for (let i = 1; i < ranges.length; ++i) {
+    const range = ranges[i];
+    const gap = range.start - last.end;
+    if (gap <= 0) {
+      changed += Math.max(0, range.end - last.end);
+      last.end = Math.max(last.end, range.end);
+    } else {
+      if (gap <= maxGapBytes) {
+        gaps += gap;
+      }
+      changed += range.end - range.start;
+      last = range;
+      ranges[used++] = range;
+    }
+  }
+  ranges.length = used;
+  const count = changed / buffer.vertexSizeInBytes;
+  const packed = changed + 4 * count + 8;
+  // A compute pass needs to pay for itself. Prefer a few direct writes for
+  // contiguous data and scatter when most bytes would be unchanged.
+  return (
+    used >= 128 &&
+    gaps >= minScatterBytes &&
+    packed * 2 < changed + gaps &&
+    scatterVertices(context, buffer, count)
+  );
+}
+
 VertexArrayFacade.prototype.endSubCommits = function () {
   for (const buffer of this._allBuffers) {
     const ranges = buffer.pendingRanges;
@@ -503,11 +566,20 @@ VertexArrayFacade.prototype.endSubCommits = function () {
     // Edits can arrive in any order. The single-range path needs no sorting.
     if (ranges.length > 1) {
       ranges.sort(compareRanges);
+      if (this._context.gpuSparseUpdates && tryScatter(this._context, buffer)) {
+        ranges.length = 0;
+        buffer.needsCommit = false;
+        continue;
+      }
     }
+    const gap =
+      ranges.length < 64
+        ? Math.min(maxGapBytes, buffer.vertexSizeInBytes * 32)
+        : maxGapBytes;
     let { start, end } = ranges[0];
     for (let i = 1; i < ranges.length; ++i) {
       const range = ranges[i];
-      if (range.start > end + maxGapBytes) {
+      if (range.start > end + gap) {
         uploadRange(buffer, start, end);
         start = range.start;
       }

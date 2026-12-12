@@ -51,6 +51,51 @@ describe(
       scene?.primitives.removeAll();
     });
 
+    it("compacts offscreen points into an indirect draw and preserves picking", async function () {
+      pointPrimitives.blendOption = BlendOption.OPAQUE;
+      pointPrimitives.gpuCulling = true;
+      for (let i = 0; i < 1024; ++i) {
+        pointPrimitives.add({ position: new Cartesian3(0, 500 + i, 0) });
+      }
+      const visible = pointPrimitives.add({
+        position: Cartesian3.ZERO,
+        color: Color.RED,
+        pixelSize: 10,
+      });
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [255, 0, 0, 255]);
+      const visibility = pointPrimitives._visibility;
+      expect(visibility).toBeDefined();
+      expect(pointPrimitives._colorCommands[0].indirectBuffer).toBe(
+        visibility.indirectBuffer,
+      );
+      const { device } = scene.context;
+      const staging = device.createBuffer({
+        size: 16,
+        usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+      });
+      try {
+        const encoder = device.createCommandEncoder();
+        encoder.copyBufferToBuffer(
+          visibility.indirectBuffer,
+          0,
+          staging,
+          0,
+          16,
+        );
+        device.queue.submit([encoder.finish()]);
+        await staging.mapAsync(GPUMapMode.READ);
+        expect(Array.from(new Uint32Array(staging.getMappedRange()))).toEqual([
+          4, 1, 0, 0,
+        ]);
+      } finally {
+        staging.destroy();
+      }
+      expect((await scene.pickForSpecs())?.primitive).toBe(visible);
+      pointPrimitives.gpuCulling = false;
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [255, 0, 0, 255]);
+      expect(pointPrimitives._colorCommands[0].indirectBuffer).toBeUndefined();
+    });
+
     it("constructs a default pointPrimitive", function () {
       const p = pointPrimitives.add();
       expect(p.show).toEqual(true);

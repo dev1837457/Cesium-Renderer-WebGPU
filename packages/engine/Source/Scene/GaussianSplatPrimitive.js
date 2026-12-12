@@ -18,6 +18,7 @@ import {
   oneTimeWarning,
 } from "@cesium/core";
 import ModelUtility from "./Model/ModelUtility.js";
+import GaussianDepthSort from "../Renderer/GaussianDepthSort.js";
 import GaussianSplatSorter from "./GaussianSplatSorter.js";
 import GaussianSplatTextureGenerator from "./GaussianSplatTextureGenerator.js";
 import Sampler from "../Renderer/Sampler.js";
@@ -445,6 +446,10 @@ function commitSnapshot(primitive, snapshot, frameState) {
     retireTexture(primitive, featureIdTexture, frameNumber);
   }
 
+  if (primitive._gpuSorter) {
+    frameState.context.destroyAfterFrame(primitive._gpuSorter);
+    primitive._gpuSorter = undefined;
+  }
   primitive._snapshot = snapshot;
   primitive._positions = snapshot.positions;
   primitive._rotations = snapshot.rotations;
@@ -1368,6 +1373,8 @@ GaussianSplatPrimitive.prototype._wrappedUpdate = function (frameState) {
  * @private
  */
 GaussianSplatPrimitive.prototype.destroy = function () {
+  this._gpuSorter?.destroy();
+  this._gpuSorter = undefined;
   this._positions = undefined;
   this._rotations = undefined;
   this._scales = undefined;
@@ -1736,6 +1743,9 @@ GaussianSplatPrimitive.buildGSplatDrawCommand = function (
     const indexBuffer = Buffer.createVertexBuffer({
       context,
       typedArray: primitive._indexes,
+      storage:
+        context.gpuSplatSort &&
+        GaussianDepthSort.supports(context, instanceCount),
       usage: BufferUsage.DYNAMIC_DRAW,
     });
     if (defined(primitive._vertexArray)) {
@@ -1753,7 +1763,8 @@ GaussianSplatPrimitive.buildGSplatDrawCommand = function (
         },
       ],
     });
-  } else {
+  } else if (!primitive._gpuSorter) {
+    // A material-only rebuild must preserve the latest GPU-sorted order.
     primitive._vertexArray
       .getAttribute(0)
       .vertexBuffer.copyFromArrayView(primitive._indexes);
@@ -2278,6 +2289,25 @@ GaussianSplatPrimitive.prototype.update = function (frameState) {
     if (!defined(this._sorterPromise)) {
       if (!shouldStartSteadySort(this, frameState)) {
         return;
+      }
+      // Only operate on committed snapshots. The worker still prepares and
+      // validates new generations before any textures or buffers are swapped.
+      const context = frameState.context;
+      if (context.gpuSplatSort && context._encoder && this._vertexArray) {
+        const target = this._vertexArray
+          .getAttribute(0)
+          .vertexBuffer._getBuffer();
+        if (target.usage & GPUBufferUsage.STORAGE) {
+          this._gpuSorter ??= new GaussianDepthSort(
+            context,
+            this._positions,
+            this._numSplats,
+            target,
+          );
+          this._gpuSorter.sort(context, scratchMatrix4A);
+          markSteadySortStart(this, frameState);
+          return;
+        }
       }
       const requestId = ++this._sortRequestId;
       const dataGeneration = this._splatDataGeneration;

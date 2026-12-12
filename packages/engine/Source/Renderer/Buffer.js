@@ -62,7 +62,10 @@ class Buffer {
   }
 
   static createVertexBuffer(options) {
-    return new Buffer(options, GPUBufferUsage.VERTEX);
+    return new Buffer(
+      options,
+      GPUBufferUsage.VERTEX | (options.storage ? GPUBufferUsage.STORAGE : 0),
+    );
   }
 
   static createIndexBuffer(options) {

@@ -37,6 +37,7 @@ const Flags = {
  * @property {number} [count]
  * @property {number} [offset]
  * @property {number} [instanceCount]
+ * @property {GPUBuffer} [indirectBuffer] Non-indexed draw arguments at byte zero, owned by the primitive.
  * @property {ShaderProgram} [shaderProgram]
  * @property {object} [uniformMap]
  * @property {RenderState} [renderState]
@@ -84,6 +85,7 @@ class DrawCommand {
     this._offset = options.offset ?? 0;
     /** @private */
     this._instanceCount = options.instanceCount ?? 0;
+    this._indirectBuffer = options.indirectBuffer;
     /** @private */
     this._shaderProgram = options.shaderProgram;
     /** @private */
@@ -295,6 +297,17 @@ class DrawCommand {
   set offset(value) {
     if (this._offset !== value) {
       this._offset = value;
+      this.dirty = true;
+    }
+  }
+
+  get indirectBuffer() {
+    return this._indirectBuffer;
+  }
+
+  set indirectBuffer(value) {
+    if (value !== this._indirectBuffer) {
+      this._indirectBuffer = value;
       this.dirty = true;
     }
   }
@@ -638,6 +651,7 @@ class DrawCommand {
     result._count = command._count;
     result._offset = command._offset;
     result._instanceCount = command._instanceCount;
+    result._indirectBuffer = command._indirectBuffer;
     result._shaderProgram = command._shaderProgram;
     result._uniformMap = command._uniformMap;
     result._renderState = command._renderState;

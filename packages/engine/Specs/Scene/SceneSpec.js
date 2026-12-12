@@ -685,6 +685,8 @@ describe(
       const isolated = await createWebGPUScene();
       try {
         const listener = jasmine.createSpy("render error");
+        const loss = jasmine.createSpy("device loss");
+        scene.deviceLost.addEventListener(loss);
         const sharedListener = jasmine.createSpy("shared render error");
         const isolatedListener = jasmine.createSpy("isolated render error");
         scene.renderError.addEventListener(listener);
@@ -702,6 +704,7 @@ describe(
         });
         expect(listener).toHaveBeenCalledOnceWith(scene, error);
         expect(sharedListener).toHaveBeenCalledOnceWith(shared, error);
+        expect(loss).toHaveBeenCalledOnceWith(await device.lost);
         expect(isolatedListener).not.toHaveBeenCalled();
       } finally {
         shared.destroyForSpecs();

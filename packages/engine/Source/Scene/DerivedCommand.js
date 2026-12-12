@@ -77,7 +77,7 @@ function getPickRenderState(scene, renderState) {
 DerivedCommand.createPickDerivedCommand = function (
   scene,
   command,
-  _context,
+  context,
   result = {},
 ) {
   const program = command.shaderProgram.getPickProgram();
@@ -87,6 +87,19 @@ DerivedCommand.createPickDerivedCommand = function (
   const pick = DrawCommand.shallowClone(command, result.pickCommand);
   pick.shaderProgram = program;
   pick.renderState = getPickRenderState(scene, command.renderState);
+  // Point and billboard programs use fixed bindings and native topologies.
+  // Material and model programs may still need draw-time texture variants.
+  if (
+    program.precompilePick &&
+    (result.warmProgram !== program ||
+      result.warmLayout !== pick.vertexArray.layouts ||
+      result.warmState !== pick.renderState)
+  ) {
+    context.precompilePickPipeline(pick);
+    result.warmProgram = program;
+    result.warmLayout = pick.vertexArray.layouts;
+    result.warmState = pick.renderState;
+  }
   result.pickCommand = pick;
   return result;
 };

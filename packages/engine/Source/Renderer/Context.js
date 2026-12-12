@@ -187,6 +187,14 @@ function stencilFace(compare, operations) {
   };
 }
 
+// PickFramebuffer uses one unblended RGBA attachment and a depth-stencil
+// buffer. No canvas acquisition or temporary attachments are needed to warm it.
+const pickTarget = {
+  colors: [{ format: "rgba8unorm" }],
+  depth: { format: "depth24plus-stencil8" },
+  sampleCount: 1,
+};
+
 function pipelineState(command, state, passState, frame, expansion) {
   const topology = expansion?.topology ?? topologies[command.primitiveType];
   if (topology === undefined) {
@@ -388,6 +396,8 @@ function frameForFramebuffer(framebuffer, device) {
  * Options for creating a WebGPU rendering context.
  * @typedef {object} ContextOptions
  *
+ * @property {boolean} [gpuSparseUpdates=false] Use compute scatter for large sparse vertex updates.
+ * @property {boolean} [gpuSplatSort=false] Use the experimental GPU sorter for eligible Gaussian splats.
  * @property {GPUDevice} [device] An initialized device supplied by the application.
  * @property {GPURequestAdapterOptions} [adapterOptions] Adapter selection options used when requesting a device.
  * @property {GPUDeviceDescriptor} [deviceDescriptor] Required limits and features for a new device.
@@ -513,6 +523,8 @@ class Context {
     this.id = createGuid();
     this.canvas = canvas;
     this.device = options.device;
+    this.gpuSparseUpdates = options.gpuSparseUpdates ?? false;
+    this.gpuSplatSort = options.gpuSplatSort ?? false;
     this._deviceState = getDeviceState(this.device);
     if (this.deviceLostInfo !== undefined) {
       throw new RuntimeError(
@@ -1293,6 +1305,22 @@ class Context {
     }
   }
 
+  precompilePickPipeline(command) {
+    const program = command.shaderProgram;
+    if (
+      this.device.createRenderPipelineAsync === undefined ||
+      this.deviceLostInfo !== undefined
+    ) {
+      return;
+    }
+    return this._pipelineCache.getPipeline(
+      program,
+      () => pipelineState(command, command.renderState, undefined, pickTarget),
+      undefined,
+      true,
+    );
+  }
+
   draw(command, passState) {
     //>>includeStart('debug', pragmas.debug);
     if (command?.shaderProgram === undefined) {
@@ -1303,7 +1331,21 @@ class Context {
         "Draw offsets and instance counts must be nonnegative.",
       );
     }
-    if (command.vertexArray === undefined && command.count === undefined) {
+    if (
+      command.indirectBuffer !== undefined &&
+      (command.vertexArray?.indexBuffer !== undefined ||
+        command.primitiveType === PrimitiveType.TRIANGLE_FAN ||
+        command.primitiveType === PrimitiveType.LINE_LOOP)
+    ) {
+      throw new DeveloperError(
+        "Indirect draws require non-indexed native primitives.",
+      );
+    }
+    if (
+      command.vertexArray === undefined &&
+      command.count === undefined &&
+      command.indirectBuffer === undefined
+    ) {
       throw new DeveloperError(
         "A draw command requires vertices or an explicit count.",
       );
@@ -1535,6 +1577,8 @@ class Context {
         instances,
         expansion === undefined ? command.offset : 0,
       );
+    } else if (command.indirectBuffer !== undefined) {
+      pass.drawIndirect(command.indirectBuffer, 0);
     } else {
       const count = command.count ?? vertexArray?.numberOfVertices;
       if (count === undefined) {

@@ -6,6 +6,7 @@ class PipelineCache {
   constructor(device) {
     this._device = device;
     this._programs = new WeakMap();
+    this._pending = new WeakMap();
     this._sharedStages = new WeakMap();
     this._vertexLayouts = new WeakMap();
     this._vertexLayoutKeys = new Map();
@@ -54,7 +55,34 @@ class PipelineCache {
     return pipelines;
   }
 
-  getPipeline(program, createState, key) {
+  // Precaching must never delay a draw. If the draw wins the race, keep its
+  // pipeline (and any bind groups made from its auto layout) as the canonical one.
+  _precompile(pipelines, key, descriptor) {
+    let pending = this._pending.get(pipelines);
+    if (!pending) {
+      pending = new Map();
+      this._pending.set(pipelines, pending);
+    }
+    let promise = pending.get(key);
+    if (promise === undefined) {
+      promise = this._device
+        .createRenderPipelineAsync(descriptor)
+        .then((pipeline) => {
+          if (!pipelines.has(key)) {
+            pipelines.set(key, pipeline);
+          }
+          return pipelines.get(key);
+        })
+        // Compilation is speculative. The normal draw reports validation
+        // errors if this descriptor is actually used.
+        .catch(() => undefined)
+        .finally(() => pending.delete(key));
+      pending.set(key, promise);
+    }
+    return promise;
+  }
+
+  getPipeline(program, createState, key, precompile = false) {
     let pipelines = this._programs.get(program);
     if (pipelines === undefined) {
       pipelines = this._getPipelines(program);
@@ -72,7 +100,7 @@ class PipelineCache {
     const descriptorKey = JSON.stringify(state);
     let pipeline = pipelines.get(descriptorKey);
     if (pipeline === undefined) {
-      pipeline = this._device.createRenderPipeline({
+      const descriptor = {
         layout: program.layout,
         vertex: {
           module: program.vertexModule,
@@ -90,7 +118,11 @@ class PipelineCache {
         primitive: state.primitive,
         depthStencil: state.depthStencil,
         multisample: { count: state.sampleCount, mask: state.sampleMask },
-      });
+      };
+      if (precompile) {
+        return this._precompile(pipelines, descriptorKey, descriptor);
+      }
+      pipeline = this._device.createRenderPipeline(descriptor);
       pipelines.set(descriptorKey, pipeline);
     }
     if (key !== undefined) {

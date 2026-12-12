@@ -51,6 +51,7 @@ class ShaderProgram {
     this.getBindGroups = getBindGroups;
     this.getAdditionalBindGroups = options.getAdditionalBindGroups;
     this.prepareBindings = options.prepareBindings;
+    this.precompilePick = options.precompilePick ?? false;
     if (
       getBindGroups === undefined &&
       (textureBindings !== undefined || uniformBinding !== undefined)

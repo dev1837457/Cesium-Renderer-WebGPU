@@ -287,6 +287,80 @@ describe(
       }
     });
 
+    it("avoids padding small edits but batches a long run of sparse changes", function () {
+      const vaf = new VertexArrayFacade(
+        context,
+        [{ componentsPerAttribute: 1 }],
+        16000,
+      );
+      try {
+        const write = vaf.writers[0];
+        write(0, 1);
+        vaf.commit();
+        const buffer = vaf.va[0].va.getAttribute(0).vertexBuffer;
+        const upload = spyOn(buffer, "copyFromArrayView").and.callThrough();
+        for (const i of [0, 100]) {
+          write(i, 2);
+          vaf.subCommit(i, 1);
+        }
+        vaf.endSubCommits();
+        expect(upload.calls.allArgs().map(([a]) => a.byteLength)).toEqual([
+          4, 4,
+        ]);
+        upload.calls.reset();
+        for (let i = 0; i < 100; i++) {
+          write(i * 100, 3);
+          vaf.subCommit(i * 100, 1);
+        }
+        vaf.endSubCommits();
+        expect(upload).toHaveBeenCalledTimes(1);
+      } finally {
+        vaf.destroy();
+      }
+    });
+
+    it("scatters sparse overlapping edits and reuses scratch storage", async function () {
+      const vaf = new VertexArrayFacade(
+        context,
+        [{ componentsPerAttribute: 2 }],
+        32768,
+        false,
+        true,
+      );
+      const previous = context.gpuSparseUpdates;
+      context.gpuSparseUpdates = true;
+      try {
+        const write = vaf.writers[0];
+        write(10, 9, 8);
+        vaf.commit();
+        const buffer = vaf.va[0].va.getAttribute(0).vertexBuffer;
+        const upload = spyOn(buffer, "copyFromArrayView").and.callThrough();
+        for (let frame = 0; frame < 2; ++frame) {
+          for (let i = 511; i >= 0; --i) {
+            write(i * 64, i + frame, -i);
+            vaf.subCommit(i * 64, 2);
+            vaf.subCommit(i * 64 + 1, 1);
+          }
+          vaf.endSubCommits();
+          const values = new Float32Array(65536);
+          await buffer.getBufferData(values);
+          expect(Array.from(values.slice(20, 22))).toEqual([9, 8]);
+          for (let i = 0; i < 512; ++i) {
+            expect(values[i * 128]).toEqual(i + frame);
+            expect(values[i * 128 + 1]).toEqual(-i);
+          }
+        }
+        expect(upload).not.toHaveBeenCalled();
+        write(10, 3, 4);
+        vaf.subCommit(10, 1);
+        vaf.endSubCommits();
+        expect(upload).toHaveBeenCalledTimes(1);
+      } finally {
+        context.gpuSparseUpdates = previous;
+        vaf.destroy();
+      }
+    });
+
     it("aligns byte attributes and preserves the prefix when resizing without a write", async function () {
       const vaf = new VertexArrayFacade(
         context,

@@ -18,6 +18,7 @@ import weightedTranslucency from "../Shaders/WebGPU/WeightedTranslucency.js";
 import shaderMath from "../Shaders/WebGPU/ShaderMath.js";
 import InstanceBufferUsage from "./InstanceBufferUsage.js";
 import DrawCommand from "../Renderer/DrawCommand.js";
+import PointVisibility from "../Renderer/PointVisibility.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
 import ShaderProgram from "../Renderer/ShaderProgram.js";
@@ -74,6 +75,7 @@ const attributeLocations = {
  * @param {object} [options] Object with the following properties:
  * @param {Matrix4} [options.modelMatrix=Matrix4.IDENTITY] The 4x4 transformation matrix that transforms each point from model to world coordinates.
  * @param {boolean} [options.debugShowBoundingVolume=false] For debugging only. Determines if this primitive's commands' bounding spheres are shown.
+ * @param {boolean} [options.gpuCulling=false] Experimentally compact large opaque 3D point streams on the GPU. Other configurations use direct rendering.
  * @param {BlendOption} [options.blendOption=BlendOption.OPAQUE_AND_TRANSLUCENT] The point blending option. The default
  * is used for rendering both opaque and translucent points. However, if either all of the points are completely opaque or all are completely translucent,
  * setting the technique to BlendOption.OPAQUE or BlendOption.TRANSLUCENT can improve performance by up to 2x.
@@ -105,6 +107,15 @@ const attributeLocations = {
 function PointPrimitiveCollection(options) {
   options = options ?? Frozen.EMPTY_OBJECT;
 
+  /**
+   * Compact eligible opaque point streams with compute passes before rendering.
+   * Keep disabled unless profiling shows a benefit on the target device.
+   * @type {boolean}
+   * @default false
+   */
+  this.gpuCulling = options.gpuCulling ?? false;
+  this._lastGpuCulling = this.gpuCulling;
+  this._visibility = undefined;
   this._sp = undefined;
   this._spTranslucent = undefined;
   this._rsOpaque = undefined;
@@ -472,11 +483,12 @@ ${weightedTranslucency}`;
     oitFragmentEntryPoint:
       fragmentShaderEntryPoint === "translucent" ? "oitTranslucent" : "oit",
     bindingKey: "pointPrimitiveCollection",
+    precompilePick: true,
     getBindGroups: createPointBindings,
   });
 }
 
-function createVAF(context, numberOfPointPrimitives, buffersUsage) {
+function createVAF(context, numberOfPointPrimitives, buffersUsage, gpuCulling) {
   return new VertexArrayFacade(
     context,
     [
@@ -526,6 +538,7 @@ function createVAF(context, numberOfPointPrimitives, buffersUsage) {
     ],
     numberOfPointPrimitives,
     true,
+    gpuCulling,
   );
 }
 
@@ -870,7 +883,9 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
 
   const properties = this._propertiesChanged;
 
-  const createVertexArray = this._createVertexArray;
+  const createVertexArray =
+    this._createVertexArray || this._lastGpuCulling !== this.gpuCulling;
+  this._lastGpuCulling = this.gpuCulling;
 
   let vafWriters;
   const context = frameState.context;
@@ -890,6 +905,10 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
 
     properties.fill(0);
 
+    if (this._visibility) {
+      context.destroyAfterFrame(this._visibility);
+      this._visibility = undefined;
+    }
     this._vaf = this._vaf && this._vaf.destroy();
     // Full rewrites let the collection drop features that no point uses.
     this._hasDistanceOptions = false;
@@ -900,6 +919,7 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
         context,
         pointPrimitivesLength,
         this._bufferUsage.usage,
+        this.gpuCulling,
       );
       vafWriters = this._vaf.writers;
 
@@ -1087,6 +1107,30 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
     va = this._vaf.va;
     vaLength = va.length;
 
+    const input = va[0].va;
+    const compact =
+      this.gpuCulling &&
+      opaque &&
+      !hasDistanceOptions &&
+      frameState.mode === SceneMode.SCENE3D &&
+      Matrix4.equals(modelMatrix, Matrix4.IDENTITY) &&
+      !frameState.useWebVR &&
+      vaLength === 1 &&
+      PointVisibility.supports(input, pointPrimitivesLength, context);
+    if (this._visibility && (!compact || this._visibility.input !== input)) {
+      context.destroyAfterFrame(this._visibility);
+      this._visibility = undefined;
+    }
+    const visibility =
+      compact && pass.render && !picking && context._encoder
+        ? (this._visibility ??= new PointVisibility(
+            context,
+            input,
+            pointPrimitivesLength,
+          ))
+        : undefined;
+    visibility?.update(frameState);
+
     const totalLength = opaqueAndTranslucent ? vaLength * 2 : vaLength;
     colorList.length = totalLength;
     for (j = 0; j < totalLength; ++j) {
@@ -1108,7 +1152,8 @@ PointPrimitiveCollection.prototype.update = function (frameState) {
       command.boundingVolume = boundingVolume;
       command.modelMatrix = modelMatrix;
       command.shaderProgram = opaqueCommand ? this._sp : this._spTranslucent;
-      command.vertexArray = va[index].va;
+      command.vertexArray = visibility?.output ?? va[index].va;
+      command.indirectBuffer = visibility?.indirectBuffer;
       command.renderState = opaqueCommand
         ? this._rsOpaque
         : this._rsTranslucent;
@@ -1151,6 +1196,7 @@ PointPrimitiveCollection.prototype.isDestroyed = function () {
  * @see PointPrimitiveCollection#isDestroyed
  */
 PointPrimitiveCollection.prototype.destroy = function () {
+  this._visibility?.destroy();
   this._sp = this._sp && this._sp.destroy();
   this._spTranslucent = this._spTranslucent && this._spTranslucent.destroy();
   this._spPick = this._spPick && this._spPick.destroy();
