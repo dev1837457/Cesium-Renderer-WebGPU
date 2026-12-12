@@ -3,7 +3,7 @@ import { test, expect } from "./test.js";
 test("Shows cartographic position on mouse over", async ({ cesiumPage }) => {
   await cesiumPage.goto();
 
-  await cesiumPage.page.evaluate(async () => {
+  const viewer = await cesiumPage.page.evaluateHandle(async () => {
     const viewer = await Cesium.Viewer.create("cesiumContainer", {
       selectionIndicator: false,
       infoBox: false,
@@ -46,15 +46,21 @@ test("Shows cartographic position on mouse over", async ({ cesiumPage }) => {
         entity.label.show = false;
       }
     }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
+    return viewer;
   });
 
-  await cesiumPage.page.clock.runFor(1000);
-  await cesiumPage.page.waitForLoadState("networkidle");
+  await cesiumPage.waitForGlobe(viewer);
 
   const { width, height } = cesiumPage.page.viewportSize();
   await cesiumPage.page.mouse.move(width / 2, height / 2);
 
   await cesiumPage.page.clock.runFor(1000);
 
+  const label = await viewer.evaluate((viewer) => {
+    const label = viewer.entities.values[0].label;
+    const time = viewer.clock.currentTime;
+    return label.show.getValue(time) && label.text.getValue(time);
+  });
+  expect(label).toMatch(/^Lon:\s*-?\d+\.\d{2}°\nLat:\s*-?\d+\.\d{2}°$/);
   await expect(cesiumPage.page).toHaveScreenshot();
 });

@@ -3,10 +3,10 @@ import { test, expect } from "./test.js";
 test("Viewer renders", async ({ cesiumPage }) => {
   await cesiumPage.goto();
 
-  await cesiumPage.page.evaluate(async () => {
-    await Cesium.Viewer.create("cesiumContainer");
-  });
+  const viewer = await cesiumPage.page.evaluateHandle(() =>
+    Cesium.Viewer.create("cesiumContainer"),
+  );
 
-  await cesiumPage.page.waitForLoadState("networkidle");
+  await cesiumPage.waitForGlobe(viewer);
   await expect(cesiumPage.page).toHaveScreenshot();
 });
