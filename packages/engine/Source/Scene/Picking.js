@@ -283,6 +283,7 @@ function computePickingDrawingBufferRectangle(
  * @param {object} [options] Object with the following properties:
  * @param {PickFramebuffer|SnapFramebuffer} [options.framebuffer] The framebuffer to render into. Defaults to the view's pick framebuffer.
  * @param {boolean} [options.snap=false] If <code>true</code>, mark the pass as a snapping pass (sets <code>frameState.passes.snap</code>).
+ * @param {boolean} [options.fullView=false] Render IDs with the displayed view's full frustum.
  * @param {boolean} [options.idOnly=false] Resolve only object IDs and preserve the displayed frame's pick depth.
  *
  * @private
@@ -309,29 +310,32 @@ export function pickBegin(
   let passState = defaultView.passState;
   passState.viewport = BoundingRectangle.clone(viewport, passState.viewport);
 
-  const drawingBufferPosition = SceneTransforms.transformWindowToDrawingBuffer(
-    scene,
-    windowPosition,
-    scratchPosition,
-  );
-  computePickingDrawingBufferRectangle(
-    context.drawingBufferHeight,
-    drawingBufferPosition,
-    width,
-    height,
-    drawingBufferRectangle,
-  );
-
   scene.jobScheduler.disableThisFrame();
-
   scene.updateFrameState();
-  frameState.cullingVolume = getPickCullingVolume(
-    scene,
-    drawingBufferPosition,
-    drawingBufferRectangle.width,
-    drawingBufferRectangle.height,
-    viewport,
-  );
+  if (options?.fullView) {
+    BoundingRectangle.clone(viewport, drawingBufferRectangle);
+  } else {
+    const drawingBufferPosition =
+      SceneTransforms.transformWindowToDrawingBuffer(
+        scene,
+        windowPosition,
+        scratchPosition,
+      );
+    computePickingDrawingBufferRectangle(
+      context.drawingBufferHeight,
+      drawingBufferPosition,
+      width,
+      height,
+      drawingBufferRectangle,
+    );
+    frameState.cullingVolume = getPickCullingVolume(
+      scene,
+      drawingBufferPosition,
+      drawingBufferRectangle.width,
+      drawingBufferRectangle.height,
+      viewport,
+    );
+  }
   frameState.invertClassification = false;
   frameState.passes.pick = true;
   frameState.passes.pickIdOnly = options?.idOnly ?? false;
@@ -353,6 +357,7 @@ export function pickBegin(
 }
 
 const objectPickOptions = { idOnly: true };
+const captureOptions = { idOnly: true, fullView: true };
 
 /**
  * Renders object identifiers and reads them asynchronously.
@@ -378,6 +383,26 @@ Picking.prototype.pickAsync = async function (
   Check.defined("windowPosition", windowPosition);
   //>>includeEnd('debug');
 
+  return renderObjectIds(
+    this,
+    scene,
+    windowPosition,
+    width,
+    height,
+    limit,
+    false,
+  );
+};
+
+async function renderObjectIds(
+  picking,
+  scene,
+  windowPosition,
+  width,
+  height,
+  limit,
+  capture,
+) {
   const { context, defaultView } = scene;
   const { pickFramebuffer } = defaultView;
   const drawingBufferRectangle = scratchRectangle;
@@ -386,7 +411,7 @@ Picking.prototype.pickAsync = async function (
   try {
     // The ID pass has its own culling volume. Keep the displayed depth paired
     // with the frustum ranges that were used to render it.
-    defaultView.frustumCommandsList = this._objectPickFrustums;
+    defaultView.frustumCommandsList = picking._objectPickFrustums;
     try {
       pickBegin(
         scene,
@@ -394,17 +419,20 @@ Picking.prototype.pickAsync = async function (
         drawingBufferRectangle,
         width,
         height,
-        objectPickOptions,
+        capture ? captureOptions : objectPickOptions,
       );
     } finally {
       defaultView.frustumCommandsList = renderedFrustums;
-      for (const frustum of this._objectPickFrustums) {
+      for (const frustum of picking._objectPickFrustums) {
         for (const commands of frustum.commands) {
           commands.length = 0;
         }
       }
     }
     encoder = context._encoder;
+    if (capture) {
+      return await pickFramebuffer.capture();
+    }
     return await pickFramebuffer.endAsync(drawingBufferRectangle, limit);
   } catch (error) {
     // A readback failure after submission must leave any newer frame intact.
@@ -413,6 +441,58 @@ Picking.prototype.pickAsync = async function (
     }
     throw error;
   }
+}
+
+Picking.prototype.capturePickIds = async function (scene) {
+  const { context, camera, canvas, frameState } = scene;
+  const { drawingBufferWidth: width, drawingBufferHeight: height } = context;
+  const { clientWidth, clientHeight } = canvas;
+  const { frameNumber } = frameState;
+  const view = Matrix4.clone(camera.viewMatrix);
+  const projection = Matrix4.clone(camera.frustum.projectionMatrix);
+  const requestNumber = scene._renderRequestNumber;
+  const read = await renderObjectIds(
+    this,
+    scene,
+    undefined,
+    width,
+    height,
+    1,
+    true,
+  );
+  const current = () =>
+    !scene.isDestroyed() &&
+    scene._renderRequestNumber === requestNumber &&
+    frameState.frameNumber === frameNumber &&
+    scene.camera === camera &&
+    canvas.clientWidth === clientWidth &&
+    canvas.clientHeight === clientHeight &&
+    context.drawingBufferWidth === width &&
+    context.drawingBufferHeight === height &&
+    Matrix4.equals(camera.viewMatrix, view) &&
+    Matrix4.equals(camera.frustum.projectionMatrix, projection);
+  return {
+    isCurrent: current,
+    pick(windowPosition, w, h) {
+      if (!current()) {
+        return undefined;
+      }
+      const position = SceneTransforms.transformWindowToDrawingBuffer(
+        scene,
+        windowPosition,
+        scratchPosition,
+      );
+      return read(
+        computePickingDrawingBufferRectangle(
+          height,
+          position,
+          w,
+          h,
+          scratchRectangle,
+        ),
+      );
+    },
+  };
 };
 
 /**

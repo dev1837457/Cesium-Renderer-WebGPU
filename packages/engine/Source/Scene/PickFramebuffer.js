@@ -32,6 +32,8 @@ function pickObjectsFromPixels(
   centerX,
   centerY,
   limit,
+  stride = width,
+  offset = 0,
 ) {
   const radius = Math.max(
     centerX,
@@ -52,7 +54,7 @@ function pickObjectsFromPixels(
     const column = centerX + x;
     const row = centerY - y;
     if (column >= 0 && column < width && row >= 0 && row < height) {
-      const index = 4 * (row * width + column);
+      const index = 4 * (offset + row * stride + column);
       const pickColor = Color.bytesToRgba(
         pixels[index],
         pixels[index + 1],
@@ -107,18 +109,7 @@ PickFramebuffer.prototype.begin = function (
   return this._passState;
 };
 
-/**
- * Reads the pick framebuffer asynchronously and returns objects nearest its center.
- *
- * @param {BoundingRectangle} screenSpaceRectangle
- * @param {number} [limit=1] Maximum number of objects to return.
- * @returns {Promise<object[]>} Picked objects.
- */
-PickFramebuffer.prototype.endAsync = async function (
-  screenSpaceRectangle,
-  limit = 1,
-) {
-  const framebuffer = this._framebuffer;
+function clipRectangle(screenSpaceRectangle, framebuffer) {
   const x = Math.max(0, screenSpaceRectangle.x);
   const y = Math.max(0, screenSpaceRectangle.y);
   const width =
@@ -131,15 +122,41 @@ PickFramebuffer.prototype.endAsync = async function (
       framebuffer.height,
       screenSpaceRectangle.y + screenSpaceRectangle.height,
     ) - y;
+  const centerX =
+    screenSpaceRectangle.x + Math.floor((screenSpaceRectangle.width - 1) / 2);
+  const centerY =
+    screenSpaceRectangle.y + Math.floor((screenSpaceRectangle.height - 1) / 2);
+  return {
+    x,
+    y,
+    width,
+    height,
+    centerX: Math.min(width - 1, Math.max(0, centerX - x)),
+    centerY: Math.min(height - 1, Math.max(0, centerY - y)),
+  };
+}
+
+/**
+ * Reads the pick framebuffer asynchronously and returns objects nearest its center.
+ *
+ * @param {BoundingRectangle} screenSpaceRectangle
+ * @param {number} [limit=1] Maximum number of objects to return.
+ * @returns {Promise<object[]>} Picked objects.
+ */
+PickFramebuffer.prototype.endAsync = async function (
+  screenSpaceRectangle,
+  limit = 1,
+) {
+  const framebuffer = this._framebuffer;
+  const { x, y, width, height, centerX, centerY } = clipRectangle(
+    screenSpaceRectangle,
+    framebuffer,
+  );
   const context = this._context;
   if (width <= 0 || height <= 0) {
     context.endFrame();
     return [];
   }
-  const centerX =
-    screenSpaceRectangle.x + Math.floor((screenSpaceRectangle.width - 1) / 2);
-  const centerY =
-    screenSpaceRectangle.y + Math.floor((screenSpaceRectangle.height - 1) / 2);
   const pixels = await context.readPixels({
     x,
     y,
@@ -153,10 +170,46 @@ PickFramebuffer.prototype.endAsync = async function (
     pixels,
     width,
     height,
-    Math.min(width - 1, Math.max(0, centerX - x)),
-    Math.min(height - 1, Math.max(0, centerY - y)),
+    centerX,
+    centerY,
     limit,
   );
+};
+
+/**
+ * Read a full ID pass once. Resolve subrectangles directly in the bottom-up
+ * buffer using the same clipped, center-out search as an individual pick.
+ * @private
+ */
+PickFramebuffer.prototype.capture = async function () {
+  const context = this._context;
+  const framebuffer = this._framebuffer;
+  const { width, height } = framebuffer;
+  const pixels = await context.readPixels({
+    x: 0,
+    y: 0,
+    width,
+    height,
+    framebuffer,
+    timeoutMs: this._readbackTimeoutMs,
+  });
+  return function (rect) {
+    const r = clipRectangle(rect, framebuffer);
+    if (r.width <= 0 || r.height <= 0) {
+      return undefined;
+    }
+    return pickObjectsFromPixels(
+      context,
+      pixels,
+      r.width,
+      r.height,
+      r.centerX,
+      r.centerY,
+      1,
+      width,
+      r.y * width + r.x,
+    )[0];
+  };
 };
 
 /**

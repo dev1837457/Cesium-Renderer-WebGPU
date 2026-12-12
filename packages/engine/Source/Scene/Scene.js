@@ -688,6 +688,7 @@ function Scene(options) {
    * @default false
    */
   this.requestRenderMode = options.requestRenderMode ?? false;
+  this._renderRequestNumber = 0;
   this._renderRequested = true;
 
   /**
@@ -5043,6 +5044,7 @@ Scene.prototype.forceRender = function (time) {
  * @see Scene#requestRenderMode
  */
 Scene.prototype.requestRender = function () {
+  ++this._renderRequestNumber;
   this._renderRequested = true;
 };
 
@@ -5147,6 +5149,21 @@ Scene.prototype.pickAsync = async function (windowPosition, width, height) {
   );
   return result[0];
 };
+/**
+ * Captures the topmost object IDs for repeated picks on a stationary scene.
+ * The result exposes synchronous <code>pick(position, width, height)</code>
+ * and <code>isCurrent()</code>. It expires at the next render request, frame,
+ * camera change or canvas resize. Request a render when changing primitives.
+ * Discard the result when idle. It retains four bytes per drawing-buffer pixel.
+ * For a single pick or a moving scene use {@link Scene#pickAsync}.
+ *
+ * @returns {Promise<object>} A single frame's ID lookup. Stale lookups return undefined.
+ * @experimental This WebGPU extension may change in a future release.
+ */
+Scene.prototype.capturePickIds = function () {
+  return this._picking.capturePickIds(this);
+};
+
 /**
  * Returns a {@link VoxelCell} for the voxel sample rendered at a particular window coordinate,
  * or <code>undefined</code> if no voxel is rendered at that position.

@@ -197,6 +197,31 @@ describe(
           expect(await scene.pick(position, 3, 3)).toBeUndefined();
         });
 
+        it("reuses the clipped ID search only for the captured view", async function () {
+          camera.setView({
+            destination: Rectangle.fromDegrees(-10, -10, 10, 10),
+          });
+          const rectangle = createRectangle(0, pickSearchRectangle);
+          scene.renderForSpecs();
+          const read = spyOn(scene.context, "readPixels").and.callThrough();
+          const snapshot = await scene.capturePickIds();
+          const position = new Cartesian2(7, 7);
+          expect(snapshot.isCurrent()).toBeTrue();
+          expect(snapshot.pick(position, 5, 5)?.primitive).toBe(rectangle);
+          expect(snapshot.pick(position, 3, 3)).toBeUndefined();
+          expect(snapshot.pick(Cartesian2.ZERO, 15, 15)?.primitive).toBe(
+            rectangle,
+          );
+          expect(snapshot.pick(new Cartesian2(-10, -10))).toBeUndefined();
+          expect(read.calls.count()).toBe(1);
+          camera.moveRight(10);
+          expect(snapshot.isCurrent()).toBeFalse();
+          expect(snapshot.pick(position, 5, 5)).toBeUndefined();
+          const moved = await scene.capturePickIds();
+          scene.requestRender();
+          expect(moved.isCurrent()).toBeFalse();
+        });
+
         it("does not pick primitives when show is false", async function () {
           const rectangle = createLargeRectangle(0.0);
           rectangle.show = false;
