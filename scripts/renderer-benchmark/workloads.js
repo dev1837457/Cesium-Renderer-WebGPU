@@ -128,6 +128,7 @@ function traceTileStreaming(scene, tilesets) {
   observe(scene.context, "draw", "drawEncoding");
   observe(device, "createShaderModule", "shaderModule");
   observe(device, "createRenderPipeline", "pipeline");
+  observe(device, "createRenderPipelineAsync", "pipelineAsync");
   observe(device, "createBindGroup", "bindGroup");
   observe(device?.queue, "writeBuffer", "bufferUpload");
   observe(device?.queue, "writeTexture", "textureUpload");
@@ -362,6 +363,9 @@ function multilevelVoxels(
 
 // Leave the rotating set of workloads stable for historical comparisons.
 export const optionalWorkloads = [
+  "single-tile-orientation",
+  "rotating-splats",
+  "culled-points",
   "alternating-points",
   "shuffled-points",
   "changing-polylines",
@@ -371,6 +375,19 @@ export const optionalWorkloads = [
 ];
 
 export const workloads = {
+  "culled-points"(C, scene, options) {
+    cameraOverGlobe(C, scene);
+    const points = scene.primitives.add(
+      new C.PointPrimitiveCollection({
+        blendOption: C.BlendOption.OPAQUE,
+        gpuCulling: options?.gpuCulling,
+      }),
+    );
+    for (let i = 0; i < 65536; i++) {
+      points.add({ position: gridPosition(C, i, 256, 0.1), pixelSize: 3 });
+    }
+    return {};
+  },
   "moving-points"(C, scene) {
     return points(C, scene, 320, 32, C.BlendOption.OPAQUE);
   },
@@ -481,6 +498,22 @@ export const workloads = {
   "globe-imagery"(C, scene) {
     return addGlobe(C, scene);
   },
+  async "single-tile-orientation"(C, scene) {
+    const globe = new C.Globe(C.Ellipsoid.WGS84);
+    globe.showGroundAtmosphere = false;
+    scene.globe = globe;
+    // An asymmetric decoded bitmap reveals a double Y flip that symmetric
+    // canvas grids and solid-color terrain tiles cannot detect.
+    const provider = await C.SingleTileImageryProvider.fromUrl(
+      `${data}/Images/BlueOverRed.png`,
+      {
+        rectangle: C.Rectangle.fromDegrees(-1, -1, 1, 1),
+      },
+    );
+    globe.imageryLayers.addImageryProvider(provider);
+    cameraOverGlobe(C, scene);
+    return { ready: () => globe.tilesLoaded, move: noUpdate };
+  },
   "terrain-imagery"(C, scene) {
     const result = addGlobe(C, scene, 3);
     scene.terrainProvider = new C.CustomHeightmapTerrainProvider({
@@ -573,7 +606,7 @@ export const workloads = {
       }),
     };
   },
-  async "streaming-tiles"(C, scene, profile) {
+  async "streaming-tiles"(C, scene, { profile } = {}) {
     const paths = [
       "Batched/BatchedTextured",
       "Instanced/InstancedTextured",
@@ -694,6 +727,14 @@ export const workloads = {
   },
   "point-cloud"(C, scene) {
     return tiles(C, scene, "PointCloud/PointCloudDraco", false);
+  },
+  async "rotating-splats"(C, scene) {
+    const fixture = await tiles(C, scene, "GaussianSplats/sh_unit_cube", false);
+    // The usual 0.001 rad camera jitter is below the steady sort threshold.
+    // Swing by more than half a degree without drifting away from the model.
+    fixture.move = (frame) =>
+      scene.camera.lookRight(frame % 2 === 0 ? 0.016 : -0.016);
+    return fixture;
   },
   "gaussian-splats"(C, scene) {
     return tiles(C, scene, "GaussianSplats/sh_unit_cube", false);

@@ -134,6 +134,9 @@ export async function run({
   height,
   profile,
   fixedCamera,
+  gpuCulling,
+  gpuSparseUpdates,
+  gpuSplatSort,
 }) {
   const C = window.Cesium;
   const webgpu = typeof C.Scene.create === "function";
@@ -150,6 +153,8 @@ export async function run({
     msaaSamples: 1,
     contextOptions: webgpu
       ? {
+          gpuSparseUpdates,
+          gpuSplatSort,
           deviceDescriptor: {
             requiredFeatures: useTimestamps ? ["timestamp-query"] : [],
           },
@@ -173,7 +178,7 @@ export async function run({
   const startDate = C.JulianDate.fromIso8601("2026-06-01T12:00:00Z");
   const date = new C.JulianDate();
   const benchmarkStart = performance.now();
-  const fixture = await workloads[workload](C, scene, profile);
+  const fixture = await workloads[workload](C, scene, { profile, gpuCulling });
   const setupMs = performance.now() - benchmarkStart;
   let frame = 0;
 
@@ -346,6 +351,7 @@ export async function run({
         [device, "createTexture"],
         [device, "createBindGroup"],
         [device, "createRenderPipeline"],
+        [device, "createRenderPipelineAsync"],
         [device.queue, "writeBuffer"],
         [device.queue, "writeTexture"],
         [device.queue, "submit"],
@@ -365,7 +371,13 @@ export async function run({
   const passEncoder = globalThis.GPURenderPassEncoder?.prototype;
   if (webgpu && passEncoder !== undefined) {
     methods.push([globalThis.GPUCommandEncoder.prototype, "beginRenderPass"]);
+    methods.push([globalThis.GPUCommandEncoder.prototype, "beginComputePass"]);
+    methods.push([
+      globalThis.GPUComputePassEncoder.prototype,
+      "dispatchWorkgroups",
+    ]);
     for (const name of [
+      "drawIndirect",
       "setVertexBuffer",
       "setScissorRect",
       "setBlendConstant",
@@ -377,6 +389,24 @@ export async function run({
     render(true);
     await finish();
   });
+  // Splat sorting is throttled. One frame of counters may miss every sort.
+  // Collect several frames separately without perturbing the timing samples.
+  let computeActivity;
+  if (webgpu && workload === "rotating-splats") {
+    const frames = 12;
+    const calls = await countCalls(methods, async () => {
+      for (let i = 0; i < frames; i++) {
+        await nextFrame();
+        render(true);
+      }
+      await finish();
+    });
+    computeActivity = {
+      frames,
+      passes: calls.beginComputePass,
+      dispatches: calls.dispatchWorkgroups,
+    };
+  }
   let interactionApiCalls;
   if (fixture.interaction) {
     await nextFrame();
@@ -436,6 +466,7 @@ export async function run({
     interactionPhasesMs: objectPicks?.phases,
     depthInteractionMs: summarize(depthInteractionMs),
     apiCalls,
+    computeActivity,
     interactionApiCalls,
   };
 }

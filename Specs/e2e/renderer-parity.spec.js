@@ -36,6 +36,7 @@ for (const workload of [
   "instanced-tiles",
   "point-cloud",
   "terrain-imagery",
+  "single-tile-orientation",
   "globe-2d",
   "globe-2d-wrapped",
   "shadowed-tiles",

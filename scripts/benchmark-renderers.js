@@ -32,6 +32,9 @@ const options = {
   rawTimings: process.env.BENCH_RAW_TIMINGS === "1",
   width: envInteger("BENCH_WIDTH", 960, 1),
   height: envInteger("BENCH_HEIGHT", 540, 1),
+  gpuCulling: process.env.BENCH_GPU_CULLING === "1",
+  gpuSparseUpdates: process.env.BENCH_GPU_SPARSE === "1",
+  gpuSplatSort: process.env.BENCH_GPU_SPLATS === "1",
   fixedCamera: process.env.BENCH_FIXED_CAMERA === "1",
 };
 // Eight frames of 512 queries fit Dawn's 4096-query limit.

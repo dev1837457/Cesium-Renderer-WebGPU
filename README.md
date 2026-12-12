@@ -6,7 +6,7 @@ The port adds a WebGPU backend and WGSL shaders, with changes to the scene and a
 
 ## Build and run
 
-Use Node.js 22 or newer, npm, and a browser with WebGPU enabled. From the repository root:
+Use Node.js 22.17 or newer, npm 11.16 or newer, and a browser with WebGPU enabled. From the repository root:
 
 ```sh
 npm install
@@ -15,6 +15,55 @@ npm run start -- --no-embeddings
 ```
 
 Open http://localhost:8080/ and follow the Sandcastle link. WebGPU requires a secure context (localhost works). Some examples require a network connection or your own Cesium ion credentials. Use `npm run build-release` for the optimized build. The upstream `cesium` package on npm is not this port.
+
+### Try the renderer in an application
+
+Run `npm run check-webgpu-upstream` to compare this checkout's version with
+the latest stable CesiumJS GitHub tag. When updating the port, use the same
+upstream release for image comparisons and the application's WebGL fallback.
+
+Run `npm run pack-webgpu` to build a private, locally installable archive in
+`Build/WebGPU`. Its version includes the CesiumJS version and a digest of the
+bundled files. The archive includes WebGPU declarations for TypeScript 5.
+TypeScript 6 uses its DOM declarations. Install the resulting file with `npm install /path/to/file.tgz`.
+Copy the `Assets`, `ThirdParty`, `Widgets` and `Workers` directories from
+`node_modules/@dev1837457/cesium-renderer-webgpu/Build/Cesium` to a static
+directory served by the application. Keep the license and third-party notices.
+Load the matching Widgets CSS for the viewer.
+
+```js
+globalThis.CESIUM_BASE_URL = "/static/cesium-webgpu/";
+const Cesium = await import("@dev1837457/cesium-renderer-webgpu");
+const viewer = await Cesium.Viewer.create("cesiumContainer", {
+  baseLayer: false,
+  baseLayerPicker: false,
+});
+const picked = await viewer.scene.pick(new Cesium.Cartesian2(100, 100));
+```
+
+Create all scene objects from the selected module. If you ship an upstream
+WebGL fallback, choose the backend during startup and keep each build's
+assets separate. Check custom shaders and post-processing for WGSL support.
+GPU readbacks are asynchronous. Discard late pick results after a newer
+request or a viewer change. On device loss, rebuild the viewer with a fresh
+device and restore camera, clock, layers and selection from application state.
+The loss raises both `scene.deviceLost` and `scene.renderError`. Use a single
+recovery handler to avoid duplicate rebuilds.
+
+### Experimental compute paths
+
+All three options default to false. Measure on the target device before enabling
+them. Lower upload volume can come with higher GPU frame times.
+
+- `contextOptions.gpuSparseUpdates` enables a compute scatter for large,
+  sparse vertex edits. Small or dense changes still use direct writes.
+- `new Cesium.PointPrimitiveCollection({ gpuCulling: true, blendOption:
+  Cesium.BlendOption.OPAQUE })` allows ordered GPU compaction and indirect
+  drawing for at least 1,024 points in a single supported 3D stream. Distance
+  options, nonidentity transforms and incompatible layouts use direct draws.
+- `contextOptions.gpuSplatSort` allows GPU depth sorting of committed Gaussian
+  splat snapshots up to 1,048,576 splats within device limits. Initial snapshots
+  and unsupported inputs still use the worker.
 
 ### Compare renderer performance
 
@@ -83,11 +132,33 @@ Build both checkouts with `npm run build-release` for this comparison. Check
 unchanged bytes to reduce queue calls. The byte counter covers queue writes
 and excludes buffers mapped at creation.
 
+For regression checks, capture stdout from a two-checkout benchmark into a
+UTF-8 JSONL file. Use at least three paired rounds with identical settings.
+
+```sh
+BENCH_BUILD=release BENCH_ROUNDS=3 node scripts/benchmark-renderers.js /path/to/previous . > results.jsonl
+node scripts/compare-webgpu.js results.jsonl /path/to/previous .
+node --test scripts/compare-webgpu.test.js
+```
+
+The comparator checks CPU and GPU timings, picks, uploads, resource creation
+and retained heap where measured. It exits unsuccessfully on incomplete pairs,
+mismatched environments or regressions beyond the tolerances in the script.
+Compare matching hardware and browser versions separately on each platform.
+Keep native GPU results separate from software-rendered tests.
+
+To explore the compute paths, use `BENCH_WORKLOADS=shuffled-points,culled-points,rotating-splats`
+and repeat with `BENCH_GPU_SPARSE=1`, `BENCH_GPU_CULLING=1` or
+`BENCH_GPU_SPLATS=1`. These change the options recorded in the results,
+so inspect the distributions directly when toggling features. For splats,
+check `computeActivity` over twelve frames and compare GPU p95. The usual
+`gaussian-splats` camera jitter stays below the steady sort threshold.
+
 ### Verify rendering outcomes
 
 Build the port and matching upstream CesiumJS checkout with `npm run build-release`.
 Set `CESIUM_WEBGL_BUILD` to the upstream `Build/Cesium` directory to compare
-terrain, imagery, shadowed 3D Tiles, and both voxel camera projections. The
+terrain, single-tile orientation, imagery, shadowed 3D Tiles, and both voxel camera projections. The
 multilevel voxel check also compares child-cell metadata and checks that
 picking the background misses. The comparison records both screenshots.
 The Sandcastle smoke tests use local assets.
