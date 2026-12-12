@@ -45,6 +45,7 @@ import ContextLimits from "../Renderer/ContextLimits.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
 import Atmosphere from "./Atmosphere.js";
+import BillboardCollection from "./BillboardCollection.js";
 import BrdfLutGenerator from "./BrdfLutGenerator.js";
 import Camera from "./Camera.js";
 import Cesium3DTilePass from "./Cesium3DTilePass.js";
@@ -65,9 +66,12 @@ import MapMode2D from "./MapMode2D.js";
 import PerformanceDisplay from "./PerformanceDisplay.js";
 import PerInstanceColorAppearance from "./PerInstanceColorAppearance.js";
 import Picking from "./Picking.js";
+import PointPrimitiveCollection from "./PointPrimitiveCollection.js";
+import PolylineCollection from "./PolylineCollection.js";
 import PostProcessStageCollection from "./PostProcessStageCollection.js";
 import Primitive from "./Primitive.js";
 import PrimitiveCollection from "./PrimitiveCollection.js";
+import QuadtreeTile from "./QuadtreeTile.js";
 import SceneMode from "./SceneMode.js";
 import SceneTransforms from "./SceneTransforms.js";
 import SceneTransitioner from "./SceneTransitioner.js";
@@ -2922,6 +2926,22 @@ function executeCommands(scene, passState) {
       clearFrustum.execute(context, passState);
     }
 
+    // In an ID-only pass these ordinary overlays use the depth attachment
+    // directly. Packing terrain into a second texture would force a render
+    // pass break and a depth-to-color draw for every pick frustum.
+    const directOverlayPick =
+      passes.pickIdOnly &&
+      !globeTranslucencyState.translucent &&
+      !useInvertClassification &&
+      !defined(scene.debugCommandFilter) &&
+      !frameState.pickingMetadata &&
+      isOverlayPick(frustumCommands);
+    // In a single frustum without terrain depth testing, a plain surface
+    // has no ID and its depth would be cleared before the overlay draw.
+    // Keep the depth plane for far-side occlusion in 3D.
+    const skipSurface =
+      directOverlayPick && clearGlobeDepth && numFrustums === 1;
+
     if (globeTranslucencyState.translucent) {
       uniformState.updatePass(Pass.GLOBE);
       globeTranslucencyState.executeGlobeCommands(
@@ -2931,7 +2951,7 @@ function executeCommands(scene, passState) {
         scene,
         passState,
       );
-    } else {
+    } else if (!skipSurface) {
       performPass(frustumCommands, Pass.GLOBE);
     }
 
@@ -2956,6 +2976,7 @@ function executeCommands(scene, passState) {
 
     if (useGlobeDepthFramebuffer) {
       if (
+        directOverlayPick ||
         canUseTileDepthDirectly ||
         (!defined(scene.globe) &&
           !useInvertClassification &&
@@ -2963,7 +2984,7 @@ function executeCommands(scene, passState) {
           indices[Pass.TERRAIN_CLASSIFICATION] === 0 &&
           indices[Pass.CESIUM_3D_TILE] === 0)
       ) {
-        // The depth attachment only contains the clear value, which packs to zero.
+        // Nothing in this frustum will sample packed globe depth.
         uniformState.globeDepthTexture = context.emptyGlobeDepthTexture;
       } else {
         // Translucent tile classification can also read the single-sample
@@ -2992,7 +3013,9 @@ function executeCommands(scene, passState) {
     }
 
     if (clearGlobeDepth) {
-      clearDepth.execute(context, passState);
+      if (!skipSurface) {
+        clearDepth.execute(context, passState);
+      }
       if (useDepthPlane) {
         depthPlane.execute(context, passState);
       }
@@ -3304,6 +3327,38 @@ function updateDepthPassPlan(scene, passState, picking, numFrustums) {
     context.stencilBuffer &&
     scene.useDepthPicking;
   return plan;
+}
+
+// Be conservative about commands outside the built-in overlay collections.
+// Draped vectors supply their own pick colors, and ground, tile and voxel
+// commands can read the packed depth texture, even when terrain is cleared.
+function isOverlayPick(frustum) {
+  const { commands, indices } = frustum;
+  for (let pass = Pass.GLOBE; pass < Pass.NUMBER_OF_PASSES; pass++) {
+    const count = indices[pass];
+    if (!count) {
+      continue;
+    }
+    if (pass !== Pass.GLOBE && pass !== Pass.OPAQUE && pass !== Pass.TRANSLUCENT) {
+      return false;
+    }
+    for (let j = 0; j < count; j++) {
+      const command = commands[pass][j];
+      const owner = command.owner;
+      if (pass === Pass.GLOBE) {
+        if (!(owner instanceof QuadtreeTile) || defined(command.pickId)) {
+          return false;
+        }
+      } else if (
+        !(owner instanceof PointPrimitiveCollection) &&
+        !(owner instanceof BillboardCollection) &&
+        !(owner instanceof PolylineCollection)
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 function canKeepTileAttachment(scene, frustumCommands, canDeferPickDepth) {
@@ -5154,14 +5209,20 @@ Scene.prototype.pickAsync = async function (windowPosition, width, height) {
  * The result exposes synchronous <code>pick(position, width, height)</code>
  * and <code>isCurrent()</code>. It expires at the next render request, frame,
  * camera change or canvas resize. Request a render when changing primitives.
- * Discard the result when idle. It retains four bytes per drawing-buffer pixel.
+ * Omit the position to capture the whole view. A bounded capture uses the
+ * same culling and 4 bytes per covered pixel as a single object pick. Queries
+ * whose clipped rectangles extend outside the capture return undefined.
  * For a single pick or a moving scene use {@link Scene#pickAsync}.
+ *
+ * @param {Cartesian2} [windowPosition] Window coordinates of the capture center.
+ * @param {number} [width=3] Width of the bounded capture in drawing-buffer pixels.
+ * @param {number} [height=width] Height of the bounded capture.
  *
  * @returns {Promise<object>} A single frame's ID lookup. Stale lookups return undefined.
  * @experimental This WebGPU extension may change in a future release.
  */
-Scene.prototype.capturePickIds = function () {
-  return this._picking.capturePickIds(this);
+Scene.prototype.capturePickIds = function (windowPosition, width, height) {
+  return this._picking.capturePickIds(this, windowPosition, width, height);
 };
 
 /**

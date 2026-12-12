@@ -419,7 +419,7 @@ async function renderObjectIds(
         drawingBufferRectangle,
         width,
         height,
-        capture ? captureOptions : objectPickOptions,
+        capture && !defined(windowPosition) ? captureOptions : objectPickOptions,
       );
     } finally {
       defaultView.frustumCommandsList = renderedFrustums;
@@ -431,7 +431,7 @@ async function renderObjectIds(
     }
     encoder = context._encoder;
     if (capture) {
-      return await pickFramebuffer.capture();
+      return await pickFramebuffer.capture(drawingBufferRectangle);
     }
     return await pickFramebuffer.endAsync(drawingBufferRectangle, limit);
   } catch (error) {
@@ -443,7 +443,7 @@ async function renderObjectIds(
   }
 }
 
-Picking.prototype.capturePickIds = async function (scene) {
+Picking.prototype.capturePickIds = async function (scene, position, w, h) {
   const { context, camera, canvas, frameState } = scene;
   const { drawingBufferWidth: width, drawingBufferHeight: height } = context;
   const { clientWidth, clientHeight } = canvas;
@@ -454,9 +454,9 @@ Picking.prototype.capturePickIds = async function (scene) {
   const read = await renderObjectIds(
     this,
     scene,
-    undefined,
-    width,
-    height,
+    position,
+    defined(position) ? w : width,
+    defined(position) ? h : height,
     1,
     true,
   );

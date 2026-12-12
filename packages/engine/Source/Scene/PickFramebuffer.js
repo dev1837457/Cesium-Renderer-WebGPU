@@ -177,17 +177,22 @@ PickFramebuffer.prototype.endAsync = async function (
 };
 
 /**
- * Read a full ID pass once. Resolve subrectangles directly in the bottom-up
+ * Read one ID pass. Resolve contained rectangles directly in the bottom-up
  * buffer using the same clipped, center-out search as an individual pick.
  * @private
  */
-PickFramebuffer.prototype.capture = async function () {
+PickFramebuffer.prototype.capture = async function (rectangle) {
   const context = this._context;
   const framebuffer = this._framebuffer;
-  const { width, height } = framebuffer;
+  // Snapshot before the await. Picking shares scratch rectangles across calls.
+  const { x, y, width, height } = clipRectangle(rectangle, framebuffer);
+  if (width <= 0 || height <= 0) {
+    context.endFrame();
+    return () => undefined;
+  }
   const pixels = await context.readPixels({
-    x: 0,
-    y: 0,
+    x,
+    y,
     width,
     height,
     framebuffer,
@@ -195,7 +200,10 @@ PickFramebuffer.prototype.capture = async function () {
   });
   return function (rect) {
     const r = clipRectangle(rect, framebuffer);
-    if (r.width <= 0 || r.height <= 0) {
+    if (
+      r.width <= 0 || r.height <= 0 || r.x < x || r.y < y ||
+      r.x + r.width > x + width || r.y + r.height > y + height
+    ) {
       return undefined;
     }
     return pickObjectsFromPixels(
@@ -207,7 +215,7 @@ PickFramebuffer.prototype.capture = async function () {
       r.centerY,
       1,
       width,
-      r.y * width + r.x,
+      (r.y - y) * width + r.x - x,
     )[0];
   };
 };

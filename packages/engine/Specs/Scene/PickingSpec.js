@@ -180,6 +180,52 @@ describe(
           ).toBeRejectedWithDeveloperError();
         });
 
+        it("reads bounded ID regions once and rejects incomplete and stale queries", async function () {
+          const rectangle = createLargeRectangle(0);
+          scene.renderForSpecs();
+          const read = spyOn(scene.context, "readPixels").and.callThrough();
+          const p = new Cartesian2(5, 5);
+          const ids = await scene.capturePickIds(p, 5, 5);
+          expect(read.calls.mostRecent().args[0].width).toBe(5);
+          expect(ids.pick(p, 5, 5)?.primitive).toBe(rectangle);
+          expect(ids.pick(p, 1, 1)?.primitive).toBe(rectangle);
+          expect(ids.pick(p, 7, 7)).toBeUndefined();
+          expect(read.calls.count()).toBe(1);
+          const clipped = await scene.capturePickIds(Cartesian2.ZERO, 5, 5);
+          expect(read.calls.mostRecent().args[0].width).toBe(3);
+          expect(clipped.pick(Cartesian2.ZERO, 5, 5)).toEqual(await scene.pick(Cartesian2.ZERO, 5, 5));
+          const outside = await scene.capturePickIds(new Cartesian2(-99, -99), 3, 3);
+          expect(outside.pick(p)).toBeUndefined();
+          scene.requestRender();
+          expect(ids.isCurrent()).toBeFalse();
+          expect(await scene.pick(p)).toBeDefined();
+        });
+
+        it("picks unclassified overlays without packing terrain depth", async function () {
+          await createGlobe();
+          scene.globe.depthTestAgainstTerrain = false;
+          const points = primitives.add(new PointPrimitiveCollection());
+          const point = points.add({
+            position: Cartesian3.fromDegrees(0, 0, 100),
+            pixelSize: 6,
+          });
+          scene.renderForSpecs();
+          const pack = spyOn(scene.defaultView.globeDepth, "executeCopyDepth").and.callThrough();
+          const pixel = new Cartesian2(5, 5);
+          const hit = await scene.pick(pixel);
+          expect(hit?.primitive).toBe(point);
+          expect(pack).not.toHaveBeenCalled();
+          point.position = Cartesian3.fromDegrees(180, 0, 100);
+          scene.renderForSpecs();
+          expect(await scene.pick(pixel)).toBeUndefined();
+          scene.globe.depthTestAgainstTerrain = true;
+          // The ten-pixel globe uses a coarse ellipsoid mesh. Put the
+          // point well behind its facets, including at the search edges.
+          point.position = Cartesian3.fromDegrees(0, 0, -100000);
+          scene.renderForSpecs();
+          expect(await scene.pick(pixel)).toBeUndefined();
+        });
+
         it("picks a primitive", async function () {
           const rectangle = createLargeRectangle(0.0);
           expect((await scene.pickForSpecs())?.primitive).toBe(rectangle);
