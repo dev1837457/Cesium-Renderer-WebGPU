@@ -531,6 +531,7 @@ class VertexArray {
             context,
             typedArray,
             usage: bufferUsage,
+            storage: descriptor.index !== undefined && descriptor.index === options.storageAttribute,
           });
           ownedBuffers.push(vertexBuffer);
           attributes.push({ ...descriptor, vertexBuffer });

@@ -201,6 +201,33 @@ describe(
           expect(await scene.pick(p)).toBeDefined();
         });
 
+        it("skips ID lookups for cleared pixels in direct and captured picks", async function () {
+          scene.renderForSpecs();
+          const lookup = spyOn(
+            scene.context,
+            "getObjectByPickColor",
+          ).and.callThrough();
+          const p = new Cartesian2(5, 5);
+          expect(await scene.pick(p, 7, 7)).toBeUndefined();
+          const ids = await scene.capturePickIds();
+          expect(ids.pick(p, 7, 7)).toBeUndefined();
+          expect(lookup).not.toHaveBeenCalled();
+        });
+
+        it("reuses the staging buffer for interactive pick regions", async function () {
+          const rectangle = createLargeRectangle(0);
+          scene.renderForSpecs();
+          const map = spyOn(GPUBuffer.prototype, "mapAsync").and.callThrough();
+          const p = new Cartesian2(5, 5);
+          expect((await scene.pick(p, 7, 7))?.primitive).toBe(rectangle);
+          const staging = map.calls.mostRecent().object;
+          const ids = await scene.capturePickIds(p, 7, 7);
+          expect(ids.pick(p, 7, 7)?.primitive).toBe(rectangle);
+          expect(map.calls.mostRecent().object).toBe(staging);
+          expect((await scene.pick(p, 3, 3))?.primitive).toBe(rectangle);
+          expect(map.calls.mostRecent().object).toBe(staging);
+        });
+
         it("picks unclassified overlays without packing terrain depth", async function () {
           await createGlobe();
           scene.globe.depthTestAgainstTerrain = false;

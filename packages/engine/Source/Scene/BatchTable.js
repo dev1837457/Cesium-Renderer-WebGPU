@@ -126,6 +126,9 @@ function BatchTable(context, attributes, numberOfInstances) {
       ? new Float32Array(batchLength)
       : new Uint8Array(batchLength);
   this._batchValuesDirty = false;
+  // Multiple passes can consume the same attributes independently of the
+  // texture's upload state.
+  this._revision = 0;
   this._firstDirtyInstance = 0;
   this._lastDirtyInstance = 0;
 }
@@ -390,6 +393,7 @@ BatchTable.prototype.setBatchedAttribute = function (
     this._firstDirtyInstance = this._lastDirtyInstance = instanceIndex;
   }
   this._batchValuesDirty = true;
+  ++this._revision;
 };
 
 function createTexture(batchTable, context) {

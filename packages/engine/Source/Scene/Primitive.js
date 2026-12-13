@@ -32,6 +32,7 @@ import DrawCommand from "../Renderer/DrawCommand.js";
 import Pass from "../Renderer/Pass.js";
 import RenderState from "../Renderer/RenderState.js";
 import ShaderSource from "../Renderer/ShaderSource.js";
+import TemporalLineIndex from "../Renderer/TemporalLineIndex.js";
 import VertexArray from "../Renderer/VertexArray.js";
 import BatchTable from "./BatchTable.js";
 import CullFace from "./CullFace.js";
@@ -75,6 +76,7 @@ import ShadowMode from "./ShadowMode.js";
  * @param {Matrix4} [options.modelMatrix=Matrix4.IDENTITY] The 4x4 transformation matrix that transforms the primitive (all geometry instances) from model to world coordinates.
  * @param {boolean} [options.vertexCacheOptimize=false] When <code>true</code>, geometry vertices are optimized for the pre and post-vertex-shader caches.
  * @param {number} [options.pointSize] Draw non-indexed POINTS as instanced sprites of this diameter in CSS pixels. The WGSL fragment callback receives pointCoord in the unit square.
+ * @param {Cartesian4} [options.timeWindow] Opt into GPU filtering of non-indexed LINES with split high/low times in uncompressed st. Set x/y to the start and z/w to the end. The fragment shader must still clip boundary segments and handle unsupported layouts.
  * @param {boolean} [options.interleave=false] When <code>true</code>, geometry vertex attributes are interleaved, which can slightly improve rendering performance but increases load time.
  * @param {boolean} [options.compressVertices=true] When <code>true</code>, the geometry vertices are compressed, which will save memory.
  * @param {boolean} [options.releaseGeometryInstances=true] When <code>true</code>, the primitive does not keep a reference to the input <code>geometryInstances</code> to save memory.
@@ -245,6 +247,8 @@ function Primitive(options) {
   this._vertexCacheOptimize = options.vertexCacheOptimize ?? false;
   this._interleave = options.interleave ?? false;
   this._pointSize = options.pointSize;
+  this._timeWindow = options.timeWindow;
+  this._temporalIndices = undefined;
   if (
     this._pointSize !== undefined &&
     (!Number.isFinite(this._pointSize) || this._pointSize <= 0)
@@ -1522,6 +1526,10 @@ function createVertexArray(primitive, frameState) {
   }
   for (let i = 0; i < length; ++i) {
     const geometry = geometries[i];
+    const temporal =
+      defined(primitive._timeWindow) &&
+      !primitive._interleave &&
+      TemporalLineIndex.supports(geometry);
 
     va.push(
       VertexArray.fromGeometry({
@@ -1531,9 +1539,16 @@ function createVertexArray(primitive, frameState) {
         bufferUsage: BufferUsage.STATIC_DRAW,
         interleave: primitive._interleave,
         instanceDivisor: sprites ? 1 : undefined,
+        storageAttribute: temporal ? attributeLocations.st : undefined,
       }),
     );
 
+    if (temporal) {
+      const page = TemporalLineIndex.create(context, va[i], attributeLocations.st, primitive._timeWindow);
+      if (defined(page)) {
+        (primitive._temporalIndices ??= [])[i] = page;
+      }
+    }
     if (defined(primitive._createBoundingVolumeFunction)) {
       primitive._createBoundingVolumeFunction(frameState, geometry);
     } else {
@@ -1787,6 +1802,12 @@ function createCommands(
       colorCommand.pass = pass;
     }
 
+    const page = primitive._temporalIndices?.[vaIndex];
+    if (defined(page)) {
+      for (let j = i - multiplier + 1; j <= i; ++j) {
+        colorCommands[j].indirectBuffer = page.indirect;
+      }
+    }
     if (primitive._pointCounts !== undefined) {
       for (let j = i - multiplier + 1; j <= i; ++j) {
         colorCommands[j].count = 4;
@@ -1966,7 +1987,14 @@ Primitive.prototype.update = function (frameState) {
   if (!defined(this._batchTable)) {
     createBatchTable(this, context);
   }
-  if (this._batchTable.attributes.length > 0) {
+  // The built-in WGSL program reads packed instance data directly. Only
+  // custom command builders may still sample the batch table as a texture.
+  if (
+    this._batchTable.attributes.length > 0 &&
+    (defined(this._createShaderProgramFunction) ||
+      defined(this._createCommandsFunction) ||
+      defined(this._updateAndQueueCommandsFunction))
+  ) {
     if (ContextLimits.maximumVertexTextureImageUnits === 0) {
       throw new RuntimeError(
         "Vertex texture fetch support is required to render primitives with per-instance attributes. The maximum number of vertex texture image units must be greater than zero.",
@@ -2068,6 +2096,12 @@ Primitive.prototype.update = function (frameState) {
       this._pickCommands,
       frameState,
     );
+  }
+
+  if (defined(this._temporalIndices) && defined(context._encoder)) {
+    for (const page of this._temporalIndices) {
+      page?.update(context);
+    }
   }
 
   const updateAndQueueCommandsFunc =
@@ -2317,6 +2351,12 @@ Primitive.prototype.destroy = function () {
   this._sp = this._sp && this._sp.destroy();
   this._spDepthFail = this._spDepthFail && this._spDepthFail.destroy();
 
+  if (defined(this._temporalIndices)) {
+    for (const page of this._temporalIndices) {
+      page?.destroy();
+    }
+    this._temporalIndices = undefined;
+  }
   const va = this._va;
   length = va.length;
   for (i = 0; i < length; ++i) {

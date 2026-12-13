@@ -37,7 +37,7 @@ const Flags = {
  * @property {number} [count]
  * @property {number} [offset]
  * @property {number} [instanceCount]
- * @property {GPUBuffer} [indirectBuffer] Non-indexed draw arguments at byte zero, owned by the primitive.
+ * @property {GPUBuffer} [indirectBuffer] Draw arguments (indexed when the vertex array has an index buffer) at byte zero, owned by the primitive.
  * @property {ShaderProgram} [shaderProgram]
  * @property {object} [uniformMap]
  * @property {RenderState} [renderState]

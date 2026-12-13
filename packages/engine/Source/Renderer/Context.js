@@ -49,7 +49,9 @@ const optionalDeviceFeatures = [
   "float32-filterable",
 ];
 
-const smallReadbackBufferSize = 1024;
+// Texture copies use a 256-byte row pitch even for narrow pick regions.
+// Keep one reusable buffer large enough for a 7x7 pointer search.
+const smallReadbackBufferSize = 8 * 256;
 
 const readbackTypes = {
   rgba8unorm: Uint8Array,
@@ -564,6 +566,7 @@ class Context {
     );
     this.shaderCache = new ShaderCache(this);
     this._resourcesToDestroy = [];
+    this._abortedFrames = 0;
     this._encoder = undefined;
     this._pass = undefined;
     this._framebuffer = undefined;
@@ -870,6 +873,9 @@ class Context {
       this._storageBufferPool?.upload();
       this._vertexBufferPool?.upload();
       this.device.queue.submit([commands]);
+    } catch (error) {
+      ++this._abortedFrames;
+      throw error;
     } finally {
       this._resetFrame();
     }
@@ -894,6 +900,7 @@ class Context {
     if (this._encoder === undefined) {
       return;
     }
+    ++this._abortedFrames;
     this._pendingClear = undefined;
     this._endPass();
     this._resetFrame();
@@ -1572,11 +1579,15 @@ class Context {
         pass.setIndexBuffer(indexBuffer._getBuffer(), indexBuffer.indexFormat);
         this._passIndexBuffer = indexBuffer;
       }
-      pass.drawIndexed(
-        expansion?.indexCount ?? command.count ?? indexBuffer.numberOfIndices,
-        instances,
-        expansion === undefined ? command.offset : 0,
-      );
+      if (command.indirectBuffer !== undefined && expansion === undefined) {
+        pass.drawIndexedIndirect(command.indirectBuffer, 0);
+      } else {
+        pass.drawIndexed(
+          expansion?.indexCount ?? command.count ?? indexBuffer.numberOfIndices,
+          instances,
+          expansion === undefined ? command.offset : 0,
+        );
+      }
     } else if (command.indirectBuffer !== undefined) {
       pass.drawIndirect(command.indirectBuffer, 0);
     } else {

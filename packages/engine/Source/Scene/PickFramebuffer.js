@@ -1,4 +1,4 @@
-import { BoundingRectangle, Color, defined, destroyObject } from "@cesium/core";
+import { BoundingRectangle, defined, destroyObject } from "@cesium/core";
 import FramebufferManager from "../Renderer/FramebufferManager.js";
 import PassState from "../Renderer/PassState.js";
 
@@ -24,9 +24,15 @@ function PickFramebuffer(context) {
   this._framebuffer = undefined;
 }
 
+function pickColorView(bytes) {
+  // ID targets are RGBA8. Color.fromRgba encodes the unsigned key in native
+  // byte order, so one view decodes the entire region without a copy.
+  return new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
+}
+
 function pickObjectsFromPixels(
   context,
-  pixels,
+  colors,
   width,
   height,
   centerX,
@@ -49,21 +55,20 @@ function pickObjectsFromPixels(
 
   // Visit the available pixels outward from the cursor, including when
   // the readback rectangle is clipped to the edge of the framebuffer.
-  const objects = new Set();
+  let objects;
   for (let i = 0; i < length; ++i) {
     const column = centerX + x;
     const row = centerY - y;
     if (column >= 0 && column < width && row >= 0 && row < height) {
-      const index = 4 * (offset + row * stride + column);
-      const pickColor = Color.bytesToRgba(
-        pixels[index],
-        pixels[index + 1],
-        pixels[index + 2],
-        pixels[index + 3],
-      );
-
-      const object = context.getObjectByPickColor(pickColor);
+      // Context allocates IDs starting at one. A cleared pixel has no ID.
+      const color = colors[offset + row * stride + column];
+      const object =
+        color === 0 ? undefined : context.getObjectByPickColor(color);
       if (defined(object)) {
+        if (limit === 1) {
+          return [object];
+        }
+        objects ??= new Set();
         objects.add(object);
         if (objects.size >= limit) {
           break;
@@ -82,7 +87,7 @@ function pickObjectsFromPixels(
     x += dx;
     y += dy;
   }
-  return [...objects];
+  return defined(objects) ? [...objects] : [];
 }
 
 PickFramebuffer.prototype.begin = function (
@@ -167,7 +172,7 @@ PickFramebuffer.prototype.endAsync = async function (
   });
   return pickObjectsFromPixels(
     context,
-    pixels,
+    pickColorView(pixels),
     width,
     height,
     centerX,
@@ -198,6 +203,7 @@ PickFramebuffer.prototype.capture = async function (rectangle) {
     framebuffer,
     timeoutMs: this._readbackTimeoutMs,
   });
+  const colors = pickColorView(pixels);
   return function (rect) {
     const r = clipRectangle(rect, framebuffer);
     if (
@@ -208,7 +214,7 @@ PickFramebuffer.prototype.capture = async function (rectangle) {
     }
     return pickObjectsFromPixels(
       context,
-      pixels,
+      colors,
       r.width,
       r.height,
       r.centerX,

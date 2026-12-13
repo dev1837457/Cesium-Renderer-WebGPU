@@ -3,6 +3,7 @@ import {
   BoxGeometry,
   Cartesian2,
   Cartesian3,
+  Cartesian4,
   Color,
   ColorGeometryInstanceAttribute,
   ComponentDatatype,
@@ -143,6 +144,82 @@ describe(
     afterEach(function () {
       scene.primitives.removeAll();
       primitive = primitive && !primitive.isDestroyed() && primitive.destroy();
+    });
+
+    it("compacts timed lines in order across changing windows", async function () {
+      const n = 32766;
+      const positions = new Float64Array(n * 3);
+      const times = new Float32Array(n * 2);
+      times.fill(0);
+      for (let i = 0; i < n; ++i) {
+        positions.set([6378137, i, i], 3 * i);
+      }
+      // Crossing, reversed, equal time, endpoint touch and a disjoint pair.
+      times.set([0, 0, 1, 0, 0.9, 0, 0.1, 0, 0.3, 0, 0.3, 0,
+        0.5, 0, 0.8, 0, 0.8, 0, 0.9, 0]);
+      times.set([0.25, 0, 0.25, 0], times.length - 4);
+      const timeWindow = new Cartesian4(0.25, 0, 0.5, 0);
+      primitive = new Primitive({
+        geometryInstances: new GeometryInstance({
+          geometry: new Geometry({
+            attributes: {
+              position: new GeometryAttribute({
+                componentDatatype: ComponentDatatype.DOUBLE,
+                componentsPerAttribute: 3,
+                values: positions,
+              }),
+              st: new GeometryAttribute({
+                componentDatatype: ComponentDatatype.FLOAT,
+                componentsPerAttribute: 2,
+                values: times,
+              }),
+            },
+            boundingSphere: BoundingSphere.fromVertices(positions),
+            primitiveType: PrimitiveType.LINES,
+          }),
+          attributes: { color: new ColorGeometryInstanceAttribute(1, 0, 0, 1) },
+        }),
+        appearance: new PerInstanceColorAppearance({ flat: true, translucent: false }),
+        timeWindow,
+        asynchronous: false,
+        compressVertices: false,
+      });
+      scene.primitives.add(primitive);
+      const read = async () => {
+        scene.renderForSpecs();
+        const page = primitive._temporalIndices[0];
+        expect(primitive._colorCommands[0].indirectBuffer).toBe(page.indirect);
+        const staging = context.device.createBuffer({
+          size: 20 + n * 2,
+          usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+        });
+        try {
+          const encoder = context.device.createCommandEncoder();
+          encoder.copyBufferToBuffer(page.indirect, 0, staging, 0, 20);
+          encoder.copyBufferToBuffer(primitive._va[0].indexBuffer._getBuffer(), 0, staging, 20, n * 2);
+          context.device.queue.submit([encoder.finish()]);
+          await staging.mapAsync(GPUMapMode.READ);
+          const data = staging.getMappedRange();
+          const args = new Uint32Array(data, 0, 5);
+          expect(Array.from(args.subarray(1))).toEqual([1, 0, 0, 0]);
+          return Array.from(new Uint16Array(data, 20, args[0]));
+        } finally {
+          staging.destroy();
+        }
+      };
+      expect(await read()).toEqual([0,1,2,3,4,5,6,7,n-2,n-1]);
+      timeWindow.x = 2;
+      timeWindow.z = 3;
+      context.beginFrame();
+      primitive._temporalIndices[0].update(context);
+      context.abortFrame();
+      expect(await read()).toEqual([]);
+      timeWindow.x = 0;
+      expect(await read()).toEqual(Array.from({length: n}, (_, i) => i));
+      const group = primitive._temporalIndices[0].group;
+      scene.primitives.remove(primitive);
+      primitive.destroy();
+      expect(group.pages.size).toBe(0);
     });
 
     it("default constructs", function () {
@@ -295,6 +372,105 @@ describe(
 
       primitive.update(frameState);
       expect(frameState.commandList.length).toEqual(0);
+    });
+
+    it("shares WGSL stages while keeping each primitive's color and pick ID", async function () {
+      function addPage(instance) {
+        return scene.primitives.add(
+          new Primitive({
+            geometryInstances: instance,
+            appearance: new PerInstanceColorAppearance({
+              flat: true,
+              translucent: false,
+            }),
+            asynchronous: false,
+          }),
+        );
+      }
+      primitive = addPage(rectangleInstance1);
+      const other = addPage(rectangleInstance2);
+      try {
+        scene.camera.setView({ destination: rectangle2 });
+        expectWebGPUPixels(await readWebGPUScenePixels(scene), [
+          0, 255, 255, 255,
+        ]);
+        expect((await scene.pickAsync(Cartesian2.ZERO))?.id).toBe("rectangle2");
+        expect(primitive._sp.vertexModule).toBe(other._sp.vertexModule);
+        expect(primitive._sp.getPickProgram().vertexModule).toBe(
+          other._sp.vertexModule,
+        );
+        expect(primitive._sp.getBindGroups).not.toBe(other._sp.getBindGroups);
+        expect(primitive._batchTable._texture).toBeUndefined();
+      } finally {
+        scene.primitives.remove(other);
+        other.destroy();
+      }
+
+      scene.camera.setView({ destination: rectangle1 });
+      expectWebGPUPixels(await readWebGPUScenePixels(scene), [255, 255, 0, 255]);
+      expect((await scene.pickAsync(Cartesian2.ZERO))?.id).toBe("rectangle1");
+    });
+
+    it("reuses packed instance values until an attribute changes", function () {
+      const bindings = {
+        uniformState: frameStateContext.uniformState,
+        allocateUniformBuffer: (values) => values,
+        allocateStorageBuffer: (values) => values,
+        getBindGroup: (pipeline, command, entries) => entries,
+      };
+      for (const instances of [
+        [rectangleInstance1],
+        [rectangleInstance1, rectangleInstance2],
+      ]) {
+        primitive = new Primitive({
+          geometryInstances: instances,
+          appearance: new PerInstanceColorAppearance(),
+          asynchronous: false,
+        });
+        primitive.update(frameState);
+        const command = primitive._colorCommands[0];
+        function pack() {
+          const [entries] = command.shaderProgram.getBindGroups(
+            {},
+            command,
+            bindings,
+          );
+          // Only batches need a separate instance storage binding.
+          expect(entries.length).toBe(instances.length === 1 ? 1 : 2);
+          return entries.at(-1).resource.slice(-12 * instances.length);
+        }
+        const read = spyOn(
+          primitive._batchTable,
+          "getBatchedAttribute",
+        ).and.callThrough();
+        const packed = pack();
+        expect(Array.from(packed.slice(0, 4))).toEqual([1, 1, 0, 1]);
+        if (instances.length === 2) {
+          expect(Array.from(packed.slice(12, 16))).toEqual([0, 1, 1, 1]);
+        }
+        read.calls.reset();
+        expect(pack()).toEqual(packed);
+        expect(read).not.toHaveBeenCalled();
+        primitive.getGeometryInstanceAttributes("rectangle1").color = [
+          255, 0, 0, 255,
+        ];
+        expect(Array.from(pack().slice(0, 4))).toEqual([1, 0, 0, 1]);
+        primitive = primitive.destroy();
+      }
+    });
+
+    it("keeps the batch texture available for custom command builders", function () {
+      let texture;
+      primitive = new Primitive({
+        geometryInstances: rectangleInstance1,
+        appearance: new PerInstanceColorAppearance(),
+        asynchronous: false,
+        _updateAndQueueCommandsFunction: (owner, frame, commands) => {
+          texture = commands[0].uniformMap.batchTexture();
+        },
+      });
+      primitive.update(frameState);
+      expect(texture).toBeDefined();
     });
 
     it("renders a geometry offset stored as an unsigned vertex attribute", async function () {

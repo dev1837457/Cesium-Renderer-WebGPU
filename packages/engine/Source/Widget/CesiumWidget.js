@@ -51,6 +51,27 @@ function trackDataSourceClock(clock, dataSource) {
 function startRenderLoop(widget) {
   widget._renderLoopRunning = true;
 
+  // An uncapped animation loop can otherwise submit hundreds of stale
+  // views before a pick or a pause reaches the GPU. Check completion in
+  // batches. Explicit render calls, including exports, always run.
+  let submitted = 0;
+  let completed = 0;
+  const batch = 3;
+  function draw() {
+    const scene = widget._scene;
+    const previous = scene.frameState.frameNumber;
+    widget.resize();
+    widget.render();
+    if (scene.frameState.frameNumber === previous || ++submitted % batch !== 0) {
+      return;
+    }
+    const through = submitted;
+    function release() {
+      completed = Math.max(completed, through);
+    }
+    scene.context.device.queue.onSubmittedWorkDone().then(release, release);
+  }
+
   let lastFrameTime = 0;
   function render(frameTime) {
     if (widget.isDestroyed()) {
@@ -59,18 +80,20 @@ function startRenderLoop(widget) {
 
     if (widget._useDefaultRenderLoop) {
       try {
+        if (submitted - completed >= batch * 3) {
+          requestAnimationFrame(render);
+          return;
+        }
         const targetFrameRate = widget._targetFrameRate;
         if (!defined(targetFrameRate)) {
-          widget.resize();
-          widget.render();
+          draw();
           requestAnimationFrame(render);
         } else {
           const interval = 1000.0 / targetFrameRate;
           const delta = frameTime - lastFrameTime;
 
           if (delta > interval) {
-            widget.resize();
-            widget.render();
+            draw();
             lastFrameTime = frameTime - (delta % interval);
           }
           requestAnimationFrame(render);

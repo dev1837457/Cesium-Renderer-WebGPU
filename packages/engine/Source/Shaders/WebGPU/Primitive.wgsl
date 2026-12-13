@@ -1,3 +1,9 @@
+struct Instance {
+  color: vec4f,
+  pickColor: vec4f,
+  offsetAndShow: vec4f,
+}
+
 struct Uniforms {
   viewProjection: mat4x4f,
   cameraHigh: vec4f,
@@ -12,12 +18,7 @@ struct Uniforms {
   lineOptions: vec4f,
   lineColor: vec4f,
   lineSecondaryColor: vec4f,
-}
-
-struct Instance {
-  color: vec4f,
-  pickColor: vec4f,
-  offsetAndShow: vec4f,
+  INSTANCE_UNIFORM
 }
 
 struct GeometryVertex {
@@ -43,7 +44,7 @@ struct FragmentOutput {
 }
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
-@group(0) @binding(1) var<storage, read> instances: array<Instance>;
+INSTANCE_STORAGE
 
 fn relativeToEye(high: vec3f, low: vec3f) -> vec3f {
   return translateRelativeToEye(high, low, uniforms.cameraHigh.xyz, uniforms.cameraLow.xyz);
@@ -51,7 +52,7 @@ fn relativeToEye(high: vec3f, low: vec3f) -> vec3f {
 
 @vertex fn vertex(input: GeometryVertex) -> VertexOutput {
   let instanceIndex = INSTANCE_INDEX;
-  let instance = instances[instanceIndex];
+  let instance = INSTANCE_VALUE;
   let position3D = WORLD_POSITION;
   var position = mix(PLANAR_POSITION, position3D, uniforms.scene.x) + instance.offsetAndShow.xyz * OFFSET_MASK;
   APPEARANCE_POSITION

@@ -23,6 +23,7 @@ import packPolylineMaterial, {
 } from "./PolylineMaterial.js";
 import SceneMode from "./SceneMode.js";
 
+const uniformFloats = 88;
 const instanceFloats = 12;
 const colorScratch = new Cartesian4();
 const offsetScratch = new Cartesian3();
@@ -171,6 +172,7 @@ function createSource(
   debugAppearance,
 ) {
   const locations = primitive._attributeLocations;
+  const singleInstance = primitive._pickIds.length === 1;
   const attributes = [];
   const useRTC = primitive.rtcCenter !== undefined;
   if (useRTC) {
@@ -187,7 +189,7 @@ function createSource(
       attributes.push(`@location(${location}) ${name}: vec3f,`);
     }
   }
-  if (locations.batchId !== undefined) {
+  if (!singleInstance && locations.batchId !== undefined) {
     attributes.push(`@location(${locations.batchId}) batchId: f32,`);
   }
   const applyOffset = locations.applyOffset;
@@ -358,9 +360,22 @@ function createSource(
         : "",
     )
     .replace("MATERIAL_COLOR", `return ${shade};`)
+    .replace("INSTANCE_UNIFORM", singleInstance ? "instance: Instance," : "")
+    .replace(
+      "INSTANCE_STORAGE",
+      singleInstance
+        ? ""
+        : "@group(0) @binding(1) var<storage, read> instances: array<Instance>;",
+    )
+    .replace(
+      "INSTANCE_VALUE",
+      singleInstance ? "uniforms.instance" : "instances[instanceIndex]",
+    )
     .replace(
       "INSTANCE_INDEX",
-      locations.batchId === undefined ? "0u" : "u32(input.batchId)",
+      singleInstance || locations.batchId === undefined
+        ? "0u"
+        : "u32(input.batchId)",
     )
     .replace(
       "OFFSET_MASK",
@@ -385,12 +400,21 @@ function createBindings(
   stockPolyline,
   appearanceShader,
 ) {
-  const values = new Float32Array(88);
-  const instances = new Float32Array(
-    primitive._pickIds.length * instanceFloats,
+  // A single 48-byte instance fits in the same aligned upload as the
+  // uniforms. Keep a separate storage array only for indexed batches.
+  const pickIds = primitive._pickIds;
+  const singleInstance = pickIds.length === 1;
+  const values = new Float32Array(
+    uniformFloats + (singleInstance ? instanceFloats : 0),
   );
+  const instances = singleInstance
+    ? values.subarray(uniformFloats)
+    : new Float32Array(pickIds.length * instanceFloats);
   const batchTable = primitive._batchTable;
   const attributeIndices = primitive._batchTableAttributeIndices;
+  const colorIndex = depthFail
+    ? (attributeIndices.depthFailColor ?? attributeIndices.color)
+    : attributeIndices.color;
   const rangeIndex = attributeIndices.distanceDisplayCondition;
   const bounds = primitive._batchTableBoundingSphereAttributeIndices;
   const debugAttribute =
@@ -407,7 +431,9 @@ function createBindings(
     );
   }
 
-  return function bindPrimitive(pipeline, command, context) {
+  let packedRevision = -1;
+  let packedOffsetIndex;
+  function bindPrimitive(pipeline, command, context) {
     const state = context.uniformState;
     const rtcModelView = command.uniformMap.u_modifiedModelView?.();
     const modelViewProjection =
@@ -460,10 +486,40 @@ function createBindings(
       }
     }
 
-    const colorIndex = depthFail
-      ? (attributeIndices.depthFailColor ?? attributeIndices.color)
-      : attributeIndices.color;
-    for (const [index, id] of primitive._pickIds.entries()) {
+    updateInstances(state);
+    const buffer = context.allocateUniformBuffer(values);
+    const entries = [{ binding: 0, resource: buffer }];
+    if (!singleInstance) {
+      entries.push({
+        binding: 1,
+        resource: context.allocateStorageBuffer(instances),
+      });
+    }
+    surfaceMaterial?.bind(
+      context,
+      appearance.material,
+      entries,
+      classification !== undefined || appearance.flat,
+    );
+    appearanceShader?.bind(context, entries);
+    return [context.getBindGroup(pipeline, command, entries)];
+  }
+
+  function updateInstances(state) {
+    const offsetIndex =
+      frameState.morphTime === 1
+        ? attributeIndices.offset
+        : primitive._batchTableOffsetAttribute2DIndex;
+    // Distance visibility depends on the camera. Other records are stable
+    // until an attribute changes or morphing selects a different offset.
+    if (
+      rangeIndex === undefined &&
+      packedRevision === batchTable._revision &&
+      packedOffsetIndex === offsetIndex
+    ) {
+      return;
+    }
+    for (let index = 0; index < pickIds.length; ++index) {
       const offset = index * instanceFloats;
       if (debugAttribute !== undefined) {
         const attribute = batchTable.attributes[debugAttribute];
@@ -482,11 +538,7 @@ function createBindings(
         instances[offset + 2] = color.z / 255;
         instances[offset + 3] = color.w / 255;
       }
-      Color.pack(id.color, instances, offset + 4);
-      const offsetIndex =
-        frameState.morphTime === 1
-          ? attributeIndices.offset
-          : primitive._batchTableOffsetAttribute2DIndex;
+      Color.pack(pickIds[index].color, instances, offset + 4);
       const translation =
         offsetIndex === undefined
           ? Cartesian3.ZERO
@@ -509,20 +561,11 @@ function createBindings(
           ));
     }
 
-    const buffer = context.allocateUniformBuffer(values);
-    const entries = [
-      { binding: 0, resource: buffer },
-      { binding: 1, resource: context.allocateStorageBuffer(instances) },
-    ];
-    surfaceMaterial?.bind(
-      context,
-      appearance.material,
-      entries,
-      classification !== undefined || appearance.flat,
-    );
-    appearanceShader?.bind(context, entries);
-    return [context.getBindGroup(pipeline, command, entries)];
-  };
+    packedRevision = batchTable._revision;
+    packedOffsetIndex = offsetIndex;
+  }
+
+  return bindPrimitive;
 }
 
 /** @private */
@@ -589,6 +632,9 @@ function createPrimitiveShaderProgram(
   const bindCoverage = classification?.bindCoverage;
   return new ShaderProgram({
     context: frameState.context,
+    // Geometry pages keep separate binding callbacks but can reuse compiled
+    // stages and pipelines when their WGSL and render state match.
+    shareModules: true,
     vertexShaderSource: source,
     fragmentShaderSource: source,
     vertexShaderEntryPoint: "vertex",
