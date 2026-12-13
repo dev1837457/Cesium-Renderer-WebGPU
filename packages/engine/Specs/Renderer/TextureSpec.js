@@ -6,6 +6,8 @@ import {
   PixelFormat,
 } from "@cesium/core";
 import {
+  ImageryLayer,
+  SingleTileImageryProvider,
   loadKTX2,
   Resource,
   ClearCommand,
@@ -80,6 +82,38 @@ describe(
           command.shaderProgram.destroy();
         }
       }
+
+      it("loads GPU imagery with a header and a padded row, and can reload the tile", async function () {
+        const { device } = context;
+        const buffer = device.createBuffer({
+          size: 16 + 256 + 8,
+          usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+        });
+        device.queue.writeBuffer(buffer, 16, new Uint8Array([250, 10, 0, 255, 10, 0, 0, 255]));
+        device.queue.writeBuffer(buffer, 272, new Uint8Array([0, 10, 250, 255, 10, 0, 255, 255]));
+        const options = { buffer, device, width: 2, height: 2, offset: 16, bytesPerRow: 256 };
+        const provider = SingleTileImageryProvider.fromGpuBuffer(options);
+        const layer = new ImageryLayer(provider);
+        try {
+          expect(provider.tileWidth).toBe(2);
+          expect(provider.url).toBe("");
+          expect(() => SingleTileImageryProvider.fromGpuBuffer({...options, offset:20})).toThrowDeveloperError();
+          expect(() => SingleTileImageryProvider.fromGpuBuffer({...options, bytesPerRow:8})).toThrowDeveloperError();
+          for (let i = 0; i < 2; ++i) {
+            const image = await provider.requestImage(0,0,0);
+            const texture = layer._createTextureWebGL(context, {image});
+            try {
+              expect(texture.mipLevelCount).toBe(2);
+              expectWebGPUPixels(await sampleTexture(context, texture), [250,10,0,255]);
+            } finally {
+              texture.destroy();
+            }
+          }
+        } finally {
+          layer.destroy();
+          buffer.destroy();
+        }
+      });
 
       it("can release a texture after encoding a draw that samples it", async function () {
         const texture = new Texture({

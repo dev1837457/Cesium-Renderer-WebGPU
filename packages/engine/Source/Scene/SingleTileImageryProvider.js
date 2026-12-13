@@ -1,5 +1,6 @@
 import {
   Check,
+  DeveloperError,
   Event,
   Frozen,
   Rectangle,
@@ -66,7 +67,7 @@ function SingleTileImageryProvider(options) {
     ellipsoid: options.ellipsoid,
   });
   this._tilingScheme = tilingScheme;
-  this._image = undefined;
+  this._image = options._bufferSource;
   this._texture = undefined;
 
   this._hasError = false;
@@ -79,11 +80,14 @@ function SingleTileImageryProvider(options) {
   this._credit = credit;
 
   //>>includeStart('debug', pragmas.debug);
-  Check.defined("options.url", options.url);
+  if (!defined(this._image)) {
+    Check.defined("options.url", options.url);
+  }
   //>>includeEnd('debug');
 
-  const resource = Resource.createIfNeeded(options.url);
-  this._resource = resource;
+  this._resource = defined(this._image)
+    ? undefined
+    : Resource.createIfNeeded(options.url);
 
   //>>includeStart('debug', pragmas.debug);
   Check.typeOf.number("options.tileWidth", options.tileWidth);
@@ -94,6 +98,43 @@ function SingleTileImageryProvider(options) {
   this._tileHeight = options.tileHeight;
 }
 
+/**
+ * Creates geographic imagery from an immutable WebGPU buffer on the scene's
+ * device. Pixels are straight-alpha RGBA8, top row first. The caller owns
+ * the buffer and must retain it until the layer is removed, including while
+ * the tile is off screen. Supply GPUBufferUsage.COPY_SRC on the buffer.
+ *
+ * @param {object} options Options for the GPU tile.
+ * @param {GPUDevice} options.device The device that produced the buffer.
+ * @param {GPUBuffer} options.buffer The pixel buffer.
+ * @param {number} options.width Tile width in pixels.
+ * @param {number} options.height Tile height in pixels.
+ * @param {number} [options.offset=0] Four-byte-aligned byte offset.
+ * @param {number} [options.bytesPerRow] Row pitch, defaulting to width times four. Must be a multiple of 256.
+ * @param {Rectangle} [options.rectangle=Rectangle.MAX_VALUE] Geographic coverage.
+ * @returns {SingleTileImageryProvider} The ready provider.
+ */
+SingleTileImageryProvider.fromGpuBuffer = function (options) {
+  const { device, buffer, width, height, rectangle, offset = 0, bytesPerRow = width * 4 } = options;
+  if (
+    !device || !buffer || !(buffer.usage & GPUBufferUsage.COPY_SRC) ||
+    !Number.isSafeInteger(width) || width < 1 ||
+    !Number.isSafeInteger(height) || height < 1 ||
+    !Number.isSafeInteger(offset) || offset < 0 || offset % 4 !== 0 ||
+    !Number.isSafeInteger(bytesPerRow) || bytesPerRow < width * 4 ||
+    bytesPerRow % 256 !== 0 ||
+    offset + (height - 1) * bytesPerRow + width * 4 > buffer.size
+  ) {
+    throw new DeveloperError("The GPU tile requires a valid RGBA8 copy layout.");
+  }
+  return new SingleTileImageryProvider({
+    rectangle,
+    tileWidth: width,
+    tileHeight: height,
+    _bufferSource: {device, gpuBuffer: buffer, width, height, offset, bytesPerRow},
+  });
+};
+
 Object.defineProperties(SingleTileImageryProvider.prototype, {
   /**
    * Gets the URL of the single, top-level imagery tile.
@@ -103,7 +144,7 @@ Object.defineProperties(SingleTileImageryProvider.prototype, {
    */
   url: {
     get: function () {
-      return this._resource.url;
+      return this._resource?.url ?? "";
     },
   },
 
@@ -115,7 +156,7 @@ Object.defineProperties(SingleTileImageryProvider.prototype, {
    */
   proxy: {
     get: function () {
-      return this._resource.proxy;
+      return this._resource?.proxy;
     },
   },
 

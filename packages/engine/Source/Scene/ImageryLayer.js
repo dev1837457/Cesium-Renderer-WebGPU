@@ -1203,6 +1203,39 @@ ImageryLayer.prototype._createTextureWebGL = function (context, imagery) {
 
   const image = imagery.image;
 
+  if (defined(image.gpuBuffer)) {
+    if (image.device !== context.device) {
+      throw new DeveloperError("GPU imagery must use the scene device.");
+    }
+    const width = image.width;
+    const height = image.height;
+    const texture = new Texture({
+      context,
+      width,
+      height,
+      pixelFormat: PixelFormat.RGBA,
+      sampler,
+      // Allocate the chain up front to avoid a second base-level copy.
+      mipLevelCount: CesiumMath.isPowerOfTwo(width) && CesiumMath.isPowerOfTwo(height) &&
+        this.minificationFilter === TextureMinificationFilter.LINEAR &&
+        this.magnificationFilter === TextureMagnificationFilter.LINEAR
+        ? Math.floor(Math.log2(Math.max(width, height))) + 1 : 1,
+    });
+    const encoder = context._encoder ?? context.device.createCommandEncoder();
+    if (context._encoder) {
+      context._endPass();
+    }
+    encoder.copyBufferToTexture(
+      {buffer: image.gpuBuffer, offset: image.offset, bytesPerRow: image.bytesPerRow},
+      {texture: texture.gpuTexture},
+      [width, height],
+    );
+    if (!context._encoder) {
+      context.device.queue.submit([encoder.finish()]);
+    }
+    return texture;
+  }
+
   if (defined(image.internalFormat)) {
     return new Texture({
       context: context,
