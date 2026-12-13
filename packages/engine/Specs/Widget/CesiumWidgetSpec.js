@@ -699,6 +699,62 @@ describe(
       }).toThrowDeveloperError();
     });
 
+    it("bounds queued draws and only extends a responsive 2D queue", async function () {
+      let tick;
+      spyOn(window, "requestAnimationFrame").and.callFake(function (callback) {
+        tick = callback;
+        return 1;
+      });
+      let now = 0;
+      spyOn(performance, "now").and.callFake(() => now);
+      const releases = [];
+      const queue = {
+        onSubmittedWorkDone: () =>
+          new Promise((resolve) => releases.push(resolve)),
+      };
+      const frameState = { frameNumber: 0 };
+      const scene = {
+        mode: SceneMode.SCENE2D,
+        context: { device: { queue } },
+        frameState,
+      };
+      const loop = Object.create(CesiumWidget.prototype);
+      loop._scene = scene;
+      loop.resize = () => {};
+      loop.render = () => {
+        frameState.frameNumber++;
+      };
+      loop.useDefaultRenderLoop = true;
+      function burst() {
+        for (let i = 0; i < 16; i++) {
+          tick(now);
+        }
+      }
+      burst();
+      expect(frameState.frameNumber).toBe(9);
+      releases.shift()();
+      await Promise.resolve();
+      burst();
+      expect(frameState.frameNumber).toBe(15);
+
+      releases.shift()();
+      await Promise.resolve();
+      now += 50;
+      burst();
+      expect(frameState.frameNumber).toBe(15);
+
+      scene.mode = SceneMode.SCENE3D;
+      releases.shift()();
+      await Promise.resolve();
+      burst();
+      expect(frameState.frameNumber).toBe(18);
+      loop.useDefaultRenderLoop = false;
+      tick(now);
+      for (const release of releases) {
+        release();
+      }
+    });
+
     it("stops the render loop when render throws", function () {
       widget = createCesiumWidget(container);
       expect(widget.useDefaultRenderLoop).toEqual(true);

@@ -56,6 +56,7 @@ function startRenderLoop(widget) {
   // batches. Explicit render calls, including exports, always run.
   let submitted = 0;
   let completed = 0;
+  let lastCompletion = -Infinity;
   const batch = 3;
   function draw() {
     const scene = widget._scene;
@@ -67,7 +68,10 @@ function startRenderLoop(widget) {
     }
     const through = submitted;
     function release() {
-      completed = Math.max(completed, through);
+      if (through > completed) {
+        completed = through;
+        lastCompletion = performance.now();
+      }
     }
     scene.context.device.queue.onSubmittedWorkDone().then(release, release);
   }
@@ -80,7 +84,16 @@ function startRenderLoop(widget) {
 
     if (widget._useDefaultRenderLoop) {
       try {
-        if (submitted - completed >= batch * 3) {
+        const pending = submitted - completed;
+        // A flat map can finish a burst before the browser delivers the
+        // previous completion. Give it one extra batch while the GPU is
+        // making progress. Keep the ordinary limit on a slow or idle queue.
+        if (
+          pending >= batch * 3 &&
+          (pending >= batch * 4 ||
+            widget._scene.mode !== SceneMode.SCENE2D ||
+            performance.now() - lastCompletion > 24)
+        ) {
           requestAnimationFrame(render);
           return;
         }
