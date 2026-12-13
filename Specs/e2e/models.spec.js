@@ -33,6 +33,21 @@ test("loads animated model", async ({ cesiumPage }) => {
     });
 
     viewer.trackedEntity = entity;
+
+    // Network idle can precede image decoding and texture upload. Keep real
+    // frames flowing until this model has its materials, then step the clock.
+    await new Promise((resolve, reject) => {
+      const remove = viewer.scene.primitives.primitiveAdded.addEventListener(
+        (model) => {
+          if (model.id !== entity) {
+            return;
+          }
+          remove();
+          model.errorEvent.addEventListener(reject);
+          model.texturesReadyEvent.addEventListener(() => resolve());
+        },
+      );
+    });
   });
   await cesiumPage.page.clock.pauseAt(new Date("2023-12-25T14:00:00"));
   await cesiumPage.page.waitForLoadState("networkidle");
