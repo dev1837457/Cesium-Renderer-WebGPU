@@ -86,6 +86,51 @@ function addBatchIds(instances) {
   }
 }
 
+// Adjacent segments often repeat a coordinate at the joint. Project that
+// coordinate once, then restore vertex order so each end keeps its own time
+// and color. Object.is distinguishes the two signed zeros at the date line.
+function projectLinePage(geometry, name, name3D, name2D, projection) {
+  const position = geometry.attributes[name];
+  const xyz = position.values;
+  const offsets = new Uint32Array(xyz.length / 3);
+  let compact;
+  let size = 0;
+  for (let i = 0; i < xyz.length; i += 3) {
+    if (
+      i > 0 &&
+      Object.is(xyz[i], xyz[i - 3]) &&
+      Object.is(xyz[i + 1], xyz[i - 2]) &&
+      Object.is(xyz[i + 2], xyz[i - 1])
+    ) {
+      compact ??= xyz.slice();
+    } else {
+      if (defined(compact)) {
+        compact[size] = xyz[i];
+        compact[size + 1] = xyz[i + 1];
+        compact[size + 2] = xyz[i + 2];
+      }
+      size += 3;
+    }
+    offsets[i / 3] = size - 3;
+  }
+
+  if (defined(compact)) {
+    position.values = compact.subarray(0, size);
+  }
+  GeometryPipeline.projectTo2D(geometry, name, name3D, name2D, projection);
+  if (defined(compact)) {
+    position.values = xyz;
+    const projected = geometry.attributes[name2D].values;
+    for (let i = 0; i < xyz.length; i += 3) {
+      const j = offsets[i / 3];
+      compact[i] = projected[j];
+      compact[i + 1] = projected[j + 1];
+      compact[i + 2] = projected[j + 2];
+    }
+    geometry.attributes[name2D].values = compact;
+  }
+}
+
 function geometryPipeline(parameters) {
   const instances = parameters.instances;
   const projection = parameters.projection;
@@ -132,7 +177,16 @@ function geometryPipeline(parameters) {
     }
   }
 
-  addBatchIds(instances);
+  // A single timed page already has the final vertex order and uses the
+  // uniform instance. Retain the normal pipeline for split geometries.
+  const reuseLinePage =
+    parameters.reuseLinePage &&
+    length === 1 &&
+    defined(instances[0].geometry) &&
+    !defined(instances[0].geometry.indices);
+  if (!reuseLinePage) {
+    addBatchIds(instances);
+  }
 
   // Optimize for vertex shader caches
   if (vertexCacheOptimize) {
@@ -163,7 +217,9 @@ function geometryPipeline(parameters) {
   }
 
   // Combine into single geometry for better rendering performance.
-  let geometries = GeometryPipeline.combineInstances(instances);
+  let geometries = reuseLinePage
+    ? [new Geometry(instances[0].geometry)]
+    : GeometryPipeline.combineInstances(instances);
 
   length = geometries.length;
   for (i = 0; i < length; ++i) {
@@ -181,13 +237,10 @@ function geometryPipeline(parameters) {
           const name2D = `${name}2D`;
 
           // Compute 2D positions
-          GeometryPipeline.projectTo2D(
-            geometry,
-            name,
-            name3D,
-            name2D,
-            projection,
-          );
+          const project = reuseLinePage
+            ? projectLinePage
+            : GeometryPipeline.projectTo2D;
+          project(geometry, name, name3D, name2D, projection);
           if (defined(geometry.boundingSphere) && name === "position") {
             geometry.boundingSphereCV = BoundingSphere.fromVertices(
               geometry.attributes.position2D.values,

@@ -711,12 +711,15 @@ function cloneAttribute(attribute) {
   });
 }
 
-function cloneGeometry(geometry) {
+function cloneGeometry(geometry, reuseValues) {
   const attributes = geometry.attributes;
-  const newAttributes = new GeometryAttributes();
+  const newAttributes = reuseValues ? {} : new GeometryAttributes();
   for (const property in attributes) {
     if (attributes.hasOwnProperty(property) && defined(attributes[property])) {
-      newAttributes[property] = cloneAttribute(attributes[property]);
+      const attribute = attributes[property];
+      newAttributes[property] = reuseValues
+        ? new GeometryAttribute(attribute)
+        : cloneAttribute(attribute);
     }
   }
 
@@ -1190,6 +1193,49 @@ function loadAsynchronous(primitive, frameState) {
   }
 }
 
+// A synchronous page can borrow the arrays until upload. Projection replaces
+// attributes on the cloned geometry, and longitude splitting builds new ones.
+// Transforms and vertex reordering would instead mutate the caller's values.
+function canReuseLinePage(primitive, instance) {
+  const geometry = instance.geometry;
+  const attributes = geometry.attributes;
+  if (
+    !defined(primitive._timeWindow) ||
+    primitive.compressVertices ||
+    primitive.vertexCacheOptimize ||
+    defined(primitive._createShaderProgramFunction) ||
+    defined(primitive._createCommandsFunction) ||
+    primitive._createPickOffsets ||
+    primitive.appearance instanceof DebugAppearance ||
+    !Matrix4.equals(instance.modelMatrix, Matrix4.IDENTITY) ||
+    !defined(attributes) ||
+    !TemporalLineIndex.supports(geometry)
+  ) {
+    return false;
+  }
+
+  const { position, st, color } = attributes;
+  return (
+    position?.componentDatatype === ComponentDatatype.DOUBLE &&
+    position.componentsPerAttribute === 3 &&
+    position.values instanceof Float64Array &&
+    st.values instanceof Float32Array &&
+    position.values.length === (st.values.length / 2) * 3 &&
+    (!defined(color) ||
+      (color.componentDatatype === ComponentDatatype.UNSIGNED_BYTE &&
+        color.componentsPerAttribute === 4 &&
+        color.values instanceof Uint8Array &&
+        color.values.length === st.values.length * 2)) &&
+    Object.keys(attributes).every(
+      (key) =>
+        !defined(attributes[key]) ||
+        key === "position" ||
+        key === "st" ||
+        key === "color",
+    )
+  );
+}
+
 function loadSynchronous(primitive, frameState) {
   const instances = Array.isArray(primitive.geometryInstances)
     ? primitive.geometryInstances
@@ -1197,6 +1243,8 @@ function loadSynchronous(primitive, frameState) {
   const length = (primitive._numberOfInstances = instances.length);
   const clonedInstances = new Array(length);
   const instanceIds = primitive._instanceIds;
+  const reuseLinePage =
+    length === 1 && canReuseLinePage(primitive, instances[0]);
 
   let instance;
   let i;
@@ -1208,7 +1256,7 @@ function loadSynchronous(primitive, frameState) {
 
     let createdGeometry;
     if (defined(geometry.attributes) && defined(geometry.primitiveType)) {
-      createdGeometry = cloneGeometry(geometry);
+      createdGeometry = cloneGeometry(geometry, reuseLinePage);
     } else {
       createdGeometry = geometry.constructor.createGeometry(geometry);
     }
@@ -1224,6 +1272,7 @@ function loadSynchronous(primitive, frameState) {
 
   const result = PrimitivePipeline.combineGeometry({
     instances: clonedInstances,
+    reuseLinePage,
     ellipsoid: projection.ellipsoid,
     projection: projection,
     elementIndexUintSupported: frameState.context.elementIndexUint,

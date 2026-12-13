@@ -146,6 +146,25 @@ describe(
       primitive = primitive && !primitive.isDestroyed() && primitive.destroy();
     });
 
+    function timedLineGeometry(positions, times) {
+      return new Geometry({
+        attributes: {
+          position: new GeometryAttribute({
+            componentDatatype: ComponentDatatype.DOUBLE,
+            componentsPerAttribute: 3,
+            values: positions,
+          }),
+          st: new GeometryAttribute({
+            componentDatatype: ComponentDatatype.FLOAT,
+            componentsPerAttribute: 2,
+            values: times,
+          }),
+        },
+        primitiveType: PrimitiveType.LINES,
+        boundingSphere: BoundingSphere.fromVertices(positions),
+      });
+    }
+
     it("compacts timed lines in order across changing windows", async function () {
       const n = 32766;
       const positions = new Float64Array(n * 3);
@@ -161,22 +180,7 @@ describe(
       const timeWindow = new Cartesian4(0.25, 0, 0.5, 0);
       primitive = new Primitive({
         geometryInstances: new GeometryInstance({
-          geometry: new Geometry({
-            attributes: {
-              position: new GeometryAttribute({
-                componentDatatype: ComponentDatatype.DOUBLE,
-                componentsPerAttribute: 3,
-                values: positions,
-              }),
-              st: new GeometryAttribute({
-                componentDatatype: ComponentDatatype.FLOAT,
-                componentsPerAttribute: 2,
-                values: times,
-              }),
-            },
-            boundingSphere: BoundingSphere.fromVertices(positions),
-            primitiveType: PrimitiveType.LINES,
-          }),
+          geometry: timedLineGeometry(positions, times),
           attributes: { color: new ColorGeometryInstanceAttribute(1, 0, 0, 1) },
         }),
         appearance: new PerInstanceColorAppearance({ flat: true, translucent: false }),
@@ -208,6 +212,7 @@ describe(
         }
       };
       expect(await read()).toEqual([0,1,2,3,4,5,6,7,n-2,n-1]);
+      expect(primitive._attributeLocations.batchId).toBeUndefined();
       timeWindow.x = 2;
       timeWindow.z = 3;
       context.beginFrame();
@@ -220,6 +225,32 @@ describe(
       scene.primitives.remove(primitive);
       primitive.destroy();
       expect(group.pages.size).toBe(0);
+    });
+
+    it("keeps timed line input immutable when a transform requires a copy", function () {
+      const positions = new Float64Array(512 * 3);
+      for (let i = 0; i < 512; ++i) {
+        positions.set([6378137, i, i], 3 * i);
+      }
+      const original = positions.slice();
+      primitive = new Primitive({
+        geometryInstances: new GeometryInstance({
+          geometry: timedLineGeometry(positions, new Float32Array(512 * 2)),
+          modelMatrix: Matrix4.fromTranslation(Cartesian3.UNIT_X),
+          attributes: {
+            color: ColorGeometryInstanceAttribute.fromColor(Color.RED),
+          },
+        }),
+        appearance: new PerInstanceColorAppearance({ flat: true }),
+        timeWindow: new Cartesian4(0, 0, 1, 0),
+        asynchronous: false,
+        compressVertices: false,
+      });
+
+      frameState.scene3DOnly = false;
+      primitive.update(frameState);
+      expect(primitive._attributeLocations.batchId).toBeDefined();
+      expect(positions).toEqual(original);
     });
 
     it("default constructs", function () {
