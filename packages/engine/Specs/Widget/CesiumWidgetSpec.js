@@ -734,20 +734,31 @@ describe(
       expect(frameState.frameNumber).toBe(9);
       releases.shift()();
       await Promise.resolve();
+      now += 13;
       burst();
-      expect(frameState.frameNumber).toBe(15);
+      expect(frameState.frameNumber).toBe(15); // 3 completed, 12 pending
+
+      releases.shift()();
+      await Promise.resolve();
+      now += 10;
+      burst();
+      expect(frameState.frameNumber).toBe(21); // 6 completed, 15 pending
 
       releases.shift()();
       await Promise.resolve();
       now += 50;
       burst();
-      expect(frameState.frameNumber).toBe(15);
+      expect(frameState.frameNumber).toBe(21); // stalled, 12 pending
 
       scene.mode = SceneMode.SCENE3D;
       releases.shift()();
       await Promise.resolve();
       burst();
-      expect(frameState.frameNumber).toBe(18);
+      expect(frameState.frameNumber).toBe(21); // 3D stays at 9
+      releases.shift()();
+      await Promise.resolve();
+      burst();
+      expect(frameState.frameNumber).toBe(24);
       loop.useDefaultRenderLoop = false;
       tick(now);
       for (const release of releases) {

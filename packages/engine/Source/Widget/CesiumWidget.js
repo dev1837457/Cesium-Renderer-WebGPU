@@ -85,17 +85,21 @@ function startRenderLoop(widget) {
     if (widget._useDefaultRenderLoop) {
       try {
         const pending = submitted - completed;
-        // A flat map can finish a burst before the browser delivers the
-        // previous completion. Give it one extra batch while the GPU is
-        // making progress. Keep the ordinary limit on a slow or idle queue.
-        if (
-          pending >= batch * 3 &&
-          (pending >= batch * 4 ||
-            widget._scene.mode !== SceneMode.SCENE2D ||
-            performance.now() - lastCompletion > 24)
-        ) {
-          requestAnimationFrame(render);
-          return;
+        // Fast flat maps can finish several batches before the browser
+        // delivers their callbacks. Allow a short burst only while we see
+        // progress, then fall back to the ordinary three-batch limit.
+        if (pending >= batch * 3) {
+          const age = performance.now() - lastCompletion;
+          const map = widget._scene.mode === SceneMode.SCENE2D;
+          if (
+            !map ||
+            age > 24 ||
+            pending >= batch * 5 ||
+            (pending >= batch * 4 && age > 12)
+          ) {
+            requestAnimationFrame(render);
+            return;
+          }
         }
         const targetFrameRate = widget._targetFrameRate;
         if (!defined(targetFrameRate)) {
