@@ -25,6 +25,7 @@ import {
   PointPrimitiveCollection,
   Primitive,
   SceneMode,
+  SplitDirection,
   VoxelContent,
   VoxelPrimitive,
   VoxelShapeType,
@@ -199,6 +200,41 @@ describe(
           scene.requestRender();
           expect(ids.isCurrent()).toBeFalse();
           expect(await scene.pick(p)).toBeDefined();
+        });
+
+        it("translates bounded overlay picks without moving the split or clipping the search", async function () {
+          const target = await createWebGPUScene({ canvas: createCanvas(97, 65) });
+          try {
+            target.camera.setView({ destination: largeRectangle });
+            const points = target.primitives.add(new PointPrimitiveCollection());
+            const point = points.add({
+              position: Cartesian3.fromDegrees(0, 0),
+              pixelSize: 26,
+              splitDirection: SplitDirection.RIGHT,
+            });
+            target.splitPosition = 0.5;
+            target.renderForSpecs();
+            const read = spyOn(target.context, "readPixels").and.callThrough();
+            const full = await target.capturePickIds();
+            const left = new Cartesian2(42, 32);
+            const right = new Cartesian2(54, 32);
+            expect(full.pick(left, 7, 7)).toBeUndefined();
+            expect(full.pick(right, 7, 7)?.primitive).toBe(point);
+            expect(await target.pick(left, 7, 7)).toBeUndefined();
+            expect(read.calls.mostRecent().args[0].framebuffer.width).toBe(16);
+            const region = await target.capturePickIds(right, 7, 7);
+            expect(read.calls.mostRecent().args[0].framebuffer.height).toBe(16);
+            expect(region.pick(right, 7, 7)?.primitive).toBe(point);
+            expect(region.pick(right, 1, 1)?.primitive).toBe(point);
+            expect(target.context.uniformState.splitPosition).toBe(48.5);
+            expect(await target.pick(Cartesian2.ZERO, 7, 7)).toBeUndefined();
+            expect(read.calls.mostRecent().args[0].width).toBe(4);
+            // A larger request must stay on the original attachment.
+            expect((await target.pick(right, 21, 21))?.primitive).toBe(point);
+            expect(read.calls.mostRecent().args[0].framebuffer.width).toBe(97);
+          } finally {
+            target.destroyForSpecs();
+          }
         });
 
         it("skips ID lookups for cleared pixels in direct and captured picks", async function () {

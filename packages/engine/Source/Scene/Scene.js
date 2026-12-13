@@ -2801,10 +2801,11 @@ function performCesium3DTileEdgesDirectPass(scene, passState, frustumCommands) {
  *
  * @param {Scene} scene
  * @param {PassState} passState
+ * @param {boolean} [compactPick=false] True for a translated ID attachment.
  *
  * @private
  */
-function executeCommands(scene, passState) {
+function executeCommands(scene, passState, compactPick = false) {
   const { camera, context, frameState } = scene;
   const { uniformState } = context;
 
@@ -2908,12 +2909,17 @@ function executeCommands(scene, passState) {
       uniformState.updateFrustum(frustum);
     }
 
+    if (compactPick) {
+      // update() in 2D resets the absolute split after the camera moves.
+      uniformState._splitPosition += passState.viewport.x;
+    }
     const clearFrustum = context.stencilBuffer
       ? scene._depthStencilClearCommand
       : clearDepth;
     if (
       passes.pickIdOnly &&
-      passState.framebuffer === scene._environmentState.originalFramebuffer
+      (compactPick ||
+        passState.framebuffer === scene._environmentState.originalFramebuffer)
     ) {
       const scissor = passState.scissorTest;
       passState.scissorTest = undefined;
@@ -2929,13 +2935,13 @@ function executeCommands(scene, passState) {
     // In an ID-only pass these ordinary overlays use the depth attachment
     // directly. Packing terrain into a second texture would force a render
     // pass break and a depth-to-color draw for every pick frustum.
-    const directOverlayPick =
+    const directOverlayPick = compactPick || (
       passes.pickIdOnly &&
       !globeTranslucencyState.translucent &&
       !useInvertClassification &&
       !defined(scene.debugCommandFilter) &&
       !frameState.pickingMetadata &&
-      isOverlayPick(frustumCommands);
+      isOverlayPick(frustumCommands));
     // In a single frustum without terrain depth testing, a plain surface
     // has no ID and its depth would be cleared before the overlay draw.
     // Keep the depth plane for far-side occlusion in 3D.
@@ -3332,7 +3338,7 @@ function updateDepthPassPlan(scene, passState, picking, numFrustums) {
 // Be conservative about commands outside the built-in overlay collections.
 // Draped vectors supply their own pick colors, and ground, tile and voxel
 // commands can read the packed depth texture, even when terrain is cleared.
-function isOverlayPick(frustum) {
+function isOverlayPick(frustum, compact = false) {
   const { commands, indices } = frustum;
   for (let pass = Pass.GLOBE; pass < Pass.NUMBER_OF_PASSES; pass++) {
     const count = indices[pass];
@@ -3349,6 +3355,14 @@ function isOverlayPick(frustum) {
         if (!(owner instanceof QuadtreeTile) || defined(command.pickId)) {
           return false;
         }
+      } else if (
+        compact &&
+        (defined(command.framebuffer) ||
+          defined(command.renderState?.viewport) ||
+          owner instanceof PolylineCollection)
+      ) {
+        // Dashed lines sample absolute window coordinates.
+        return false;
       } else if (
         !(owner instanceof PointPrimitiveCollection) &&
         !(owner instanceof BillboardCollection) &&
@@ -3937,7 +3951,43 @@ function executeCommandsInViewport(firstViewport, scene, passState) {
     }
   }
 
+  if (scene.frameState.passes.pickIdOnly && firstViewport) {
+    const region = compactOverlayPass(scene, passState);
+    if (defined(region)) {
+      const uniforms = scene.context.uniformState;
+      const split = uniforms.splitPosition;
+      try {
+        executeCommands(scene, region, true);
+      } finally {
+        uniforms._splitPosition = split;
+        uniforms.viewport = passState.viewport;
+      }
+      return;
+    }
+  }
   executeCommands(scene, passState);
+}
+
+function compactOverlayPass(scene, passState) {
+  const view = scene._view;
+  const environment = scene._environmentState;
+  if (
+    view.frustumCommandsList.length !== 1 ||
+    view.globeDepth?.framebuffer !== passState.framebuffer ||
+    environment.originalFramebuffer !== passState.framebuffer ||
+    (!environment.clearGlobeDepth && defined(scene.globe)) ||
+    scene._globeTranslucencyState.translucent ||
+    environment.useInvertClassification ||
+    view.translucentTileClassification.hasTranslucentDepth ||
+    defined(scene.debugCommandFilter) ||
+    scene.frameState.pickingMetadata ||
+    scene.context.uniformState.orthographicIn3D ||
+    (scene.mode === SceneMode.SCENE2D && scene._mapMode2D !== MapMode2D.ROTATE) ||
+    !isOverlayPick(view.frustumCommandsList[0], true)
+  ) {
+    return;
+  }
+  return view.pickFramebuffer.compactPass(passState);
 }
 
 const scratchCullingVolume = new CullingVolume();

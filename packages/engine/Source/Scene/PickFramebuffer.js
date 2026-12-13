@@ -22,6 +22,8 @@ function PickFramebuffer(context) {
   });
   this._passState = passState;
   this._framebuffer = undefined;
+  this._compact = undefined;
+  this._region = undefined;
 }
 
 function pickColorView(bytes) {
@@ -106,12 +108,53 @@ PickFramebuffer.prototype.begin = function (
   // Create or recreate renderbuffers and framebuffer used for picking
   framebufferManager.update(context, width, height);
   this._framebuffer = framebufferManager.framebuffer;
+  this._region = undefined;
   this._passState.framebuffer = this._framebuffer;
 
   this._passState.viewport.width = width;
   this._passState.viewport.height = height;
 
   return this._passState;
+};
+
+// Retain the original projection and pixel scale. A negative viewport origin
+// moves the selected pixels onto a small attachment. Align the translation
+// to even pixels in WebGPU's top-left coordinates to preserve fragment quads.
+const regionSize = 16;
+PickFramebuffer.prototype.compactPass = function (passState) {
+  const full = this._framebuffer;
+  if (
+    passState !== this._passState ||
+    passState.framebuffer !== full ||
+    (full.width <= regionSize && full.height <= regionSize)
+  ) {
+    return;
+  }
+  const r = clipRectangle(passState.scissorTest.rectangle, full);
+  if (r.width <= 0 || r.height <= 0 || r.width >= regionSize || r.height >= regionSize) {
+    return;
+  }
+  const compact = (this._compact ??= new FramebufferManager({
+    depthStencil: true,
+    supportsDepthTexture: true,
+  }));
+  compact.update(this._context, regionSize, regionSize);
+  if (!this._context.redirectPendingClear(full, compact.framebuffer)) {
+    return;
+  }
+
+  const x = r.x - (r.x & 1);
+  const y = r.y - ((full.height - r.y) & 1);
+  const region = new PassState(this._context);
+  region.framebuffer = compact.framebuffer;
+  region.blendingEnabled = false;
+  region.viewport = new BoundingRectangle(-x, -y, full.width, full.height);
+  region.scissorTest = {
+    enabled: true,
+    rectangle: new BoundingRectangle(r.x - x, r.y - y, r.width, r.height),
+  };
+  this._region = region;
+  return region;
 };
 
 function clipRectangle(screenSpaceRectangle, framebuffer) {
@@ -162,12 +205,13 @@ PickFramebuffer.prototype.endAsync = async function (
     context.endFrame();
     return [];
   }
+  const region = this._region;
   const pixels = await context.readPixels({
-    x,
-    y,
+    x: region ? x + region.viewport.x : x,
+    y: region ? y + region.viewport.y : y,
     width,
     height,
-    framebuffer,
+    framebuffer: region?.framebuffer ?? framebuffer,
     timeoutMs: this._readbackTimeoutMs,
   });
   return pickObjectsFromPixels(
@@ -195,12 +239,13 @@ PickFramebuffer.prototype.capture = async function (rectangle) {
     context.endFrame();
     return () => undefined;
   }
+  const region = this._region;
   const pixels = await context.readPixels({
-    x,
-    y,
+    x: region ? x + region.viewport.x : x,
+    y: region ? y + region.viewport.y : y,
     width,
     height,
-    framebuffer,
+    framebuffer: region?.framebuffer ?? framebuffer,
     timeoutMs: this._readbackTimeoutMs,
   });
   const colors = pickColorView(pixels);
@@ -267,6 +312,7 @@ PickFramebuffer.prototype.isDestroyed = function () {
 };
 
 PickFramebuffer.prototype.destroy = function () {
+  this._compact?.destroy();
   this._fb.destroy();
   return destroyObject(this);
 };

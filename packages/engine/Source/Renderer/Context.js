@@ -1278,6 +1278,17 @@ class Context {
     }
   }
 
+  // Picking can choose a smaller attachment after culling. Once a pass has
+  // started, redirecting a later draw would lose its color or depth history.
+  redirectPendingClear(source, target) {
+    if (this._framebuffer !== source || this._pendingClear === undefined) {
+      return false;
+    }
+    this._pendingClear.frame = frameForFramebuffer(target, this.device);
+    this._framebuffer = target;
+    return true;
+  }
+
   clear(command, passState) {
     const state = command.renderState;
     const colorMask = state?.colorMask;
